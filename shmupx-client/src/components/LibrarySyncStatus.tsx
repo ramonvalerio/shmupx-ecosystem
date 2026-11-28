@@ -2,7 +2,7 @@ import { useI18n } from "../i18n";
 import { useLibrarySync } from "../data/librarySync";
 
 /**
- * Barra de baixo: a importação automática dos jogos (Steam, ROMs e MiSTer) a cada login. Passando
+ * Barra de baixo: a importação automática dos jogos (Steam e ROMs) a cada login. Passando
  * o mouse, o que foi lido de cada lugar. Fonte desconectada pelo jogador não é lida: a barra avisa
  * e diz como voltar.
  */
@@ -17,7 +17,6 @@ export default function LibrarySyncStatus() {
   const detail = [
     steamOff ? t("Steam: desconectada") : sync.steam !== null && t("Steam: {count} jogos instalados", { count: sync.steam }),
     emulatorOff ? t("Emulador: desconectado") : sync.emulator !== null && t("Emulador: {count} ROMs", { count: sync.emulator }),
-    sync.mister === "offline" ? t("MiSTer: não respondeu (desligado ou fora da rede)") : sync.mister !== null && t("MiSTer: {count} jogos", { count: sync.mister }),
   ].filter(Boolean).join(" · ");
   const off = steamOff && emulatorOff ? t("Steam e emulador desconectados: importe de novo em Importar jogos")
     : steamOff ? t("Steam desconectada: importe de novo em Importar jogos")
@@ -25,7 +24,6 @@ export default function LibrarySyncStatus() {
     : null;
   return <span className="library-sync" role="status" title={detail || undefined}>
     {t("Jogos atualizados às {time}", { time })}
-    {sync.mister === "offline" && <> · {t("MiSTer não respondeu")}</>}
     {off && <> · <span className="library-sync-off">{off}</span></>}
   </span>;
 }

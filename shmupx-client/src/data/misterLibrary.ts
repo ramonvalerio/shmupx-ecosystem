@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { GameRoom } from "../types/room";
 import { romsFor } from "./emulatorLibrary";
-import { misterAuth } from "./misterPlayer";
+import { misterAuth, readMisterPlayer } from "./misterPlayer";
 
 /**
  * Biblioteca do MiSTer FPGA, lida pela rede (FTP): os `.mra` de arcade, os ROMs de MAME e os jogos
@@ -50,17 +50,58 @@ export function misterConsoleFor(room: GameRoom, library: Pick<MisterLibrary, "c
   });
 }
 
-/** `.mra`, ROMs e jogos de console do MiSTer que correspondem a um jogo do catálogo. */
-export function misterMatches(room: GameRoom, library: Pick<MisterLibrary, "mras" | "roms" | "consoles">): boolean {
-  const names = new Set([slug(room.id), slug(room.title)]);
-  if (romsFor(room).some((rom) => library.roms.includes(rom))) return true;
-  if (library.mras.some((mra) => mraTitles(mra).some((title) => names.has(title)))) return true;
-  return misterConsoleFor(room, library) !== undefined;
+/**
+ * Nomes da biblioteca já normalizados, montados uma vez por biblioteca: o MiSTer tem milhares de
+ * `.mra` e jogos de console, e normalizar todos a cada jogo e a cada render travava a tela.
+ */
+interface MisterIndex {
+  roms: Set<string>;
+  /** Títulos dos `.mra` e dos jogos de console (`mraTitles`). */
+  titles: Set<string>;
+  /** Nome dos arquivos de console sem extensão, em minúsculas (ROM do Neo Geo: `sonicwi2`). */
+  consoleFiles: Set<string>;
+}
+const indexes = new WeakMap<object, MisterIndex>();
+
+function indexFor(library: Pick<MisterLibrary, "mras" | "roms" | "consoles">): MisterIndex {
+  let index = indexes.get(library);
+  if (!index) {
+    const titles = new Set<string>();
+    const consoleFiles = new Set<string>();
+    for (const mra of library.mras) for (const title of mraTitles(mra)) titles.add(title);
+    for (const path of library.consoles ?? []) {
+      const base = (path.split("/").pop() ?? "").replace(/\.[^.]+$/, "");
+      consoleFiles.add(base.toLowerCase());
+      for (const title of mraTitles(base)) titles.add(title);
+    }
+    index = { roms: new Set(library.roms), titles, consoleFiles };
+    indexes.set(library, index);
+  }
+  return index;
 }
 
+/** `.mra`, ROMs e jogos de console do MiSTer que correspondem a um jogo do catálogo. */
+export function misterMatches(room: GameRoom, library: Pick<MisterLibrary, "mras" | "roms" | "consoles">): boolean {
+  const index = indexFor(library);
+  const roms = romsFor(room);
+  if (roms.some((rom) => index.roms.has(rom) || index.consoleFiles.has(rom))) return true;
+  return [slug(room.id), slug(room.title)].some((name) => index.titles.has(name));
+}
+
+/** Última biblioteca lida do localStorage: um objeto só para o Client inteiro (o JSON tem ~130 KB). */
+let cached: { raw: string | null; value: MisterLibrary | null } | null = null;
+
 export function readMisterLibrary(): MisterLibrary | null {
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(KEY); } catch { return null; }
+  if (cached && cached.raw === raw) return cached.value;
+  cached = { raw, value: parseLibrary(raw) };
+  return cached.value;
+}
+
+function parseLibrary(raw: string | null): MisterLibrary | null {
   try {
-    const value = JSON.parse(localStorage.getItem(KEY) ?? "null") as MisterLibrary | null;
+    const value = JSON.parse(raw ?? "null") as MisterLibrary | null;
     if (!value || typeof value.host !== "string" || !Array.isArray(value.mras) || !Array.isArray(value.roms)) return null;
     const consoles = Array.isArray(value.consoles) ? value.consoles.filter((c) => typeof c === "string") : [];
     return { host: value.host, mras: value.mras.filter((m) => typeof m === "string"), roms: value.roms.filter((r) => typeof r === "string"), consoles, importedAt: Number(value.importedAt) || 0 };
@@ -70,8 +111,10 @@ export function readMisterLibrary(): MisterLibrary | null {
 }
 
 export function saveMisterLibrary(value: MisterLibrary | null) {
+  const raw = value ? JSON.stringify(value) : null;
+  cached = { raw, value };
   try {
-    if (value) localStorage.setItem(KEY, JSON.stringify(value));
+    if (raw) localStorage.setItem(KEY, raw);
     else localStorage.removeItem(KEY);
   } catch { /* fica só nesta sessão */ }
   window.dispatchEvent(new CustomEvent(EVENT, { detail: value }));
@@ -108,7 +151,31 @@ export async function scanMister(host: string, password?: string): Promise<{ hos
   return invoke("mister_biblioteca", { host, ...misterAuth(password) });
 }
 
-/** Biblioteca do MiSTer importada, atualizada em todas as telas quando muda. */
+/**
+ * Atualizar (Importe os seus jogos › MiSTer): lê de novo o MiSTer no IP já conhecido, guarda a
+ * biblioteca, põe no menu ShmupX dele os jogos do Lab que faltam e atualiza o agente do ShmupX. É o
+ * único momento, além de conectar, em que o Client fala com o MiSTer para ler a biblioteca.
+ */
+export async function refreshMister(rooms?: GameRoom[]): Promise<MisterLibrary | null> {
+  const current = readMisterLibrary();
+  const player = readMisterPlayer();
+  const host = current?.host || player?.host;
+  if (!host) return null;
+  const password = player?.password;
+  // Agente do ShmupX no MiSTer: atualiza quando há versão nova publicada (mantém jogadores e tokens).
+  if (isTauri()) {
+    invoke<string | null>("mister_atualizar_agente", { host, ...misterAuth(password) })
+      .then((version) => { if (version) console.info(`MiSTer: agente do ShmupX atualizado para ${version}`); })
+      .catch((error) => console.warn("MiSTer: falha ao atualizar o agente:", error));
+  }
+  const result = await scanMister(host, password);
+  const next = { ...result, importedAt: Date.now() };
+  saveMisterLibrary(next);
+  if (rooms) await syncMisterMenu(result.host, password, rooms, result).catch((error) => console.warn("MiSTer: falha ao atualizar o menu ShmupX:", error));
+  return next;
+}
+
+/** Biblioteca do MiSTer importada (a mesma em todas as telas), atualizada quando muda. */
 export function useMisterLibrary() {
   const [library, setLibrary] = useState<MisterLibrary | null>(readMisterLibrary);
   useEffect(() => {
@@ -116,15 +183,7 @@ export function useMisterLibrary() {
     window.addEventListener(EVENT, onChange);
     return () => window.removeEventListener(EVENT, onChange);
   }, []);
-  /** Lê de novo o MiSTer (no IP já conhecido) e guarda o resultado. */
-  const refresh = useCallback(async () => {
-    const current = readMisterLibrary();
-    if (!current) return null;
-    const result = await scanMister(current.host);
-    const next = { ...result, importedAt: Date.now() };
-    saveMisterLibrary(next);
-    return next;
-  }, []);
+  const refresh = useCallback((rooms?: GameRoom[]) => refreshMister(rooms), []);
   const disconnect = useCallback(() => saveMisterLibrary(null), []);
   const owns = useCallback((room: GameRoom) => Boolean(library && misterMatches(room, library)), [library]);
   return { library, owns, refresh, disconnect };

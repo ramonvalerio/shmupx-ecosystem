@@ -4,22 +4,28 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { GamepadNavigationInput, isGameCard, moveBetweenCards, moveFocus, pressCoin, visibleControls, visibleDialog, type Direction } from "./navigationInput";
 import { readMappings, mappedPad, MAPPINGS_EVENT } from "./controllerMappings";
 
-/** One shared shell and launch path, with directional keyboard focus in the larger layout. */
-export function useBigPicture(startInBigPicture = false) {
+/**
+ * Big Picture: para uma estação de jogos dedicada. Ele é uma configuração que vale ao abrir o
+ * Client (Configurações › Abrir em modo Big Picture), lida uma vez: `enabled` não muda durante a
+ * sessão. Desligado (o padrão), nada dele roda: sem atalho Alt+Enter e sem ler o controle a cada
+ * quadro. Ligado, o Client abre em Big Picture; Esc sai e Alt+Enter volta, e o controle navega a tela.
+ */
+export function useBigPicture(enabled: boolean) {
   const rootRef = useRef<HTMLElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const switching = useRef(false);
-  const requestedStartup = useRef(startInBigPicture);
+  const requestedStartup = useRef(enabled);
   const [active, setActive] = useState(false);
   const [error, setError] = useState("");
   const [controller, setController] = useState("Controle não detectado");
   const [mappings,setMappings] = useState(readMappings);
   useEffect(()=>{
+    if (!enabled) return;
     const refresh=()=>setMappings(readMappings());
     window.addEventListener(MAPPINGS_EVENT,refresh);
     window.addEventListener("storage",refresh);
     return ()=>{window.removeEventListener(MAPPINGS_EVENT,refresh);window.removeEventListener("storage",refresh);};
-  },[]);
+  },[enabled]);
 
   const changeMode = useCallback(async (next: boolean) => {
     if (switching.current) return;
@@ -47,6 +53,7 @@ export function useBigPicture(startInBigPicture = false) {
   }, [changeMode]);
 
   useEffect(() => {
+    if (!enabled) return;
     // Alt+Enter liga/desliga o Big Picture. Na captura, antes de tudo: o Enter não chega ao botão ou
     // card com foco (que abriria a sala), e segurar as teclas não fica alternando.
     function handleShortcut(event: KeyboardEvent) {
@@ -57,7 +64,7 @@ export function useBigPicture(startInBigPicture = false) {
     }
     window.addEventListener("keydown", handleShortcut, { capture: true });
     return () => window.removeEventListener("keydown", handleShortcut, { capture: true });
-  }, [active, changeMode]);
+  }, [active, changeMode, enabled]);
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
@@ -76,24 +83,28 @@ export function useBigPicture(startInBigPicture = false) {
     return () => window.removeEventListener("keydown", handleKey);
   }, [active, changeMode]);
 
-  // O controle também funciona fora do Big Picture: o direcional anda entre os cards da Coleção, o A
-  // abre a sala do card e o START clica na ficha (Play Ranked). Com o jogo em primeiro plano (o Client
-  // sem foco), nada é lido.
+  // Com o Big Picture ligado nas Configurações, o controle navega o Client (também depois de sair do
+  // modo com Esc): o direcional anda entre os cards da Coleção, o A abre a sala do card e o START
+  // clica na ficha (Play Ranked). Com o jogo em primeiro plano (o Client sem foco), nada é lido.
   useEffect(() => {
+    if (!enabled) return;
     const input = new GamepadNavigationInput();
     let frame = 0;
     let padIdentity = "";
+    // O texto do rodapé só muda quando a situação do controle muda (não a cada quadro).
+    let shown = "";
+    const show = (text: string) => { if (text !== shown) { shown = text; setController(text); } };
     function poll(now: number) {
       frame = requestAnimationFrame(poll);
       if (!document.hasFocus() || document.hidden) { input.reset(); return; }
       let pads: (Gamepad | null)[];
       try { pads = navigator.getGamepads ? [...navigator.getGamepads()] : []; }
-      catch { setController("Controle indisponível neste ambiente"); input.reset(); return; }
+      catch { show("Controle indisponível neste ambiente"); input.reset(); return; }
       const pad = pads.find((candidate) => candidate?.connected && (candidate.mapping === "standard" || mappings.some((mapping)=>mapping.deviceId===candidate.id)));
-      if (!pad) { setController("Controle não detectado · use o teclado"); padIdentity = ""; input.reset(); return; }
+      if (!pad) { show("Controle não detectado · use o teclado"); padIdentity = ""; input.reset(); return; }
       const identity = `${pad.index}:${pad.id}`;
       if (identity !== padIdentity) { padIdentity = identity; input.reset(); }
-      setController("Controle conectado · direcional / A confirmar / B voltar");
+      show("Controle conectado · direcional / A confirmar / B voltar");
       const dialog = visibleDialog();
       const scope = dialog ?? rootRef.current;
       if (scope?.dataset.capturingController === "true") { input.reset(); return; }
@@ -131,7 +142,7 @@ export function useBigPicture(startInBigPicture = false) {
     }
     frame = requestAnimationFrame(poll);
     return () => cancelAnimationFrame(frame);
-  }, [active, changeMode, mappings]);
+  }, [active, changeMode, mappings, enabled]);
 
-  return { rootRef, active, error, controller, toggle: () => void changeMode(!active) };
+  return { rootRef, active, error, controller, toggle: () => { if (enabled) void changeMode(!active); } };
 }

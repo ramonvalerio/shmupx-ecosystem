@@ -268,7 +268,8 @@
 .game-room-header > .game-room-cover.game-art.is-default img { padding: 8px; }
 
 /* Experimento: gabinete arcade no cabeçalho da sala, no lugar do card. */
-.game-room-header > .arcade-cabinet.game-room-cabinet { width: 150px; max-width: none; margin: -4px 0 -6px; align-self: center; }
+.game-room-header > .game-room-cabinet-slot { width: 150px; flex-shrink: 0; margin: -4px 0 -6px; align-self: center; }
+.game-room-cabinet-slot .arcade-cabinet.game-room-cabinet { width: 100%; max-width: none; margin: 0; }
 
 /* Menu lateral com os jogos abertos (mesma ordem das abas). */
 .navigation-tabs .rail-room { height: auto; min-height: 90px; max-height: 170px; padding: 12px 0; border-top: 1px solid #ffffff10; color: #a8c1cc; font-size: 12px; }

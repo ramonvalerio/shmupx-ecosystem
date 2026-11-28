@@ -203,15 +203,16 @@ function VideoModal({ title, src, start, onClose }: { title: string; src: string
  * testa o controle: a alavanca e os botões se mexem com o controle ou o teclado do jogador (pelo
  * motor de captura, enquanto o Client está na frente): clicar na tela do monitor abre o vídeo do
  * jogo (Configurações › Emulador) e no resto do gabinete, os controles do emulador. Com `screen`
- * (a prévia do vídeo do jogo), a tela deitada mostra esse conteúdo no lugar da capa.
+ * (a prévia do vídeo do jogo), a tela deitada mostra esse conteúdo no lugar da capa. `active`
+ * falso: o gabinete compartilhado está guardado fora da tela (cabinetShare), parado e sem vídeo.
  */
-export function ArcadeCabinet({ room, className = "", video: withVideo = false, controls = false, screen: screenContent }: { room: GameRoom; className?: string; video?: boolean; controls?: boolean; screen?: ReactNode }) {
+export function ArcadeCabinet({ room, className = "", video: withVideo = false, controls = false, screen: screenContent, active = true }: { room: GameRoom; className?: string; video?: boolean; controls?: boolean; screen?: ReactNode; active?: boolean }) {
   const { t } = useI18n();
   const art = useGameArt(room);
   const [configuring, setConfiguring] = useState(false);
   const [monitorOpen, setMonitorOpen] = useState(false);
   const windowActive = useWindowActive();
-  const live = controls && windowActive;
+  const live = controls && windowActive && active;
   const { merged } = useControlMapping();
   const { held } = useEngineCapture(live);
   const { pressed, lever } = useCabinetPanel(merged, held, LEVER, live);
@@ -266,7 +267,7 @@ export function ArcadeCabinet({ room, className = "", video: withVideo = false, 
         : showVideo
         // Sem clip-path no foreignObject: o Chromium deixa de entregar o mouse aos controles. O canto
         // arredondado da tela vem do CSS (.cabinet-video).
-        ? <foreignObject {...screen}><CabinetVideo src={video!} paused={modalStart !== null || configuring || monitorOpen} resume={resume} onFail={() => setVideoFailed(true)} onExpand={setModalStart} onClick={controls ? () => setMonitorOpen(true) : undefined} /></foreignObject>
+        ? <foreignObject {...screen}><CabinetVideo src={video!} paused={!active || modalStart !== null || configuring || monitorOpen}resume={resume} onFail={() => setVideoFailed(true)} onExpand={setModalStart} onClick={controls ? () => setMonitorOpen(true) : undefined} /></foreignObject>
         : <image className={art.grayscale ? "is-not-owned" : ""} href={art.src} {...screen} preserveAspectRatio="xMidYMid meet" clipPath={`url(#${id("screen")})`} onError={art.onError} />}
       <rect {...screen} fill={`url(#${id("glass")})`} pointerEvents="none" />
       </g>

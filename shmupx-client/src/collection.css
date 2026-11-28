@@ -66,6 +66,9 @@
 .collection-layout .collection-card > .favorite-action:is(.is-favorite, :hover),
 .collection-details > header .favorite-action:is(.is-favorite, :hover) { color: #f2c14e; }
 .arcade-cabinet { display: block; flex-shrink: 0; width: 100%; max-width: 300px; margin: 4px auto 0; }
+/* Gabinete compartilhado (cabinetShare): o encaixe ocupa o lugar dele e o portal não conta no layout. */
+.cabinet-slot { display: block; flex-shrink: 0; width: 100%; }
+.cabinet-host { display: contents; }
 .arcade-cabinet-label { fill: #c9d3d8; font-size: 6px; letter-spacing: .1em; }
 /* Minhas coleções e sala: o gabinete testa o controle (botões afundam como em Configurações › Controle);
    a tela abre o monitor dos jogos e o resto do gabinete, os controles do emulador. */

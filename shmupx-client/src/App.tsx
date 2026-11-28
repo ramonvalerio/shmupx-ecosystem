@@ -111,9 +111,9 @@ export default function App() {
     if (playing?.platform === "mister" && playing.gameId === clientMister.gameId) misterSeen.current = true;
     else if (misterSeen.current) { misterSeen.current = false; setClientMisterGame(null); }
   }, [accountRemote?.playing, clientMister]);
-  // A cada login (inclusive ao abrir o Client já logado), importa sozinho os jogos da Steam, os ROMs
-  // deste PC (baixando os da lista que faltam) e o MiSTer já conhecido, que também ganha no menu
-  // ShmupX os jogos do Lab que faltam. Sair e entrar de novo lê tudo outra vez.
+  // A cada login (inclusive ao abrir o Client já logado), importa sozinho os jogos da Steam e os ROMs
+  // deste PC (baixando os da lista que faltam). O MiSTer não: ele é lido só ao conectar e no
+  // Atualizar de Importe os seus jogos. Sair e entrar de novo lê tudo outra vez.
   const librarySyncedFor = useRef<string | null>(null);
   // ROMs que o `roms.json` pode baixar: os dos jogos publicados, acompanhando o catálogo.
   useEffect(() => setPublishedRooms(rooms), [rooms]);

@@ -144,11 +144,15 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
     if (text) setNotice(text);
   }
 
-  // Relógio para os prazos do convite.
+  // Relógio para os prazos do convite: só com uma dupla em andamento ou um convite recebido (sem
+  // nada disso, a tela não é redesenhada a cada segundo).
+  const clockNeeded = flow !== null || incoming.length > 0;
   useEffect(() => {
+    if (!clockNeeded) return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [clockNeeded]);
 
   // Convites recebidos (as sessões ativas em que este jogador é o convidado).
   useEffect(() => {

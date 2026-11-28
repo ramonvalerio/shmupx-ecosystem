@@ -1,5 +1,5 @@
 import { useI18n } from "../i18n";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { GameRoom } from "../types/room";
@@ -34,6 +34,7 @@ import LibrarySyncStatus from "./LibrarySyncStatus";
 import DialogClose from "./DialogClose";
 import RoomLimitDialog from "./RoomLimitDialog";
 import { isSupported } from "../data/validation";
+import { CabinetHost, StageVisible } from "./cabinetShare";
 
 /** Salas abertas nas abas, por jogador: fechar o app não tira o jogador da sala. */
 const openRoomsKey = (uid: string) => `shmupx.client.openRooms.v1.${uid}`;
@@ -41,6 +42,19 @@ const openRoomsKey = (uid: string) => `shmupx.client.openRooms.v1.${uid}`;
 const MAX_OPEN_ROOMS = 5;
 /** Alvos do tutorial no menu do topo: Minhas coleções, o jogo (sala) e o Ranking dele. */
 const CRUMB_TARGETS = ["crumb-collection", "crumb-room", "crumb-ranking"];
+
+/**
+ * Uma tela do palco (Coleção, sala, Ranking, Eventos), que fica montada ao trocar de aba. Escondida,
+ * ela não re-renderiza com o resto do Client (só com os próprios dados, como o chat que chega) e
+ * volta atualizada ao aparecer. `shown`: a área da Coleção está na tela (não Configurações etc.).
+ */
+const StageView = memo(function StageView({ hidden, shown, children }: { hidden: boolean; shown: boolean; children: ReactNode }) {
+  return (
+    <div className="room-stage-view" hidden={hidden}>
+      <StageVisible.Provider value={shown && !hidden}>{children}</StageVisible.Provider>
+    </div>
+  );
+}, (prev, next) => prev.hidden && next.hidden);
 
 function readOpenRooms(uid: string): string[] {
   try {
@@ -100,7 +114,9 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
     window.addEventListener("pointerdown", onPointerDown, true);
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [profileMenuOpen]);
-  const bigPicture = useBigPicture(preferences.startupBigPicture || (restored?.bigPicture ?? false));
+  // Big Picture: vale como estava nas Configurações ao abrir o Client (mudar lá vale ao reabrir).
+  const [bigPictureEnabled] = useState(preferences.startupBigPicture);
+  const bigPicture = useBigPicture(bigPictureEnabled);
   const recordingRoom = rooms.find((room) => room.id === recordingRoomId);
   const notifications = useNotifications();
   const live = useLive();
@@ -455,9 +471,9 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
       <div className="client-workspace" hidden={!isLibrary}>
         {/* As abas de cima saíram por enquanto: os jogos abertos ficam no menu lateral. */}
         <div className="room-stage">
-          <div className="room-stage-view" hidden={activeRoom !== null}>
+          <StageView hidden={activeRoom !== null} shown={isLibrary}>
             <CollectionPane uid={profile.uid} rooms={rooms} runs={runs} selectedRoomId={selectedRoomId} recordingRoomId={recordingRoomId} onSelectRoom={onSelectRoom} onOpenRoom={openGame} compact={false} bigPicture={bigPicture.active} />
-          </div>
+          </StageView>
           {stageRoomIds.map((id) => {
             const room = rooms.find((candidate) => candidate.id === id);
             if (!room) return null;
@@ -466,18 +482,18 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
             const events = `events:${id}`;
             return (
               <Fragment key={id}>
-                <div className="room-stage-view" hidden={!active || shownView !== null}>
+                <StageView hidden={!active || shownView !== null} shown={isLibrary}>
                   {renderRoom(room, { openRanking: () => setRanking(id, true), showCollection: () => setActiveRoomId(null) })}
-                </div>
+                </StageView>
                 {(shownView === ranking || visitedViews.includes(ranking)) && (
-                  <div className="room-stage-view" hidden={shownView !== ranking}>
+                  <StageView hidden={shownView !== ranking} shown={isLibrary}>
                     <RoomRankingView room={room} runs={runs} uid={profile.uid} playerName={profile.displayName} />
-                  </div>
+                  </StageView>
                 )}
                 {(shownView === events || visitedViews.includes(events)) && (
-                  <div className="room-stage-view" hidden={shownView !== events}>
+                  <StageView hidden={shownView !== events} shown={isLibrary}>
                     <RoomRankingView room={room} runs={runs} uid={profile.uid} playerName={profile.displayName} events />
-                  </div>
+                  </StageView>
                 )}
               </Fragment>
             );
@@ -507,6 +523,8 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
           </div>
         </div>
       )}
+      {/* O gabinete do Client: um só, desenhado na Coleção ou na sala que está à mostra. */}
+      <CabinetHost />
       {howToOpen && <HowToUseDialog onClose={() => setHowToOpen(false)} onPick={(topic: TutorialTopic) => { setHowToOpen(false); setSettingsOpen(false); showCollection(); tutorial.start(topic); }} />}
       {tutorial.active && <FirstRunTutorial key={tutorial.topic} topic={tutorial.topic} rooms={rooms} currentRoomId={isLibrary ? activeRoom?.id ?? selectedRoomId : null} paused={bigPicture.active} onExit={tutorial.finish} />}
       <footer className="client-footer"><span><i className={`status-dot ${recordingRoom ? "is-recording" : ""}`} />{recordingRoom ? t("Em partida · {game}", {game:recordingRoom.title}) : t("Nenhuma partida em andamento")}</span><LibrarySyncStatus /><span>{bigPicture.active && <>{bigPicture.controller} · </>}<span className="footer-version" title={uiBuilt ? t("Interface de {date}", { date: new Date(uiBuilt).toLocaleString() }) : undefined}>SHMUPX CLIENT{version && ` v${version}`}</span></span></footer>

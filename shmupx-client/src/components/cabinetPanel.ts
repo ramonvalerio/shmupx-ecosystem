@@ -104,9 +104,15 @@ function useLever(target: Stick, device: StickDevice | null, geometry: LeverGeom
     // Mola um pouco abaixo do amortecimento crítico: rápida, com uma sobra pequena.
     const STIFFNESS = 1100;
     const DAMPING = 2 * Math.sqrt(STIFFNESS) * 0.72;
+    // Só mexe no SVG quando a bola anda: parada (controle em repouso), nada é redesenhado.
+    let drawn = "";
     const draw = () => {
       const { ball: rest } = geometryRef.current;
-      ball.current?.setAttribute("transform", `translate(${st.x.toFixed(2)} ${st.y.toFixed(2)})`);
+      const x = st.x.toFixed(2);
+      const y = st.y.toFixed(2);
+      if (`${x} ${y}` === drawn) return;
+      drawn = `${x} ${y}`;
+      ball.current?.setAttribute("transform", `translate(${x} ${y})`);
       shaft.current?.setAttribute("x2", (rest.x + st.x).toFixed(2));
       shaft.current?.setAttribute("y2", (rest.y + st.y).toFixed(2));
     };

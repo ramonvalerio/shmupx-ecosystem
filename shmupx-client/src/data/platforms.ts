@@ -47,9 +47,10 @@ export function usePlatformOwnership() {
    * o jogador desconectou, e a importação automática a cada login está parada até ele importar de novo.
    */
   const library = (id: PlayOn) =>
-    id === "steam" ? { connected: Boolean(steam.library), off: !steam.library && steamDisconnected(), refresh: () => steam.refresh(), disconnect: clearSteamLibrary }
-    : id === "emulator" ? { connected: Boolean(emulator.library), off: !emulator.library && emulatorOff(), refresh: () => emulator.refresh(), disconnect: emulator.disconnect }
-    : { connected: Boolean(mister.library), off: false, refresh: () => mister.refresh(), disconnect: mister.disconnect };
+    id === "steam" ? { connected: Boolean(steam.library), off: !steam.library && steamDisconnected(), refresh: (_rooms?: GameRoom[]) => steam.refresh(), disconnect: clearSteamLibrary }
+    : id === "emulator" ? { connected: Boolean(emulator.library), off: !emulator.library && emulatorOff(), refresh: (_rooms?: GameRoom[]) => emulator.refresh(), disconnect: emulator.disconnect }
+    // MiSTer: com o catálogo, o Atualizar também põe no menu ShmupX dele os jogos do Lab que faltam.
+    : { connected: Boolean(mister.library), off: false, refresh: (rooms?: GameRoom[]) => mister.refresh(rooms), disconnect: mister.disconnect };
   return { owns, tags, anyLibrary, library };
 }
 

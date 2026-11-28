@@ -199,7 +199,7 @@ export default function SettingsPage({ rooms = [], preferences, onPreferences, s
           </SettingsCard>
           <SettingsCard title={t("Abrir ao iniciar")} detail={t("O cliente sempre abre na Coleção. Escolha o modo de apresentação.")}>
             <label className="checkbox-field"><input type="checkbox" checked={preferences.startupBigPicture} onChange={(event) => onPreferences({ ...preferences, startupBigPicture: event.target.checked })} />{t("Abrir em modo Big Picture")}</label>
-            <p className="muted">{t("No desktop, Big Picture usa tela cheia. Na prévia do navegador, altera a apresentação.")}</p>
+            <p className="muted">{t("Para uma estação de jogos dedicada: em tela cheia e navegando pelo controle. A mudança vale ao fechar e abrir o Client de novo; desligado, o Big Picture não usa nada do computador.")}</p>
           </SettingsCard>
           {onReplayTutorial && <SettingsCard title={t("Tutorial")} detail={t("Mostra de novo o passo a passo para importar os seus jogos e começar a jogar.")}><button className="secondary-action" onClick={onReplayTutorial}>{t("Rever tutorial")}</button></SettingsCard>}
           <SettingsCard title={t("Preferências da interface")}><p className="muted" role="status">{storageError ? t("Preferências aplicadas nesta sessão. Não foi possível salvar neste dispositivo.") : t("As alterações são aplicadas e salvas automaticamente neste dispositivo.")}</p><button className="secondary-action" onClick={() => onPreferences(defaultPreferences())}>{t("Restaurar preferências da interface")}</button></SettingsCard>

@@ -1,5 +1,5 @@
 import { useI18n } from "../i18n";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ChatFeed from "./ChatFeed";
 import ChatInput from "./ChatInput";
 import type { ChatMessage, GameRoom } from "../types/room";
@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ChatStatus } from "../data/useRoomChat";
 import { answer as robotxAnswer } from "../data/robotx";
 import { useGameArt } from "../data/gameArt";
-import { ArcadeCabinet } from "./ArcadeCabinet";
+import { CabinetSlot, useStageVisible } from "./cabinetShare";
 import { useCountdown } from "../data/useLive";
 import type { PresenceStatus, RoomPresence } from "../data/useRoomPresence";
 import { usePresenceMode } from "../data/presenceMode";
@@ -206,10 +206,15 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
     keepPodium(podiumPlaces(lastRun.podium), Date.now());
   }, [lastRun?.status, lastRun?.podium, lastRun?.gameId, room.id, keepPodium]);
   const reloadPodium = podiumRanking.reload;
+  // Só a sala à mostra confere o ranking a cada minuto; uma sala que volta a aparecer confere na hora.
+  const stageVisible = useStageVisible();
+  const podiumShown = useRef(stageVisible);
   useEffect(() => {
+    if (!stageVisible) { podiumShown.current = false; return; }
+    if (!podiumShown.current) { podiumShown.current = true; reloadPodium(); }
     const timer = window.setInterval(reloadPodium, 60_000);
     return () => window.clearInterval(timer);
-  }, [reloadPodium]);
+  }, [reloadPodium, stageVisible]);
   const podium = podiumState.roomId === room.id ? podiumState.places : new Map<string, number>();
   const rankPositions = new Map<string, number>(podiumRanking.data?.jogo_id === room.id ? podiumRanking.data.entradas.map((e) => [e.jogador_id, e.posicao] as const) : []);
   const [filter, setFilter] = useState<ChatFilter>("everyone");
@@ -330,7 +335,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
         <header className="game-room-header has-events">
           {/* O gabinete arcade no lugar do card da arte; como em Minhas coleções, o painel mexe com o
               controle e o clique abre os controles do emulador. O nome do jogo já está no menu do topo. */}
-          <ArcadeCabinet room={room} className="game-room-cabinet" controls />
+          <CabinetSlot room={room} className="game-room-cabinet" slotClassName="game-room-cabinet-slot" controls />
           <div className="game-room-main">
             <div className="game-room-title">
               <div>

@@ -67,7 +67,7 @@ export default function ImportGamesDialog({ onClose, onViewCollection, rooms = [
     saveEmulatorLibrary({ root: result.root ?? "", roms: result.roms, importedAt: Date.now() });
     setImportedHere(true);
   });
-  const refreshLibrary = (id: PlayOn) => run(id, async () => { await playable.library(id).refresh(); });
+  const refreshLibrary = (id: PlayOn) => run(id, async () => { await playable.library(id).refresh(rooms); });
   function back() { if (sourceId) setSourceId(null); else onClose(); }
   const dialogRef = useDialogFocus(true, back);
   useEffect(() => { dialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [sourceId, dialogRef]);
