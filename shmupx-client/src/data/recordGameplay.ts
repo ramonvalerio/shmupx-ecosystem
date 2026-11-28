@@ -6,6 +6,13 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
  * Armazenamento. Fica no Rust (`capture::destino`, desmarcada por padrão); aqui só o espelho para as
  * telas mudarem juntas. Com a live ligada a partida não grava (a live fica no YouTube).
  */
+/**
+ * Gravar gameplay ainda não está disponível (Coming soon): o interruptor da sala e a opção de
+ * Configurações › Armazenamento ficam desligados e sem como ligar, e quem já tinha ligado volta a
+ * desligado ao abrir o Client. Os jogos validados pelo vídeo continuam gravando só para a validação.
+ */
+export const RECORD_GAMEPLAY_SOON = true;
+
 let value: boolean | null = null;
 let loading: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -18,7 +25,11 @@ function notify(next: boolean) {
 function load() {
   if (!isTauri()) return;
   loading ??= invoke<{ gravar: boolean }>("gravacoes_destino")
-    .then((destino) => notify(destino.gravar))
+    .then(async (destino) => {
+      // Em breve: quem tinha ligado volta a desligado (nada fica gravado sem o jogador ver a opção).
+      if (RECORD_GAMEPLAY_SOON && destino.gravar) destino = await invoke<{ gravar: boolean }>("gravacoes_definir_gravar", { gravar: false });
+      notify(destino.gravar);
+    })
     .catch(() => undefined)
     .finally(() => { loading = null; });
 }

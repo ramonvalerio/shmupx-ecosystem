@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
-import { setRecordGameplay, useRecordGameplay } from "../data/recordGameplay";
+import { RECORD_GAMEPLAY_SOON, setRecordGameplay, useRecordGameplay } from "../data/recordGameplay";
 
 interface Destino {
   gravar: boolean;
@@ -76,8 +76,8 @@ export default function StorageSettings({ onShowRuns }: { onShowRuns?: () => voi
 
   return <div className="storage-settings">
     <label className="storage-record">
-      <input type="checkbox" checked={destino?.gravar ?? false} disabled={busy || !destino} onChange={(event) => void setRecording(event.target.checked)} />
-      <span><span className="storage-record-title">{t("Gravar gameplays")}</span><small>{t("Grava em vídeo cada partida, no Ranked e no Treino, com o som do jogo. A live não grava aqui: ela fica no seu canal do YouTube.")}</small></span>
+      <input type="checkbox" checked={!RECORD_GAMEPLAY_SOON && (destino?.gravar ?? false)} disabled={RECORD_GAMEPLAY_SOON || busy || !destino} onChange={(event) => void setRecording(event.target.checked)} />
+      <span><span className="storage-record-title">{t("Gravar gameplays")}{RECORD_GAMEPLAY_SOON && <i className="coming-soon-tag">{t("Em breve")}</i>}</span><small>{t("Grava em vídeo cada partida, no Ranked e no Treino, com o som do jogo. A live não grava aqui: ela fica no seu canal do YouTube.")}</small></span>
     </label>
     {destino && !destino.gravar && <p className="muted">{t("Desmarcado, nada fica gravado. Jogos validados pelo vídeo gravam só para a validação, e o vídeo é apagado em seguida.")}</p>}
     <div className="storage-folder">

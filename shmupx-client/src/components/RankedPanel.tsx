@@ -13,7 +13,7 @@ import { useDialogFocus } from "./useDialogFocus";
 import { useWallet } from "../data/useWallet";
 import { RANKED_MISTER_OFF, type useGameLauncher } from "./useGameLauncher";
 import { eventRunning, playableEvents, useEvents, type ClientEvent } from "../data/events";
-import { setRecordGameplay, useRecordGameplay } from "../data/recordGameplay";
+import { RECORD_GAMEPLAY_SOON, setRecordGameplay, useRecordGameplay } from "../data/recordGameplay";
 import ToggleSwitch from "./ToggleSwitch";
 
 /** Opções do Play Ranked: transmitir no YouTube e se a live é pública. */
@@ -299,11 +299,12 @@ export default function RankedPanel({ room, uid, launcher, mode, platform, ranke
               <ToggleSwitch on={liveSwitchOn} disabled={optionsLocked} labelledBy={`${uidLabel}-live`} title={liveUnavailable ?? undefined}
                 onChange={(on) => setLivePrefs({ on })} />
             </div>
+            {/* Gravar gameplay: em breve (desligado e sem como ligar; RECORD_GAMEPLAY_SOON). */}
             <div className="room-setup-group">
-              <span id={`${uidLabel}-record`}>{t("Gravar gameplay")}</span>
-              <ToggleSwitch on={recordGameplay === true} disabled={liveSwitchOn || recordGameplay === null || busy} offWhenDisabled={liveSwitchOn}
+              <span id={`${uidLabel}-record`} className="record-soon-label">{t("Gravar gameplay")}{RECORD_GAMEPLAY_SOON && <i className="coming-soon-tag">{t("Em breve")}</i>}</span>
+              <ToggleSwitch on={!RECORD_GAMEPLAY_SOON && recordGameplay === true} disabled={RECORD_GAMEPLAY_SOON || liveSwitchOn || recordGameplay === null || busy} offWhenDisabled={RECORD_GAMEPLAY_SOON || liveSwitchOn}
                 labelledBy={`${uidLabel}-record`}
-                title={liveSwitchOn ? t("Com a live ligada, a partida fica no YouTube e não grava no computador.") : t("Grava o vídeo da partida no seu computador (Configurações › Armazenamento).")}
+                title={RECORD_GAMEPLAY_SOON ? t("Em breve") : liveSwitchOn ? t("Com a live ligada, a partida fica no YouTube e não grava no computador.") : t("Grava o vídeo da partida no seu computador (Configurações › Armazenamento).")}
                 onChange={(on) => void setRecordGameplay(on).catch(() => undefined)} />
             </div>
           </div>
