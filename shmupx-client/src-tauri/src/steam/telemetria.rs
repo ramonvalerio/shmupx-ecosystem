@@ -413,12 +413,13 @@ mod tests {
 
     #[test]
     fn lista_dos_jogos_pela_memoria() {
-        for rom in ["sonicwi2", "dariusg", "zedblade", "ket", "grindstm", "bgaregga", "cawing", "ddonpach", "espgal2", "raidendx", "batsugun", "samuraia", "androdun", "dimahoo"] {
+        for rom in ["sonicwi2", "dariusg", "zedblade", "ket", "grindstm", "bgaregga", "cawing", "ddonpach", "espgal2", "raidendx", "batsugun", "samuraia", "androdun", "dimahoo", "ddp3"] {
             assert!(rom_pela_memoria(rom), "{rom}");
         }
-        assert!(!rom_pela_memoria("ddp3"));
+        assert!(!rom_pela_memoria("ddp2"));
         assert_eq!(roms_pela_memoria("darius-gaiden"), ["dariusg"]);
         assert_eq!(roms_pela_memoria("dodonpachi"), ["ddonpach"]);
+        assert_eq!(roms_pela_memoria("dodonpachi-dai-ou-jou"), ["ddp3"]);
         assert!(roms_pela_memoria("dodonpachi-daioujou").is_empty());
     }
 

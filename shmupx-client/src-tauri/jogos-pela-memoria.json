@@ -12,5 +12,6 @@
   { "game": "batsugun", "rom": "batsugun" },
   { "game": "samurai-aces", "rom": "samuraia" },
   { "game": "andro-dunos", "rom": "androdun" },
-  { "game": "dimahoo", "rom": "dimahoo" }
+  { "game": "dimahoo", "rom": "dimahoo" },
+  { "game": "dodonpachi-dai-ou-jou", "rom": "ddp3" }
 ]
