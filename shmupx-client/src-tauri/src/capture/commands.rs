@@ -521,6 +521,10 @@ async fn analisar_e_enviar(app: &AppHandle, job: AnaliseJob) {
             if resultado.zerou { ", zerou" } else { "" }
         );
         let placar = Placar { score: resultado.placar, vidas_perdidas: resultado.vidas_perdidas, continues: 0, zerou: Some(resultado.zerou), rota: resultado.rota.clone(), bombas_usadas: resultado.bombas_usadas, nave: resultado.nave.clone(), sobrevivencia_ms: resultado.sobrevivencia_ms, estagio: resultado.estagio };
+        // A run contou (a tela de resultado apareceu): primeiro entra no ranking local, pendente (a fila
+        // de publicação), e só então vai ao servidor. Se o Client fechar no meio do envio, ela não se
+        // perde: a sincronização a publica depois. O servidor só põe no ranking online se for o recorde.
+        super::ranking_local::registrar(app, entrada_local(&job, &placar, false, true));
         // Offline: a run ainda não existe no servidor; a sincronização leva o placar quando ele voltar.
         let envio = if job.offline {
             Err(backend::FalhaServidor::Indisponivel("a run começou com o servidor fora do ar".into()))

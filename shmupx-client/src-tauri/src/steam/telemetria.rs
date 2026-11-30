@@ -181,7 +181,10 @@ pub struct ResultadoMemoria {
 
 /// Decide a run pela telemetria. `Ok(None)`: este jogo/processo não vale pela memória (outro jogo,
 /// emulador sem telemetria) e a run segue pelo vídeo. `Err`: a telemetria mostra que a
-/// partida não vale (fora do modo ranking, sem o estado inicial, velocidade alterada).
+/// partida não vale (fora do modo ranking, sem o estado inicial, velocidade alterada) ou que o jogo
+/// fechou antes da tela de resultado: a partida só conta quando o ShmupX Emulator mostra essa tela
+/// (game over ou fim do tempo do Caravan). Fechar, trocar de jogo ou parar antes dela descarta a run,
+/// também no ranking local.
 pub fn resultado(t: &Telemetria) -> Result<Option<ResultadoMemoria>, String> {
     let Some(rom) = t.rom.as_deref() else { return Ok(None) };
     if !rom_pela_memoria(rom) || !t.mapa {
@@ -195,6 +198,9 @@ pub fn resultado(t: &Telemetria) -> Result<Option<ResultadoMemoria>, String> {
     }
     if !t.run_comecou {
         return Err("a partida não chegou a começar".into());
+    }
+    if !t.resultado_mostrado {
+        return Err("o jogo fechou antes da tela de resultado (a partida só conta quando ela aparece)".into());
     }
     let (game_over, velocidade) = match t.fim {
         Some(Fim::GameOver { velocidade }) => (true, velocidade),
@@ -359,6 +365,7 @@ mod tests {
             r#"SHMUPX {"ev":"field","name":"score","value":123400,"frame":9000}"#,
             r#"SHMUPX {"ev":"field","name":"lives","value":-1,"frame":9100}"#,
             r#"SHMUPX {"ev":"gameover","frame":9101,"speed":100.002}"#,
+            r#"SHMUPX {"ev":"result","title":"fim_de_jogo"}"#,
             // depois do fim, nada muda o resultado
             r#"SHMUPX {"ev":"field","name":"score","value":999999,"frame":9200}"#,
         ]);
@@ -377,20 +384,22 @@ mod tests {
             r#"SHMUPX {"ev":"field","name":"score","value":4500000,"frame":88000}"#,
             r#"SHMUPX {"ev":"cleared","frame":88000}"#,
             r#"SHMUPX {"ev":"gameover","frame":90000,"speed":100.0,"cleared":true}"#,
+            r#"SHMUPX {"ev":"result","title":"fim_de_jogo"}"#,
         ]);
         let r = resultado(&t).unwrap().unwrap();
         assert!(r.zerou);
         assert_eq!(r.placar, 4500000);
         // Sem o evento cleared, o gameover sozinho com "cleared": true também marca.
         let t = run(&[INICIO, r#"SHMUPX {"ev":"run_start","frame":1}"#, r#"SHMUPX {"ev":"field","name":"score","value":10,"frame":2}"#,
-            r#"SHMUPX {"ev":"gameover","frame":3,"speed":100.0,"cleared":true}"#]);
+            r#"SHMUPX {"ev":"gameover","frame":3,"speed":100.0,"cleared":true}"#, r#"SHMUPX {"ev":"result","title":"fim_de_jogo"}"#]);
         assert!(resultado(&t).unwrap().unwrap().zerou);
     }
 
     #[test]
     fn outro_jogo_ou_sem_telemetria_segue_pelo_video() {
         assert_eq!(resultado(&Telemetria::default()), Ok(None));
-        let t = run(&[r#"SHMUPX {"ev":"start","rom":"ddp3","map":"ok","ranked":true,"start_state":true,"frame":0}"#]);
+        // Um jogo que não está na lista dos validados pela memória (o DoDonPachi Dai-Ou-Jou, ddp3, entrou).
+        let t = run(&[r#"SHMUPX {"ev":"start","rom":"ddp2","map":"ok","ranked":true,"start_state":true,"frame":0}"#]);
         assert_eq!(resultado(&t), Ok(None));
     }
 
@@ -405,6 +414,7 @@ mod tests {
             r#"SHMUPX {"ev":"run_start","frame":10}"#,
             r#"SHMUPX {"ev":"field","name":"score","value":5000,"frame":10}"#,
             r#"SHMUPX {"ev":"gameover","frame":90,"speed":180.0}"#,
+            r#"SHMUPX {"ev":"result","title":"fim_de_jogo"}"#,
         ]);
         assert!(resultado(&rapida).unwrap_err().contains("velocidade"));
         let sem_fim = run(&[INICIO, r#"SHMUPX {"ev":"run_start","frame":10}"#]);
@@ -432,12 +442,14 @@ mod tests {
             r#"SHMUPX {"ev":"field","name":"score","value":7740,"frame":2423}"#,
             r#"SHMUPX {"ev":"field","name":"lives","value":0,"frame":2500}"#,
             r#"SHMUPX {"ev":"gameover","frame":2618,"speed":100.0}"#,
+            r#"SHMUPX {"ev":"result","title":"fim_de_jogo"}"#,
         ]);
         assert_eq!(resultado(&t).unwrap().map(|r| (r.placar, r.game_over)), Some((7740, true)));
     }
 
     #[test]
-    fn fechar_antes_do_game_over_vale_o_placar_feito() {
+    fn fechar_antes_da_tela_de_resultado_descarta_a_run() {
+        // Fechou (ou trocou de jogo) no meio da partida.
         let t = run(&[
             INICIO,
             r#"SHMUPX {"ev":"run_start","frame":10}"#,
@@ -445,6 +457,22 @@ mod tests {
             r#"SHMUPX {"ev":"field","name":"lives","value":2,"frame":10}"#,
             r#"SHMUPX {"ev":"abort","frame":5000,"speed":99.99}"#,
         ]);
-        assert_eq!(resultado(&t).unwrap().map(|r| (r.placar, r.game_over)), Some((45600, false)));
+        assert!(resultado(&t).unwrap_err().contains("tela de resultado"));
+        // Game over, mas fechou antes de a tela aparecer.
+        let t = run(&[INICIO, r#"SHMUPX {"ev":"run_start","frame":1}"#, r#"SHMUPX {"ev":"field","name":"score","value":10,"frame":2}"#,
+            r#"SHMUPX {"ev":"gameover","frame":3,"speed":100.0}"#]);
+        assert!(resultado(&t).unwrap_err().contains("tela de resultado"));
+    }
+
+    #[test]
+    fn caravan_no_fim_do_tempo_vale_com_a_tela_de_resultado() {
+        let t = run(&[
+            INICIO,
+            r#"SHMUPX {"ev":"run_start","frame":10}"#,
+            r#"SHMUPX {"ev":"field","name":"score","value":45600,"frame":10}"#,
+            r#"SHMUPX {"ev":"abort","frame":18000,"speed":100.0}"#,
+            r#"SHMUPX {"ev":"result","title":"tempo_esgotado","survival_ms":300000}"#,
+        ]);
+        assert_eq!(resultado(&t).unwrap().map(|r| (r.placar, r.game_over, r.sobrevivencia_ms)), Some((45600, false, Some(300_000))));
     }
 }
