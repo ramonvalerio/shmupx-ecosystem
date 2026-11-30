@@ -47,6 +47,7 @@ where
     Router::new()
         .route("/api/client/update/{target}/{arch}/{current}", get(atualizacao))
         .route("/api/client/downloads", get(downloads))
+        .route("/api/client/roms", get(catalogo_de_roms))
         .route("/api/client/downloads/click", post(clique_no_download))
         .route("/api/email/unsubscribe", get(pagina_de_descadastro).post(descadastro))
         .layer(Extension(firestore))
@@ -144,6 +145,13 @@ async fn atualizacao(
         Some(atualizacao) => Json(atualizacao).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     })
+}
+
+/// `GET /api/client/roms` (público): o catálogo de ROMs do Lab no formato do `roms.json` (id do jogo
+/// ou da BIOS → endereço do `.zip`, exigidos e sistema). O Client baixa ao abrir; os endereços são
+/// os mesmos que já iam no `roms.json` do instalador.
+async fn catalogo_de_roms(Extension(firestore): Extension<Arc<Firestore>>) -> Result<Json<std::collections::BTreeMap<String, crate::services::roms::EntradaRomsJson>>, AppError> {
+    Ok(Json(crate::services::roms::roms_json(&firestore).await?))
 }
 
 /// `GET /api/client/downloads` (público): instaladores da página de Download do site, da versão

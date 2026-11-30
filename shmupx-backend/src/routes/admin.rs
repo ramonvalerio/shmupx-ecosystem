@@ -18,6 +18,7 @@ use crate::services::usuarios::{self, Moderacao, ModeracaoEntrada, UsuarioAdmin}
 use crate::services::email::Ses;
 use crate::services::notificacoes;
 use crate::services::robotx::{self, ConhecimentoEntrada, ItemRobotx};
+use crate::services::roms;
 use crate::services::versoes::{self, Instalador, Mudanca, OpcoesAgendamento, Portatil, Versao, VersaoEntrada};
 
 /// Rotas do Lab. Exigem ID token do Firebase e, além disso, admin (`ADMIN_EMAILS`): o servidor
@@ -49,6 +50,8 @@ where
         .route("/api/admin/reports/{id}/resolve", post(resolver_denuncia))
         .route("/api/admin/plans", get(listar_planos))
         .route("/api/admin/plans/{id}", put(salvar_plano).delete(excluir_plano))
+        .route("/api/admin/roms", get(listar_roms))
+        .route("/api/admin/roms/{id}", put(salvar_rom).delete(excluir_rom))
         .route("/api/admin/events", get(listar_eventos))
         .route("/api/admin/events/{id}", put(salvar_evento).delete(excluir_evento))
         .route_layer(middleware::from_fn(exigir_usuario_firebase))
@@ -458,6 +461,40 @@ async fn excluir_plano(
     exigir_admin(&usuario)?;
     planos::excluir(&firestore, &id).await?;
     println!("planos: {} excluiu o plano {id}", usuario.uid);
+    Ok(Json(serde_json::json!({ "id": id })))
+}
+
+/// `GET /api/admin/roms`: o catálogo de ROMs (o `roms.json` central que o Client baixa).
+async fn listar_roms(
+    Extension(firestore): Extension<Arc<Firestore>>,
+    Extension(usuario): Extension<FirebaseUser>,
+) -> Result<Json<Vec<roms::Rom>>, AppError> {
+    exigir_admin(&usuario)?;
+    Ok(Json(roms::listar(&firestore).await?))
+}
+
+/// `PUT /api/admin/roms/{id}`: cria ou atualiza a entrada do jogo (ou da BIOS) `id`.
+async fn salvar_rom(
+    Extension(firestore): Extension<Arc<Firestore>>,
+    Extension(usuario): Extension<FirebaseUser>,
+    Path(id): Path<String>,
+    Json(entrada): Json<roms::RomEntrada>,
+) -> Result<Json<roms::Rom>, AppError> {
+    exigir_admin(&usuario)?;
+    let rom = roms::salvar(&firestore, &id, entrada).await?;
+    println!("roms: {} salvou a entrada {} ({})", usuario.uid, rom.id, rom.download);
+    Ok(Json(rom))
+}
+
+/// `DELETE /api/admin/roms/{id}`: tira a entrada do catálogo (os ROMs já baixados ficam nos PCs).
+async fn excluir_rom(
+    Extension(firestore): Extension<Arc<Firestore>>,
+    Extension(usuario): Extension<FirebaseUser>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    exigir_admin(&usuario)?;
+    roms::excluir(&firestore, &id).await?;
+    println!("roms: {} excluiu a entrada {id}", usuario.uid);
     Ok(Json(serde_json::json!({ "id": id })))
 }
 

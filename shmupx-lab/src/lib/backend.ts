@@ -407,6 +407,36 @@ export async function deletePlan(id: string): Promise<void> {
   await adminRequest<{ id: string }>(`/api/admin/plans/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+/**
+ * Entrada do catálogo de ROMs (`romCatalog/{id}`): o `roms.json` central que o Client baixa ao abrir.
+ * `id` é o do jogo cadastrado ou o de uma BIOS (`neogeo`, `pgm`); `rom` vem do nome do `.zip`.
+ */
+export interface RomEntry {
+  id: string;
+  download: string;
+  require: string[];
+  system: string | null;
+  rom: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+export interface RomInput {
+  download: string;
+  require: string[];
+  system: string | null;
+}
+
+export function listRoms(): Promise<RomEntry[]> {
+  return adminRequest<RomEntry[]>("/api/admin/roms");
+}
+/** Cria ou atualiza a entrada do jogo (ou da BIOS) `id`. */
+export function saveRom(id: string, input: RomInput): Promise<RomEntry> {
+  return adminRequest<RomEntry>(`/api/admin/roms/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) });
+}
+export async function deleteRom(id: string): Promise<void> {
+  await adminRequest<{ id: string }>(`/api/admin/roms/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 /** Modo que vale no evento (as tabelas do ranking). */
 export type EventMode = "highscore" | "1cc" | "caravan";
 

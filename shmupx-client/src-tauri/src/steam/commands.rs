@@ -397,15 +397,23 @@ pub async fn emulador_identificar_monitor(app: AppHandle, id: String) -> Result<
     super::emulador::identificar_monitor(&app, &id).inspect_err(|e| log::warn!("monitor: falha ao identificar {id:?}: {e}"))
 }
 
-/// Id do jogo → ROM, pelo `roms.json` da pasta do Client (com a lista padrão): a única ligação entre
-/// os jogos do Lab e os ROMs. Ver [`super::roms_auto`].
+/// Catálogo de ROMs do Lab guardado nos dados do app, já atualizado pelo servidor (se ele respondeu).
+async fn catalogo_de_roms(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let arquivo = app.path().app_data_dir().ok()?.join(super::roms_auto::ARQUIVO_CATALOGO);
+    super::roms_auto::atualizar_catalogo(crate::net::backend::BACKEND_BASE_URL, &arquivo).await;
+    Some(arquivo)
+}
+
+/// Id do jogo → ROM: a lista padrão, o `roms.json` da pasta do jogador e o catálogo do Lab (menu
+/// Roms), a única ligação entre os jogos do Lab e os ROMs. Ver [`super::roms_auto`].
 #[tauri::command]
 pub async fn emulador_lista_roms(app: AppHandle) -> std::collections::BTreeMap<String, super::roms_auto::RomDoJogo> {
     let Some(padrao) = super::emulador::pasta_da_lista(&app) else {
-        log::warn!("roms: sem pasta de ROMs para ler o roms.json");
+        log::warn!("roms: sem pasta de ROMs para ler a lista");
         return Default::default();
     };
-    tauri::async_runtime::spawn_blocking(move || super::roms_auto::roms_dos_jogos(&padrao)).await.unwrap_or_default()
+    let catalogo = catalogo_de_roms(&app).await;
+    tauri::async_runtime::spawn_blocking(move || super::roms_auto::roms_dos_jogos(&padrao, catalogo.as_deref())).await.unwrap_or_default()
 }
 
 /// Baixa para a pasta do `roms.json` (a escolhida pelo jogador ou a padrão) os ROMs da lista que o
@@ -417,10 +425,10 @@ pub async fn emulador_baixar_roms(app: AppHandle, permitidos: Option<Vec<String>
         log::warn!("roms: sem pasta padrão de ROMs para baixar");
         return super::roms_auto::ResultadoDownload::default();
     };
-    // Destino: a pasta do `roms.json` (a escolhida pelo jogador ou a padrão).
+    // Destino: a pasta de ROMs do jogador (a escolhida, se é uma pasta de ROMs, ou a padrão), com ou
+    // sem `roms.json` nela: a lista vem também do catálogo do Lab.
     let destino = super::emulador::pasta_da_lista(&app).unwrap_or_else(|| padrao.clone());
-    // Só na pasta padrão o Client cria o `roms.json`; na escolhida, só baixa se o jogador pôs o arquivo nela.
-    let criar_lista = destino == padrao;
+    let catalogo = catalogo_de_roms(&app).await;
     let escolhida = super::emulador::pasta_escolhida(&app);
     let pasta = padrao.clone();
     let tem = tauri::async_runtime::spawn_blocking(move || super::emulador::ler(escolhida.as_deref(), None, Some(&pasta), false).roms)
@@ -429,7 +437,7 @@ pub async fn emulador_baixar_roms(app: AppHandle, permitidos: Option<Vec<String>
     let emitir = |p: super::roms_auto::Progresso| {
         let _ = app.emit("roms://progresso", p);
     };
-    super::roms_auto::baixar_faltando(&destino, &tem, &permitidos.unwrap_or_default(), criar_lista, &emitir).await
+    super::roms_auto::baixar_faltando(&destino, catalogo.as_deref(), &tem, &permitidos.unwrap_or_default(), &emitir).await
 }
 
 /// Guarda a pasta de ROMs escolhida pelo jogador e já lê os ROMs dela. Com `pasta` vazia, esquece a

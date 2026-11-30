@@ -19,6 +19,7 @@ pub mod placar;
 pub mod ranking;
 pub mod recordes;
 pub mod robotx;
+pub mod roms;
 pub mod sincronizacao;
 pub mod tempo_conectado;
 pub mod titulos;

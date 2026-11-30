@@ -8,6 +8,7 @@ import CatalogView from "./features/catalog/CatalogView";
 import CoinsView from "./features/coins/CoinsView";
 import ClientView from "./features/client/ClientView";
 import PlansView from "./features/plans/PlansView";
+import RomsView from "./features/roms/RomsView";
 import EventsView from "./features/events/EventsView";
 import UsersView from "./features/users/UsersView";
 import { useUsers } from "./features/users/useUsers";
@@ -92,6 +93,8 @@ function Lab({ onSwitchEnvironment }: { onSwitchEnvironment?: () => void }) {
         <ClientView />
       ) : view === "plans" ? (
         <PlansView />
+      ) : view === "roms" ? (
+        <RomsView games={catalog.games} />
       ) : view === "events" ? (
         <EventsView games={catalog.games} />
       ) : view === "coins" ? (
