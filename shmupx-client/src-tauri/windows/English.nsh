@@ -1,4 +1,4 @@
-﻿; Textos do instalador (os do Tauri 2.12.1), com a caixa da desinstalação explícita: só ela apaga
+; Textos do instalador (os do Tauri 2.12.1), com a caixa da desinstalação explícita: só ela apaga
 ; os dados do app (o ranking local e as runs não enviadas). Atualizar ou reinstalar nunca apaga.
 LangString addOrReinstall ${LANG_ENGLISH} "Add/Reinstall components"
 LangString alreadyInstalled ${LANG_ENGLISH} "Already Installed"
