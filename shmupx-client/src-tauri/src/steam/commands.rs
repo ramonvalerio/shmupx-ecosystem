@@ -397,10 +397,20 @@ pub async fn emulador_identificar_monitor(app: AppHandle, id: String) -> Result<
     super::emulador::identificar_monitor(&app, &id).inspect_err(|e| log::warn!("monitor: falha ao identificar {id:?}: {e}"))
 }
 
-/// Catálogo de ROMs do Lab guardado nos dados do app, já atualizado pelo servidor (se ele respondeu).
-async fn catalogo_de_roms(app: &AppHandle) -> Option<std::path::PathBuf> {
+/// Catálogo de ROMs do Lab guardado nos dados do app. Com `esperar`, busca no servidor antes de
+/// devolver (o download, que já roda em segundo plano). Sem `esperar`, devolve o guardado na hora e
+/// atualiza em segundo plano: abrir o Client não espera a rede. Só a primeira vez, sem nada guardado,
+/// espera o servidor (no máximo o tempo da busca).
+async fn catalogo_de_roms(app: &AppHandle, esperar: bool) -> Option<std::path::PathBuf> {
     let arquivo = app.path().app_data_dir().ok()?.join(super::roms_auto::ARQUIVO_CATALOGO);
-    super::roms_auto::atualizar_catalogo(crate::net::backend::BACKEND_BASE_URL, &arquivo).await;
+    if esperar || !arquivo.is_file() {
+        super::roms_auto::atualizar_catalogo(crate::net::backend::BACKEND_BASE_URL, &arquivo).await;
+    } else {
+        let destino = arquivo.clone();
+        tauri::async_runtime::spawn(async move {
+            super::roms_auto::atualizar_catalogo(crate::net::backend::BACKEND_BASE_URL, &destino).await;
+        });
+    }
     Some(arquivo)
 }
 
@@ -412,7 +422,7 @@ pub async fn emulador_lista_roms(app: AppHandle) -> std::collections::BTreeMap<S
         log::warn!("roms: sem pasta de ROMs para ler a lista");
         return Default::default();
     };
-    let catalogo = catalogo_de_roms(&app).await;
+    let catalogo = catalogo_de_roms(&app, false).await;
     tauri::async_runtime::spawn_blocking(move || super::roms_auto::roms_dos_jogos(&padrao, catalogo.as_deref())).await.unwrap_or_default()
 }
 
@@ -428,7 +438,7 @@ pub async fn emulador_baixar_roms(app: AppHandle, permitidos: Option<Vec<String>
     // Destino: a pasta de ROMs do jogador (a escolhida, se é uma pasta de ROMs, ou a padrão), com ou
     // sem `roms.json` nela: a lista vem também do catálogo do Lab.
     let destino = super::emulador::pasta_da_lista(&app).unwrap_or_else(|| padrao.clone());
-    let catalogo = catalogo_de_roms(&app).await;
+    let catalogo = catalogo_de_roms(&app, true).await;
     let escolhida = super::emulador::pasta_escolhida(&app);
     let pasta = padrao.clone();
     let tem = tauri::async_runtime::spawn_blocking(move || super::emulador::ler(escolhida.as_deref(), None, Some(&pasta), false).roms)
