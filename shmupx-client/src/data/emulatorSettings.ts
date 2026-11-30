@@ -21,6 +21,10 @@ export interface EmulatorSettings {
   monitor: string;
   /** Play on MiSTer: no monitor CRT do MiSTer, joga com o controle ligado no MiSTer; desmarcado, com o deste PC. */
   playOnMister: boolean;
+  /** Na TV pelo MiSTer: monitor de pé (tate), o jogo vertical gira para ocupar a tela toda. */
+  misterVertical: boolean;
+  /** Na TV pelo MiSTer: imagem de cabeça para baixo (monitor montado ou girado para o outro lado). */
+  misterInvert: boolean;
 }
 
 /** Monitor ligado ao PC (Rust `MonitorDoPc`). */
@@ -94,7 +98,7 @@ export const MISTER_MONITOR = {
 const KEY = "shmupx.emulator.settings";
 
 export function defaultEmulatorSettings(): EmulatorSettings {
-  return { windowed: true, borderless: false, scanlines: true, resolution: "native", monitor: "", playOnMister: false };
+  return { windowed: true, borderless: false, scanlines: true, resolution: "native", monitor: "", playOnMister: false, misterVertical: false, misterInvert: false };
 }
 
 /** Preferências salvas neste computador; sem armazenamento, valem as padrão. */
@@ -111,6 +115,8 @@ export function readEmulatorSettings(): EmulatorSettings {
       resolution: saved.resolution === "mister" || EMULATOR_RESOLUTIONS.some((r) => r.id === saved.resolution) ? (saved.resolution as EmulatorResolution) : fallback.resolution,
       monitor: typeof saved.monitor === "string" ? saved.monitor : fallback.monitor,
       playOnMister: typeof saved.playOnMister === "boolean" ? saved.playOnMister : fallback.playOnMister,
+      misterVertical: typeof saved.misterVertical === "boolean" ? saved.misterVertical : fallback.misterVertical,
+      misterInvert: typeof saved.misterInvert === "boolean" ? saved.misterInvert : fallback.misterInvert,
     };
   } catch {
     return fallback;

@@ -145,6 +145,9 @@ button:disabled { opacity: .5; cursor: default; }
 .settings-field select { width: 240px; max-width: 100%; }
 .checkbox-field { display: flex; align-items: center; gap: 10px; font-size: 13px; margin-bottom: 24px; }
 .checkbox-field input { accent-color: var(--cyan); width: 16px; height: 16px; }
+.am-mister-screen { display: flex; flex-wrap: wrap; column-gap: 28px; margin-top: 14px; }
+.am-mister-screen .checkbox-field { margin-bottom: 0; }
+.am-mister-screen .checkbox-field:has(input:disabled) { opacity: 0.45; }
 .help-steps { padding-left: 24px; }
 .help-steps li { padding-left: 8px; margin: 24px 0; }
 .help-steps li::marker { color: var(--cyan); }

@@ -18,7 +18,7 @@ type Step = "idle" | "loading" | "choose" | "saving" | "done" | "error";
  * `host`/`password`: os de uma tela que já achou o MiSTer (Lite); sem eles, pede aqui.
  * Usuário e senha vazios usam os de fábrica do MiSTer (`root` / `1`).
  */
-export default function MisterConnect({ host: hostProp, password: passwordProp, rooms, tutorial, onImported }: {
+export default function MisterConnect({ host: hostProp, password: passwordProp, rooms, tutorial, onImported, onConnected }: {
   host?: string;
   password?: string;
   /** Catálogo: com ele, conectar também lê os jogos do MiSTer e sincroniza o menu ShmupX. */
@@ -27,6 +27,8 @@ export default function MisterConnect({ host: hostProp, password: passwordProp, 
   tutorial?: boolean;
   /** A biblioteca do MiSTer foi lida e guardada. */
   onImported?: () => void;
+  /** Conectou: o MiSTer respondeu e o jogador ficou ligado à conta. */
+  onConnected?: () => void;
 }) {
   const { t } = useI18n();
   const [library, setLibrary] = useState<MisterLibrary | null>(null);
@@ -87,6 +89,7 @@ export default function MisterConnect({ host: hostProp, password: passwordProp, 
           .then((added) => setMenu({ added }))
           .catch((error) => setMenu({ error: errorMessage(error) }));
       }
+      onConnected?.();
     } catch (error) {
       setStep("error");
       setMessage(t(errorMessage(error)));

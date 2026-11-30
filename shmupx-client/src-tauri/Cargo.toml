@@ -20,7 +20,7 @@ tauri-build = { version = "2.7.1", features = [] }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
-tauri = { version = "2.12.1", features = [] }
+tauri = { version = "2.12.1", features = ["tray-icon"] }
 tauri-plugin-log = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "process", "time", "sync", "macros", "io-util"] }
 sysinfo = "0.33"
@@ -65,6 +65,8 @@ windows-core = "0.62.2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
+# Fechar deixa o ShmupX na bandeja: abrir de novo pelo atalho mostra a janela, sem segundo Client.
+tauri-plugin-single-instance = "2"
 
 [dev-dependencies]
 rodio = { version = "0.19", default-features = false }  # só nos testes da live (tom de teste)

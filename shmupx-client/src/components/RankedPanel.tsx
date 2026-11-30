@@ -3,7 +3,10 @@ import { useI18n } from "../i18n";
 import type { GameMode, GameRoom, PlayOn } from "../types/room";
 import { liveActive, liveTakesGame, useLive, useYouTube, type LiveLaunch } from "../data/useLive";
 import { readEmulatorLibrary, romsFor, systemFor } from "../data/emulatorLibrary";
-import { emulatorVideoForLaunch } from "../data/emulatorSettings";
+import { emulatorVideoForLaunch, readEmulatorSettings } from "../data/emulatorSettings";
+import { readMisterLibrary } from "../data/misterLibrary";
+import { checkMister } from "../data/launchFailure";
+import MisterConnectDialog from "./MisterConnectDialog";
 import { caravanSecondsOf, runModeOf, setLastRankedMode } from "../data/gameModes";
 import { rankedLaunchFields } from "../data/playerCard";
 import { readEmulatorControls } from "../data/emulatorControls";
@@ -229,13 +232,33 @@ export default function RankedPanel({ room, uid, launcher, mode, platform, ranke
   const credits = useWallet(uid);
   // Clique na ficha: ela gira e, quase no fim do giro, pergunta Training Mode ou Ranked Mode.
   const [choosing, setChoosing] = useState(false);
+  // Vídeo na TV do MiSTer com o MiSTer fora do ar: antes dos modos, a janela Conectar MiSTer FPGA.
+  const [connectingMister, setConnectingMister] = useState(false);
   const chooseTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(chooseTimer.current), []);
-  function insertCoin() {
+  const coinClick = useRef(0);
+  useEffect(() => () => { window.clearTimeout(chooseTimer.current); coinClick.current++; }, []);
+  async function insertCoin() {
     setCoinSpin((n) => n + 1);
     window.clearTimeout(chooseTimer.current);
+    const click = ++coinClick.current;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    chooseTimer.current = window.setTimeout(() => setChoosing(true), reduced ? 0 : 1100);
+    // A conferência do MiSTer (até 1,5 s) corre junto com o giro da ficha.
+    const spun = new Promise<void>((done) => { chooseTimer.current = window.setTimeout(done, reduced ? 0 : 1100); });
+    const [misterOk] = await Promise.all([misterTvReady(), spun]);
+    // Outro clique na ficha (ou a tela fechou) enquanto conferia: vale o último.
+    if (click !== coinClick.current) return;
+    if (misterOk) setChoosing(true);
+    else setConnectingMister(true);
+  }
+  /**
+   * Jogo no ShmupX Emulator com o vídeo no Monitor CRT no MiSTer (sem GPU): o MiSTer tem que estar
+   * conectado (importado em MiSTer FPGA) e respondendo na rede. Outros casos: pronto.
+   */
+  async function misterTvReady(): Promise<boolean> {
+    if (target !== "emulator" || readEmulatorSettings().resolution !== "mister") return true;
+    const host = readMisterLibrary()?.host?.trim();
+    if (!host) return false;
+    return (await checkMister(host)) === null;
   }
   /** Ranked Mode: gasta 1 ficha, grava e vale ranking; com Live On, abre o jogo já transmitindo. */
   function playRanked() {
@@ -277,10 +300,11 @@ export default function RankedPanel({ room, uid, launcher, mode, platform, ranke
   }));
 
   const coin = (
-    <CreditsBadge uid={uid} className="room-credits" spin={coinSpin} onPlay={insertCoin} live={withLive}
+    <CreditsBadge uid={uid} className="room-credits" spin={coinSpin} onPlay={() => void insertCoin()} live={withLive}
       playDisabled={launcher.isLaunching || busy || (liveOn && !liveSwitch)}
       playTitle={liveSwitch ? t("A live continua: o jogo abre na mesma janela e a partida entra na live.") : liveOn && !liveHere ? t("Há uma live em andamento em outra sala.") : t(eventChoices.length > 0 ? "Clique na ficha para jogar: Training Mode, Ranked Mode ou o evento." : "Clique na ficha para jogar: Training Mode ou Ranked Mode.")} />
   );
+  const misterDialog = connectingMister && <MisterConnectDialog onClose={() => setConnectingMister(false)} onConnected={() => { setConnectingMister(false); setChoosing(true); }} />;
   const dialog = choosing && <PlayModeDialog game={room.title} mode={mode} platform={target} withLive={withLive} livePublic={prefs.public} rankedBlocked={rankedBlocked} rankingSoon={comingSoon} events={eventChoices} onTraining={playTraining} onRanked={playRanked} onEvent={playEvent} onClose={() => setChoosing(false)} />;
   const recordGameplay = useRecordGameplay();
   // Com a live ligada, a partida não grava no PC (a live fica no YouTube): o interruptor desabilita.
@@ -316,13 +340,14 @@ export default function RankedPanel({ room, uid, launcher, mode, platform, ranke
   );
 
   if (compact) {
-    return <div className="room-header-side is-compact">{coin}{setup}{dialog}{options}</div>;
+    return <div className="room-header-side is-compact">{coin}{setup}{dialog}{misterDialog}{options}</div>;
   }
   return (
     <div className="room-header-side">
       <div className="room-side-stack">{setup}{options}</div>
       {coin}
       {dialog}
+      {misterDialog}
     </div>
   );
 }

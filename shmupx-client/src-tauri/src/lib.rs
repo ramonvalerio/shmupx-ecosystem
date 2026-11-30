@@ -7,6 +7,7 @@
 
 pub mod analysis;
 pub mod auth;
+pub mod bandeja;
 pub mod capture;
 pub mod chat;
 pub mod inicio;
@@ -34,7 +35,11 @@ pub fn run() {
     // A interface baixada (sem instalador) entra no lugar da embutida, na mesma origem.
     let mut context = tauri::generate_context!();
     interface::instalar(&mut context);
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Um Client só: abrir o ShmupX de novo (atalho, menu Iniciar) traz a janela que está na bandeja.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| bandeja::mostrar(app)));
+    let app = builder
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -45,6 +50,7 @@ pub fn run() {
         .manage(steam::controles::CapturaState::default())
         .invoke_handler(tauri::generate_handler![
             app_version,
+            bandeja::bandeja_idioma,
             interface::interface_aplicar,
             interface::interface_confirmar,
             interface::interface_versao,
@@ -117,6 +123,8 @@ pub fn run() {
             live::commands::live_abrir,
             chat::chat_abrir_link,
         ])
+        // Fechar a janela principal deixa o ShmupX na bandeja; Sair, no menu do ícone, fecha o app.
+        .on_window_event(bandeja::ao_evento_da_janela)
         .setup(|app| {
             // Log do sistema (arquivo na pasta de logs do app): os detalhes técnicos das falhas ficam
             // aqui, e a interface mostra ao jogador só o que ele pode fazer. Na versão instalada, só
@@ -137,6 +145,10 @@ pub fn run() {
             // Runs do ranking local que ainda não chegaram ao servidor (jogadas offline ou com o envio
             // falhando): vão para o ranking online quando ele responder.
             capture::sincronizar::iniciar(app.handle().clone());
+            // Sem o ícone (falha do sistema), fechar a janela fecha o app, como antes.
+            if let Err(e) = bandeja::criar(app.handle()) {
+                log::warn!("ícone da bandeja indisponível: {e}");
+            }
 
             inicio::abriu();
             Ok(())

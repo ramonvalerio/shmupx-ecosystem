@@ -346,6 +346,10 @@ pub struct VideoDoMotor {
     /// Play on MiSTer: na TV pelo MiSTer, o controle é o ligado no MiSTer; desmarcado, o do PC
     /// (com o mapeamento do Client).
     pub play_on_mister: bool,
+    /// Na TV pelo MiSTer: monitor de pé (tate), o jogo vertical gira 90° e ocupa a tela toda.
+    pub mister_vertical: bool,
+    /// Na TV pelo MiSTer: imagem de cabeça para baixo (180°).
+    pub mister_invert: bool,
 }
 
 impl Default for VideoDoMotor {
@@ -360,6 +364,8 @@ impl Default for VideoDoMotor {
             mister_usuario: None,
             mister_senha: None,
             play_on_mister: false,
+            mister_vertical: false,
+            mister_invert: false,
         }
     }
 }
@@ -512,6 +518,14 @@ fn argumentos_de_video(video: &VideoDoMotor, janela: bool, scanlines_disponiveis
             // Sem janela no PC, o motor nunca fica em foco: o controle do PC (DirectInput) só chega
             // ao jogo com a leitura em segundo plano.
             args.push("-background_input".into());
+        }
+        // Vertical: monitor de pé, o jogo vertical gira 90° e vai no modo nativo dele (o horizontal
+        // não gira). Inverter tela: mais 180° (o giro para o outro lado; sem Vertical, espelha X e Y).
+        match (video.mister_vertical, video.mister_invert) {
+            (true, false) => args.push("-autoror".into()),
+            (true, true) => args.push("-autorol".into()),
+            (false, true) => args.extend(["-flipx".into(), "-flipy".into()]),
+            (false, false) => {}
         }
         return args;
     }
@@ -881,6 +895,11 @@ mod tests {
         assert_eq!(argumentos_de_video(&mister, true, true, true, true), ["-video", "mister", "-mister_ip", "192.168.0.7", "-aspect", "4:3", "-background_input"]);
         let com_controle = VideoDoMotor { play_on_mister: true, ..mister.clone() };
         assert_eq!(argumentos_de_video(&com_controle, true, true, true, true), ["-video", "mister", "-mister_ip", "192.168.0.7", "-aspect", "4:3", "-joystickprovider", "mister"]);
+        // Vertical e Inverter tela: giro do jogo na TV do MiSTer.
+        let fim = |v: VideoDoMotor| argumentos_de_video(&v, true, true, true, true)[6..].to_vec();
+        assert_eq!(fim(VideoDoMotor { mister_vertical: true, ..com_controle.clone() }), ["-joystickprovider", "mister", "-autoror"]);
+        assert_eq!(fim(VideoDoMotor { mister_vertical: true, mister_invert: true, ..com_controle.clone() }), ["-joystickprovider", "mister", "-autorol"]);
+        assert_eq!(fim(VideoDoMotor { mister_invert: true, ..mister.clone() }), ["-background_input", "-flipx", "-flipy"]);
         assert_eq!(argumentos_de_video(&VideoDoMotor { mister_host: "x; rm".into(), ..mister.clone() }, false, true, true, true)[0], "-window");
         assert_eq!(argumentos_de_video(&VideoDoMotor { mister_host: String::new(), ..mister }, false, true, true, true)[0], "-window");
         let crt = VideoDoMotor { resolution: "crt15".into(), ..padrao.clone() };

@@ -130,6 +130,11 @@ export default function GameVideoPanel({ settings, update, art, game, cabinet }:
                 <small>{t(MISTER_MONITOR.tile)}</small>
               </button>
             </div>
+            {/* Tela da TV do MiSTer: só com o Monitor CRT no MiSTer escolhido. */}
+            <div className="am-mister-screen">
+              <label className="checkbox-field" title={t("Monitor de pé: o jogo vertical gira e ocupa a tela toda da TV do MiSTer.")}><input type="checkbox" disabled={!mister} checked={settings.misterVertical} onChange={(event) => update({ ...settings, misterVertical: event.target.checked })} />{t("Vertical")}</label>
+              <label className="checkbox-field" title={t("Vira a imagem na TV do MiSTer de cabeça para baixo.")}><input type="checkbox" disabled={!mister} checked={settings.misterInvert} onChange={(event) => update({ ...settings, misterInvert: event.target.checked })} />{t("Inverter tela")}</label>
+            </div>
             {savedMonitorGone && !mister && <p className="am-note">{t("O monitor escolhido não está ligado agora: os jogos abrem no principal do Windows até ele voltar.")}</p>}
             {mister && <p className="am-note">{t(MISTER_MONITOR.detail)}</p>}
             {mister && !readMisterLibrary()?.host && <p className="am-note">{t("Conecte o seu MiSTer em Importar jogos › MiSTer FPGA para usar esta opção.")}</p>}
