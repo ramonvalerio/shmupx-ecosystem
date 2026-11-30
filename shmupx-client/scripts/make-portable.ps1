@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Roda depois do tauri build (o `npm run bundle` já chama). Junta numa pasta o que o instalador
-  põe em Arquivos de Programas — shmupx-client.exe, runtime (Visual C++ e DirectML), engine,
+  põe em Arquivos de Programas — shmupx-client.exe, runtime (Visual C++), engine,
   validator, games, ffmpeg — mais o instalador do WebView2 e a marca `.portable`, e anexa tudo,
   compactado, ao lançador (shmupx-client\portable).
 
@@ -27,7 +27,7 @@ $release = Join-Path $alvo "release"
 $versao = (Get-Content -Raw (Join-Path $tauri "tauri.conf.json") | ConvertFrom-Json).version
 $exe = Join-Path $release "shmupx-client.exe"
 if (-not (Test-Path $exe)) { throw "não achei ${exe}: rode o tauri build antes" }
-foreach ($item in "runtime\DirectML.dll", "webview2\MicrosoftEdgeWebview2Setup.exe", "engine\shmupx-engine.exe", "validator\shmupx-validator.exe") {
+foreach ($item in "runtime\vcruntime140.dll", "webview2\MicrosoftEdgeWebview2Setup.exe", "engine\shmupx-engine.exe", "validator\shmupx-validator.exe") {
     if (-not (Test-Path (Join-Path $bundle $item))) { throw "falta $item em ${bundle}: rode scripts\prepare-bundle.ps1" }
 }
 

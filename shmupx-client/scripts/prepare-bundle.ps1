@@ -14,8 +14,7 @@
               release pública windows-latest de ramonvalerio/shmupx-engine (SHA-256 conferido),
               ou o de -Emulador
   runtime\    DLLs que o shmupx-client.exe exige e que um Windows recém-instalado não tem: o
-              Visual C++ (msvcp140*, vcruntime140*, puxados pelo ONNX Runtime) e o DirectML 1.15
-              (o do Windows 10 antigo não tem DMLCreateDevice1). O instalador põe ao lado do exe
+              Visual C++ (msvcp140*, vcruntime140*). O instalador põe ao lado do exe
               (tauri.bundle.windows.conf.json), então o jogador não instala nada à parte.
   webview2\   instalador oficial do WebView2: o Client roda quando falta o WebView2 (src-tauri\src\inicio.rs)
 
@@ -117,13 +116,10 @@ if (-not $crt) { throw "não achei o Visual C++ redistribuível (VC\Redist\MSVC\
 foreach ($dll in "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
     Copy-Item "$($crt.FullName)\$dll" "$saida\runtime\$dll"
 }
-# O DirectML que o ONNX Runtime (crate ort) baixou junto com ele.
-$dml = Get-ChildItem "$env:LOCALAPPDATA\ort.pyke.io\dfbin\x86_64-pc-windows-msvc" -Recurse -Filter DirectML.dll -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $dml) { throw "DirectML.dll do ONNX Runtime não encontrado: compile o Client uma vez (cargo build --release) e rode de novo" }
-if ([version]($dml.VersionInfo.FileVersion -replace '[^\d.].*$') -lt [version]"1.15") { throw "DirectML $($dml.VersionInfo.FileVersion) antigo demais em $($dml.FullName)" }
-Copy-Item $dml.FullName "$saida\runtime\DirectML.dll"
-Write-Host "Runtime: Visual C++ $((Get-Item "$saida\runtime\msvcp140.dll").VersionInfo.ProductVersion), DirectML $($dml.VersionInfo.ProductVersion)"
+# Sem ONNX Runtime/DirectML: o ONNX Runtime pré-compilado (crate ort) exigia AVX2/FMA e o Client
+# fechava ao abrir em processadores sem AVX2 (0xc000001d). O DirectML de um pacote antigo sai.
+Remove-Item "$saida\runtime\DirectML.dll" -ErrorAction SilentlyContinue
+Write-Host "Runtime: Visual C++ $((Get-Item "$saida\runtime\msvcp140.dll").VersionInfo.ProductVersion)"
 
 # Instalador oficial do WebView2 (bootstrapper, ~2 MB): a versão portátil não tem instalador NSIS,
 # então o lançador dela roda este quando o Windows não tem o WebView2.

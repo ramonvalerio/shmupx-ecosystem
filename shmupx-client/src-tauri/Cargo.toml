@@ -31,7 +31,6 @@ cpal = "0.15"
 hound = "3.5"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls-native-roots", "charset", "http2", "system-proxy"] }
 rodio = { version = "0.19", default-features = false, features = ["mp3"] }
-ort = "2.0.0-rc.13"
 image = { version = "0.25", default-features = false, features = ["png"] }
 sha2 = "0.10"
 # assinatura da interface publicada sem instalador (a mesma verificação do updater)

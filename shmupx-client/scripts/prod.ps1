@@ -58,7 +58,7 @@ Write-Host "Tudo o que você fizer (chat, runs, perfil) vale para os jogadores r
 
 # 2. Recursos do instalador.
 if ($Emulador) { $Preparar = $true }
-if ($Preparar -or -not (Test-Path "$bundle\engine\shmupx-engine.exe") -or -not (Test-Path "$bundle\runtime\DirectML.dll") -or -not (Test-Path "$bundle\ytdlp\yt-dlp.exe")) {
+if ($Preparar -or -not (Test-Path "$bundle\engine\shmupx-engine.exe") -or -not (Test-Path "$bundle\runtime\vcruntime140.dll") -or -not (Test-Path "$bundle\ytdlp\yt-dlp.exe")) {
     $opcoes = @{ ReusarMotor = $true }
     if ($Emulador) { $opcoes.Emulador = $Emulador }
     & (Join-Path $PSScriptRoot "prepare-bundle.ps1") @opcoes
@@ -87,7 +87,9 @@ foreach ($pasta in "engine", "validator", "games", "ffmpeg", "ytdlp") {
     if (Test-Path $destino) { Remove-Item -Recurse -Force $destino }
     Copy-Item -Recurse (Join-Path $bundle $pasta) $destino
 }
-# Runtime (Visual C++ e DirectML) solto ao lado do exe, como o instalador põe.
+# Runtime (Visual C++) solto ao lado do exe, como o instalador põe. O DirectML de um build antigo
+# sai (o Client não usa mais o ONNX Runtime).
+Remove-Item (Join-Path $bundle "runtime\DirectML.dll"), (Join-Path $release "DirectML.dll") -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $bundle "runtime\*.dll") $release
 
 # 5. Abre fora do terminal.
