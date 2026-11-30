@@ -151,7 +151,7 @@ async fn responder(stream: &mut TcpStream, status: &str, corpo: &str) {
     let _ = stream.shutdown().await;
 }
 
-fn aleatorio_base64(bytes: usize) -> Result<String, String> {
+pub(crate) fn aleatorio_base64(bytes: usize) -> Result<String, String> {
     let mut buffer = vec![0u8; bytes];
     getrandom::getrandom(&mut buffer)
         .map_err(|e| format!("falha ao gerar valor aleatório: {e}"))?;

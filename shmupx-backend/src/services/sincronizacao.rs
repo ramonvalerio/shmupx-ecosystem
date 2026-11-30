@@ -122,12 +122,8 @@ async fn sincronizar_na_transacao(fs: &Firestore, tx: &str, uid: &str, run: &Run
             false
         }
         // Run paga que sumiu do banco: foi podada por estar abaixo do recorde, depois de um envio
-        // que deu certo. Nada a registrar.
-        (None, false) => {
-            escritas.push(criar(fs, &marcador, campos(&[("ownerId", texto(uid)), ("runId", texto(&run.id_local)), ("createdAt", data(agora))])));
-            fs.confirmar(tx, escritas).await?;
-            return Ok(Sincronizada::Registrada { run_id: run.id_local.clone(), offline_nova: false });
-        }
+        // que deu certo. Só o marcador, para os próximos reenvios.
+        (None, false) => false,
         // Run offline: a ficha sai agora e a gameplay nasce com o resultado.
         (None, true) => {
             let jogo = fs

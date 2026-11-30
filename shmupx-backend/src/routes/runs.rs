@@ -116,10 +116,9 @@ async fn encerrar_run(
     Ok(Json(gameplays::encerrar(&firestore, &usuario.uid, &payload.run_id).await?))
 }
 
+/// O resultado de uma run, igual no envio normal e na sincronização.
 #[derive(Debug, Deserialize)]
-struct SubmeterRunPayload {
-    run_id: String,
-    jogo_id: String,
+struct ResultadoPayload {
     score_bruto: i64,
     /// Opcionais: o MiSTer só lê o placar.
     #[serde(default)]
@@ -144,6 +143,42 @@ struct SubmeterRunPayload {
     zerou: Option<bool>,
 }
 
+impl From<ResultadoPayload> for Resultado {
+    fn from(p: ResultadoPayload) -> Self {
+        Resultado {
+            score_bruto: p.score_bruto,
+            vidas_perdidas: p.vidas_perdidas,
+            continues_usados: p.continues_usados,
+            rota: p.rota,
+            bombas_usadas: p.bombas_usadas,
+            nave: p.nave,
+            sobrevivencia_ms: p.sobrevivencia_ms,
+            estagio: p.estagio,
+            zerou: p.zerou,
+        }
+    }
+}
+
+/// A marca da run para comparar no ranking (a mesma regra de 1CC de `recordes`).
+fn marca_da_run(resultado: &Resultado, modo: Option<&str>) -> placar::Marca {
+    placar::Marca {
+        score: resultado.score_bruto,
+        sobrevivencia_ms: resultado.sobrevivencia_ms.map(i64::from),
+        mortes: resultado.vidas_perdidas.map(i64::from),
+        bombas: resultado.bombas_usadas.map(i64::from),
+        um_credito: placar::e_um_credito(modo, resultado.zerou == Some(true), resultado.continues_usados.unwrap_or(0).into()),
+        estagio: resultado.estagio.map(i64::from),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SubmeterRunPayload {
+    run_id: String,
+    jogo_id: String,
+    #[serde(flatten)]
+    resultado: ResultadoPayload,
+}
+
 /// Resultado registrado, com a posição da run, o pódio da sala e o destaque (top 3 com live).
 /// `online`: a run é o recorde do jogador (em alguma tabela) e ficou no ranking online; senão ela
 /// vale só no ranking local do Client e saiu do banco.
@@ -156,6 +191,29 @@ struct RespostaEnvio {
     depois: DepoisDoEnvio,
 }
 
+/// Depois de o resultado entrar numa gameplay (envio normal ou sincronização): só o recorde fica no
+/// ranking online (a run atual contra o que está no banco), e a resposta leva a posição, o pódio e o
+/// destaque. Run abaixo do recorde: sem registro no ranking, mas com o RANK que o placar teria.
+async fn depois_do_resultado(
+    fs: &Firestore,
+    youtube: Option<&YouTube>,
+    uid: &str,
+    jogo_id: &str,
+    run: RunSubmetida,
+    modo: Option<&str>,
+    marca: placar::Marca,
+) -> RespostaEnvio {
+    let online = recordes::manter_so_os_recordes(fs, uid, jogo_id, &run.run_id).await.unwrap_or_else(|e| {
+        eprintln!("recordes: run {}: {e:?}", run.run_id);
+        true
+    });
+    let mut depois = destaques::depois_do_envio(fs, youtube, uid, &run.run_id, jogo_id).await;
+    if depois.posicao.is_none() && !online {
+        depois.posicao = destaques::posicao_fora_do_recorde(fs, uid, jogo_id, modo, marca).await;
+    }
+    RespostaEnvio { run, online, depois }
+}
+
 /// `POST /api/runs`: registra o resultado do validador offline na run indicada. Reenvio do mesmo
 /// resultado é idempotente; a gameplay fica em `needs_review` até a aprovação do backend.
 async fn submeter_run(
@@ -164,29 +222,12 @@ async fn submeter_run(
     Extension(usuario): Extension<FirebaseUser>,
     Json(payload): Json<SubmeterRunPayload>,
 ) -> Result<Json<RespostaEnvio>, AppError> {
-    let resultado = Resultado {
-        score_bruto: payload.score_bruto,
-        vidas_perdidas: payload.vidas_perdidas,
-        continues_usados: payload.continues_usados,
-        rota: payload.rota,
-        bombas_usadas: payload.bombas_usadas,
-        nave: payload.nave,
-        sobrevivencia_ms: payload.sobrevivencia_ms,
-        estagio: payload.estagio,
-        zerou: payload.zerou,
-    };
-    let marca = placar::Marca {
-        score: resultado.score_bruto,
-        sobrevivencia_ms: resultado.sobrevivencia_ms.map(i64::from),
-        mortes: resultado.vidas_perdidas.map(i64::from),
-        bombas: resultado.bombas_usadas.map(i64::from),
-        um_credito: resultado.zerou == Some(true) && resultado.continues_usados.unwrap_or(0) == 0,
-        estagio: resultado.estagio.map(i64::from),
-    };
-    let run = gameplays::submeter(&firestore, &usuario.uid, &payload.run_id, &payload.jogo_id, resultado).await?;
+    let resultado = Resultado::from(payload.resultado);
+    let run = gameplays::submeter(&firestore, &usuario.uid, &payload.run_id, &payload.jogo_id, resultado.clone()).await?;
     // O modo e a live da run, lidos antes da poda: uma run abaixo do recorde sai do banco.
     let gameplay = firestore.ler_documento(&format!("gameplays/{}", payload.run_id)).await.ok().flatten();
     let modo = gameplay.as_ref().and_then(|gameplay| ler_texto(gameplay, "mode"));
+    let marca = marca_da_run(&resultado, modo.as_deref());
     let broadcast = gameplay.as_ref().and_then(|g| ler_mapa(g, "live")).and_then(|live| ler_texto(&live, "broadcastId"));
     if let (Some(youtube), Some(broadcast)) = (youtube.clone(), broadcast) {
         let vod = TituloDaLive {
@@ -198,19 +239,7 @@ async fn submeter_run(
         };
         tokio::spawn(renomear_live(firestore.clone(), youtube, vod));
     }
-    // Ranking online só com o recorde: a run atual contra o que está no banco.
-    let online = recordes::manter_so_os_recordes(&firestore, &usuario.uid, &payload.jogo_id, &payload.run_id)
-        .await
-        .unwrap_or_else(|e| {
-            eprintln!("recordes: run {}: {e:?}", payload.run_id);
-            true
-        });
-    let mut depois = destaques::depois_do_envio(&firestore, youtube.as_deref(), &usuario.uid, &payload.run_id, &payload.jogo_id).await;
-    // Run abaixo do recorde do jogador: sem registro no ranking, mas com o RANK que o placar teria.
-    if depois.posicao.is_none() && !online {
-        depois.posicao = destaques::posicao_fora_do_recorde(&firestore, &usuario.uid, &payload.jogo_id, modo.as_deref(), marca).await;
-    }
-    Ok(Json(RespostaEnvio { run, online, depois }))
+    Ok(Json(depois_do_resultado(&firestore, youtube.as_deref(), &usuario.uid, &payload.jogo_id, run, modo.as_deref(), marca).await))
 }
 
 #[derive(Debug, Deserialize)]
@@ -224,28 +253,13 @@ struct SincronizarRunPayload {
     modo: Option<String>,
     /// Fim da partida, pelo relógio do PC (ms desde a época Unix).
     jogada_em_ms: i64,
-    score_bruto: i64,
-    #[serde(default)]
-    vidas_perdidas: Option<i32>,
-    #[serde(default)]
-    continues_usados: Option<i32>,
-    #[serde(default)]
-    rota: Option<String>,
-    #[serde(default)]
-    bombas_usadas: Option<i32>,
-    #[serde(default)]
-    nave: Option<String>,
-    #[serde(default)]
-    sobrevivencia_ms: Option<i32>,
-    #[serde(default)]
-    estagio: Option<i32>,
-    #[serde(default)]
-    zerou: Option<bool>,
+    #[serde(flatten)]
+    resultado: ResultadoPayload,
 }
 
 /// `POST /api/runs/sync`: uma run do ranking local que ainda não chegou ao servidor (jogada com o
 /// servidor fora do ar, ou paga mas sem o resultado). Ver `services::sincronizacao`. Depois, o mesmo
-/// que o envio normal: só o recorde fica no ranking online.
+/// que o envio normal.
 async fn sincronizar_run(
     Extension(firestore): Extension<Arc<Firestore>>,
     Extension(youtube): Extension<Option<Arc<YouTube>>>,
@@ -260,29 +274,12 @@ async fn sincronizar_run(
     let run = sincronizacao::RunLocal {
         id_local: payload.id_local,
         offline: payload.offline,
-        jogo_id: payload.jogo_id.clone(),
+        jogo_id: payload.jogo_id,
         modo: payload.modo.filter(|m| !m.is_empty()),
         jogada_em,
-        resultado: Resultado {
-            score_bruto: payload.score_bruto,
-            vidas_perdidas: payload.vidas_perdidas,
-            continues_usados: payload.continues_usados,
-            rota: payload.rota,
-            bombas_usadas: payload.bombas_usadas,
-            nave: payload.nave,
-            sobrevivencia_ms: payload.sobrevivencia_ms,
-            estagio: payload.estagio,
-            zerou: payload.zerou,
-        },
+        resultado: payload.resultado.into(),
     };
-    let marca = placar::Marca {
-        score: run.resultado.score_bruto,
-        sobrevivencia_ms: run.resultado.sobrevivencia_ms.map(i64::from),
-        mortes: run.resultado.vidas_perdidas.map(i64::from),
-        bombas: run.resultado.bombas_usadas.map(i64::from),
-        um_credito: run.resultado.zerou == Some(true) && run.resultado.continues_usados.unwrap_or(0) == 0,
-        estagio: run.resultado.estagio.map(i64::from),
-    };
+    let marca = marca_da_run(&run.resultado, run.modo.as_deref());
     if run.offline && gameplays::id_valido(&run.jogo_id) {
         estatisticas::garantir(&firestore, &usuario.uid, &run.jogo_id).await;
     }
@@ -290,19 +287,8 @@ async fn sincronizar_run(
     if let sincronizacao::Sincronizada::Registrada { offline_nova: true, .. } = &feito {
         estatisticas::run_comecou(&firestore, &usuario.uid, &run.jogo_id, jogada_em).await;
     }
-    let run_id = feito.run_id().to_string();
-    // Só o recorde fica no ranking online (a run atual contra o que está no banco).
-    let online = recordes::manter_so_os_recordes(&firestore, &usuario.uid, &run.jogo_id, &run_id)
-        .await
-        .unwrap_or_else(|e| {
-            eprintln!("recordes: run sincronizada {run_id}: {e:?}");
-            true
-        });
-    let mut depois = destaques::depois_do_envio(&firestore, youtube.as_deref(), &usuario.uid, &run_id, &run.jogo_id).await;
-    if depois.posicao.is_none() && !online {
-        depois.posicao = destaques::posicao_fora_do_recorde(&firestore, &usuario.uid, &run.jogo_id, run.modo.as_deref(), marca).await;
-    }
-    Ok(Json(RespostaEnvio { run: RunSubmetida { run_id, status: "needs_review" }, online, depois }))
+    let submetida = RunSubmetida { run_id: feito.run_id().to_string(), status: "needs_review" };
+    Ok(Json(depois_do_resultado(&firestore, youtube.as_deref(), &usuario.uid, &run.jogo_id, submetida, run.modo.as_deref(), marca).await))
 }
 
 /// A live de uma run, no canal do jogador, e o que vai no título dela.

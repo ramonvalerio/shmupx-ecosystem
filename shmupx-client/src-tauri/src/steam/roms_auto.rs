@@ -21,7 +21,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -31,8 +31,11 @@ const MODELO: &str = include_str!("../../roms.json");
 
 /// Catálogo do Lab guardado nos dados do app (a última versão baixada).
 pub const ARQUIVO_CATALOGO: &str = "roms-catalogo.json";
-/// Intervalo mínimo entre duas buscas do catálogo no servidor.
+/// Intervalo mínimo entre duas buscas do catálogo que deram certo.
 const INTERVALO_CATALOGO: Duration = Duration::from_secs(5 * 60);
+/// Depois de uma busca que falhou (sem internet, servidor fora), espera isto antes de tentar de novo:
+/// quem chama logo em seguida não espera outra vez o tempo limite da rede.
+const ESPERA_APOS_FALHA: Duration = Duration::from_secs(60);
 
 /// Tamanho máximo aceito para um ROM (os maiores do Neo Geo ficam bem abaixo disso).
 const TAMANHO_MAXIMO: u64 = 512 * 1024 * 1024;
@@ -151,49 +154,67 @@ fn lista(arquivo: &Path, catalogo: Option<&Path>) -> BTreeMap<String, Entrada> {
     lista
 }
 
+/// Quando a última busca do catálogo deu certo ou falhou.
+#[derive(Default)]
+struct BuscaDoCatalogo {
+    ok: Option<Instant>,
+    falha: Option<Instant>,
+}
+
 /// Busca o catálogo de ROMs do Lab (`GET /api/client/roms`) e o guarda em `destino` (troca atômica).
-/// No máximo uma vez a cada [`INTERVALO_CATALOGO`]; sem internet ou com o servidor fora do ar, fica a
-/// última versão guardada. Devolve se o catálogo foi atualizado agora.
-pub async fn atualizar_catalogo(url_base: &str, destino: &Path) -> bool {
-    static ULTIMA: Mutex<Option<Instant>> = Mutex::new(None);
-    {
-        let mut ultima = ULTIMA.lock().unwrap_or_else(|p| p.into_inner());
-        if ultima.is_some_and(|t| t.elapsed() < INTERVALO_CATALOGO) && destino.is_file() {
-            return false;
-        }
-        *ultima = Some(Instant::now());
+/// Uma busca por vez: quem chama durante uma busca espera por ela e já lê o resultado. Depois de uma
+/// busca certa, só busca de novo depois de [`INTERVALO_CATALOGO`]; depois de uma falha, depois de
+/// [`ESPERA_APOS_FALHA`] (enquanto isso, fica a última versão guardada). Devolve se o catálogo foi
+/// atualizado agora.
+pub async fn atualizar_catalogo(destino: &Path) -> bool {
+    static ESTADO: OnceLock<tokio::sync::Mutex<BuscaDoCatalogo>> = OnceLock::new();
+    let mut estado = ESTADO.get_or_init(Default::default).lock().await;
+    if estado.ok.is_some_and(|t| t.elapsed() < INTERVALO_CATALOGO) || estado.falha.is_some_and(|t| t.elapsed() < ESPERA_APOS_FALHA) {
+        return false;
     }
     let busca = async {
-        let cliente = reqwest::Client::builder().user_agent("ShmupX-Client").timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
-        let texto = cliente
-            .get(format!("{url_base}/api/client/roms"))
-            .send()
-            .await
-            .and_then(|r| r.error_for_status())
-            .map_err(|e| e.to_string())?
-            .text()
-            .await
-            .map_err(|e| e.to_string())?;
-        // Só guarda um catálogo que dá para usar.
-        let lista: BTreeMap<String, Entrada> = serde_json::from_str(&texto).map_err(|e| format!("catálogo inválido: {e}"))?;
-        if lista.is_empty() {
-            return Err("catálogo vazio".to_string());
-        }
-        if let Some(pasta) = destino.parent() {
-            std::fs::create_dir_all(pasta).map_err(|e| e.to_string())?;
-        }
-        let temporario = destino.with_extension("json.tmp");
-        std::fs::write(&temporario, texto.as_bytes()).and_then(|_| std::fs::rename(&temporario, destino)).map_err(|e| e.to_string())?;
+        let catalogo = crate::net::backend::catalogo_de_roms().await.map_err(|e| e.to_string())?;
+        // Só guarda um catálogo que dá para usar (vazio vale: só não acrescenta nada às outras camadas).
+        let lista: BTreeMap<String, Entrada> = serde_json::from_value(catalogo.clone()).map_err(|e| format!("catálogo inválido: {e}"))?;
+        let bytes = serde_json::to_vec(&catalogo).map_err(|e| e.to_string())?;
+        let destino = destino.to_path_buf();
+        tauri::async_runtime::spawn_blocking(move || gravar_catalogo(&destino, &bytes)).await.map_err(|e| e.to_string())??;
         Ok::<usize, String>(lista.len())
     };
     match busca.await {
         Ok(n) => {
             log::info!("roms: catálogo do Lab atualizado ({n} entradas)");
+            *estado = BuscaDoCatalogo { ok: Some(Instant::now()), falha: None };
             true
         }
         Err(e) => {
             log::warn!("roms: não deu para atualizar o catálogo do Lab ({e}); fica o guardado");
+            estado.falha = Some(Instant::now());
             false
+        }
+    }
+}
+
+/// Grava o catálogo com troca atômica. No Windows, a troca falha se uma leitura da lista estiver com o
+/// arquivo aberto naquele instante: tenta de novo algumas vezes.
+fn gravar_catalogo(destino: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(pasta) = destino.parent() {
+        std::fs::create_dir_all(pasta).map_err(|e| e.to_string())?;
+    }
+    let temporario = destino.with_extension("json.tmp");
+    std::fs::write(&temporario, bytes).map_err(|e| e.to_string())?;
+    let mut tentativa = 0;
+    loop {
+        match std::fs::rename(&temporario, destino) {
+            Ok(()) => return Ok(()),
+            Err(e) if tentativa < 5 && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                tentativa += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&temporario);
+                return Err(e.to_string());
+            }
         }
     }
 }

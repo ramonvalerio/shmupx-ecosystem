@@ -1,4 +1,4 @@
-import type { SessionRun } from "../types/submission";
+import { RUN_STATUSES, type SessionRun } from "../types/submission";
 
 /**
  * O que o Client guarda neste PC para nada se perder numa atualização:
@@ -99,7 +99,6 @@ export function screenToRestore(uid: string): SavedScreen | null {
   return restored?.uid === uid ? restored : null;
 }
 
-const RUN_STATUSES: SessionRun["status"][] = ["recording", "analyzing", "submitted", "expired", "failed"];
 export const INTERRUPTED_MESSAGE = "Interrompida: o ShmupX Client fechou antes de terminar a análise.";
 
 /**
@@ -112,7 +111,7 @@ export function parseRuns(raw: string | null, freshProcess: boolean): SessionRun
   if (!Array.isArray(value)) return [];
   return value
     .filter((run): run is SessionRun => Boolean(run) && typeof run === "object" && isString(run.id) && isString(run.gameId)
-      && typeof run.startedAt === "number" && RUN_STATUSES.includes(run.status))
+      && typeof run.startedAt === "number" && (RUN_STATUSES as readonly string[]).includes(run.status))
     .slice(0, MAX_SAVED_RUNS)
     .map((run) => freshProcess && (run.status === "recording" || run.status === "analyzing")
       ? { ...run, status: "failed" as const, endedAt: run.endedAt ?? run.startedAt, message: INTERRUPTED_MESSAGE, interrupted: true }

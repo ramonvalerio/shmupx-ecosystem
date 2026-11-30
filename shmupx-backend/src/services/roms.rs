@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::AppError;
 use crate::firestore::valor::{ler_lista_de_textos, ler_texto, lista_de_textos, texto};
 use crate::firestore::{Campos, DocumentoComDatas, Firestore};
-use crate::services::gameplays::id_valido;
+use crate::services::gameplays::{campos as campos_de, id_valido};
 
 const COLECAO: &str = "romCatalog";
 const ENDERECO_MAXIMO: usize = 500;
@@ -96,10 +96,7 @@ fn validar(id: &str, e: &mut RomEntrada) -> Result<(), AppError> {
 }
 
 fn campos(e: &RomEntrada) -> Campos {
-    let mut c: Campos = [("download", texto(&e.download)), ("require", lista_de_textos(&e.require))]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v))
-        .collect();
+    let mut c = campos_de(&[("download", texto(&e.download)), ("require", lista_de_textos(&e.require))]);
     if let Some(sistema) = &e.system {
         c.insert("system".into(), texto(sistema));
     }

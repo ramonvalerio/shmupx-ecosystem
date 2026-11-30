@@ -29,8 +29,8 @@ import { isSupported } from "../data/validation";
 import RankedPanel, { useRankedLive } from "./RankedPanel";
 import EventsCarousel from "./EventsCarousel";
 import { avatarOf, usePublicProfiles } from "../data/publicProfile";
-import { CHAT_SLOT_EVENT, netplayCertified } from "../data/netplay";
-import { inviteToPlay } from "./NetplayCenter";
+import { netplayCertified } from "../data/netplay";
+import { inviteToPlay, NetplayInviteCards } from "./NetplayCenter";
 import PlayerContextMenu from "./PlayerContextMenu";
 
 
@@ -204,8 +204,6 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
     const data = podiumRanking.data;
     if (data && data.jogo_id === room.id) keepPodium(podiumPlaces(data.entradas), Date.parse(data.atualizado_em) || 0);
   }, [podiumRanking.data, room.id, keepPodium]);
-  // O chat da sala acabou de aparecer: os convites de dupla pendentes podem entrar nele.
-  useEffect(() => { window.dispatchEvent(new Event(CHAT_SLOT_EVENT)); }, []);
   useEffect(() => {
     if (lastRun?.status !== "submitted" || !lastRun.podium || lastRun.gameId !== room.id) return;
     // O pódio chegou agora, calculado pelo backend no envio: vale mais que o ranking já mostrado.
@@ -394,8 +392,8 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
         {lastRun && <RunOutcome run={lastRun} onOpenRanking={onOpenRanking} />}
 
         <div className="room-chat-panel">
-          {/* Convites de dupla (NetplayCenter) aparecem aqui, sem bloquear a sala. */}
-          <div id="netplay-chat-slot" className="netplay-chat-slot" />
+          {/* Convites de dupla (NetplayCenter): no chat, sem bloquear a sala. */}
+          <NetplayInviteCards />
           <div className="room-chat-filters" role="tablist" aria-label={t("Filtro do chat")}>
             <button type="button" role="tab" aria-selected={filter === "everyone"} onClick={() => setFilter("everyone")}>
               <IconPlayers /> {t("Para todos")}

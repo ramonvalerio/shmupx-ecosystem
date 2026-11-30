@@ -71,8 +71,6 @@ export default function App() {
   const rooms = useCatalog(auth.state.status === "signed-in");
   // O listener da Steam é registrado uma vez; a ref evita que ele enxergue um catálogo antigo.
   const roomsRef = useRef(rooms);
-  // Jogos cuja run acabou de começar offline (`run://offline` antes da resposta do início).
-  const offlineStartsRef = useRef(new Set<string>());
   roomsRef.current = rooms;
 
   // Runs "Não enviada" guardadas (vídeo no disco): aparecem no ranking local para analisar de novo.
@@ -121,7 +119,14 @@ export default function App() {
   useEffect(() => setPublishedRooms(rooms), [rooms]);
   // Id do jogo → ROM (`roms.json`): lida ao abrir; mudar a lista redesenha as telas que usam o ROM.
   useRomList();
-  useEffect(() => { void loadRomList().catch((error) => console.warn("ROMs: falha ao ler o roms.json:", error)); }, []);
+  useEffect(() => {
+    const reload = () => void loadRomList().catch((error) => console.warn("ROMs: falha ao ler o roms.json:", error));
+    reload();
+    if (!isTauri()) return;
+    // O catálogo de ROMs do Lab mudou em segundo plano: lê a lista de novo (jogo novo já abre).
+    const stop = listen("roms://catalogo", reload);
+    return () => { void stop.then((unlisten) => unlisten()); };
+  }, []);
   useEffect(() => {
     if (!signedUid) { librarySyncedFor.current = null; return; }
     if (!isTauri() || rooms.length === 0 || librarySyncedFor.current === signedUid) return;
@@ -164,9 +169,11 @@ export default function App() {
     // Jogo aberto (Steam ou emulador): começa a run, vigiando o processo dele. `rom`: o aberto no
     // ShmupX Emulator (os validados pela memória não gravam vídeo).
     const startRun = (roomId: string, pid: number, steamAppId: number | null, rom: string | null = null) => {
-      invoke<number>("iniciar_corrida_safe", { jogoId: roomId, jogoPid: pid, steamAppId, modo: takePendingRunMode(roomId), evento: takePendingRunEvent(roomId), rom })
-        .then((nativePid) => {
-          const offline = offlineStartsRef.current.delete(roomId);
+      // `offline`: o servidor não respondeu, mas a partida vale (a sala avisa). Um Client antigo, com
+      // a interface nova publicada, devolve só o número do processo.
+      invoke<number | { pid: number; offline: boolean }>("iniciar_corrida_safe", { jogoId: roomId, jogoPid: pid, steamAppId, modo: takePendingRunMode(roomId), evento: takePendingRunEvent(roomId), rom })
+        .then((started) => {
+          const { pid: nativePid, offline } = typeof started === "number" ? { pid: started, offline: false } : started;
           const run: SessionRun = { id: crypto.randomUUID(), nativePid, gameId: roomId, startedAt: Date.now(), status: "recording", offline };
           setRuns((current) => [run, ...current]);
           setStartErrors(({ [roomId]: _, ...rest }) => rest);
@@ -208,19 +215,6 @@ export default function App() {
       setRuns((current) => current.map((run) => run.nativePid === event.payload.pid && run.gameId === jogoId && run.status === "recording" ? { ...run, endedAt, status: "expired" } : run));
     });
 
-    // Servidor fora do ar no início: a run vale offline (a sala avisa). O evento pode chegar antes da
-    // run existir aqui (a resposta do início ainda não voltou): fica guardado para ela.
-    const unlistenOffline = listen<{ jogo_id: string }>("run://offline", (event) => {
-      const gameId = event.payload.jogo_id;
-      offlineStartsRef.current.add(gameId);
-      setRuns((current) => {
-        const index = current.findIndex((run) => run.gameId === gameId && run.status === "recording");
-        if (index < 0) return current;
-        offlineStartsRef.current.delete(gameId);
-        return current.map((run, i) => i === index ? { ...run, offline: true } : run);
-      });
-    });
-
     // Run pendente (offline ou com envio falhando) que chegou ao ranking online depois.
     const unlistenSynced = listen<RunSyncedEvent>("run://sincronizada", (event) => {
       setRuns((current) => applyRunSynced(current, event.payload));
@@ -239,7 +233,6 @@ export default function App() {
 
     return () => {
       unlistenAnalysis.then((unlisten) => unlisten());
-      unlistenOffline.then((unlisten) => unlisten());
       unlistenSynced.then((unlisten) => unlisten());
       unlistenHighlight.then((unlisten) => unlisten());
       unlistenLaunched.then((unlisten) => unlisten());

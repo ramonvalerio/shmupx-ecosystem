@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch, type Timestamp } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch, type Timestamp } from "firebase/firestore";
 import { invoke } from "@tauri-apps/api/core";
 import { db } from "../auth/firebase";
 import type { GameRoom } from "../types/room";
@@ -45,9 +45,6 @@ export interface NetplaySession {
   reason?: string;
 }
 
-/** Convite sem prazo: fica pendente até ser aceito, recusado, cancelado ou substituído por outro convite. */
-/** Evento da janela: a sala com o chat foi montada (os convites aparecem nela). */
-export const CHAT_SLOT_EVENT = "shmupx:netplay-chat-slot";
 /** Depois de aceito, o anfitrião tem esse tempo para abrir o motor. */
 export const READY_TTL_MS = 45_000;
 
@@ -94,18 +91,18 @@ function randomKey(): string {
 }
 
 /**
- * Convida `guest` para jogar o jogo da sala em dupla. Antes, cancela os convites do anfitrião que
- * ainda estão pendentes (de qualquer jogador): um convite novo substitui os anteriores.
+ * Convida `guest` para jogar o jogo da sala em dupla. O convite não tem prazo: fica pendente até ser
+ * aceito, recusado, cancelado ou substituído. Um convite novo substitui os pendentes do anfitrião (de
+ * qualquer jogador), na mesma gravação: ou tudo vale, ou nada muda.
  */
 export async function createInvite(host: { uid: string; name: string }, guest: { uid: string; name: string }, room: GameRoom): Promise<string> {
   const pending = await getDocs(query(collection(db, COLLECTION), where("hostUid", "==", host.uid), where("active", "==", true)));
-  const stale = pending.docs.filter((d) => d.data().status === "invited");
-  if (stale.length > 0) {
-    const batch = writeBatch(db);
-    for (const d of stale) batch.update(d.ref, { status: "canceled", active: false, reason: "replaced", updatedAt: serverTimestamp() });
-    await batch.commit().catch((error) => console.warn("dupla: falha ao cancelar convites anteriores:", error));
+  const batch = writeBatch(db);
+  for (const d of pending.docs.filter((d) => d.data().status === "invited")) {
+    batch.update(d.ref, { status: "canceled", active: false, reason: "replaced", updatedAt: serverTimestamp() });
   }
-  const ref = await addDoc(collection(db, COLLECTION), {
+  const ref = doc(collection(db, COLLECTION));
+  batch.set(ref, {
     hostUid: host.uid,
     hostName: host.name.slice(0, 64),
     guestUid: guest.uid,
@@ -117,6 +114,7 @@ export async function createInvite(host: { uid: string; name: string }, guest: {
     active: true,
     createdAt: serverTimestamp(),
   });
+  await batch.commit();
   return ref.id;
 }
 
@@ -205,7 +203,7 @@ export interface NetplayInvites {
   decline: (session: NetplaySession) => void;
   cancelOutgoing: () => void;
 }
-const noInvites: NetplayInvites = { invites: [], outgoing: null, busy: false, accept: () => {}, decline: () => {}, cancelOutgoing: () => {} };
+export const noInvites: NetplayInvites = { invites: [], outgoing: null, busy: false, accept: () => {}, decline: () => {}, cancelOutgoing: () => {} };
 let invites: NetplayInvites = noInvites;
 const inviteListeners = new Set<() => void>();
 export function publishNetplayInvites(next: NetplayInvites) {

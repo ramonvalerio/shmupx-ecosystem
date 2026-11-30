@@ -85,10 +85,6 @@ fn com_sufixo(arquivo: &Path, sufixo: &str) -> PathBuf {
     arquivo.with_file_name(nome)
 }
 
-fn agora_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
 /// `Ok(None)`: o arquivo não existe. `Err`: existe mas não dá para ler (corrompido).
 fn ler_arquivo(arquivo: &Path) -> Result<Option<Vec<EntradaLocal>>, String> {
     match std::fs::read(arquivo) {
@@ -99,12 +95,14 @@ fn ler_arquivo(arquivo: &Path) -> Result<Option<Vec<EntradaLocal>>, String> {
 }
 
 /// Lê a tabela. Arquivo ilegível: vai para `.corrompido-<ms>` (nunca é sobrescrito) e a leitura
-/// segue pela cópia `.bak`, a versão boa anterior.
+/// segue pela cópia `.bak`, a versão boa anterior. Sem o arquivo (a escrita parou entre as duas
+/// trocas de [`gravar_em`]), também vale o `.bak`.
 fn ler_de(arquivo: &Path) -> Vec<EntradaLocal> {
     match ler_arquivo(arquivo) {
-        Ok(lista) => return lista.unwrap_or_default(),
+        Ok(Some(lista)) => return lista,
+        Ok(None) => {}
         Err(e) => {
-            let guardado = com_sufixo(arquivo, &format!(".corrompido-{}", agora_ms()));
+            let guardado = com_sufixo(arquivo, &format!(".corrompido-{}", crate::live::agora_ms()));
             log::error!("ranking local: {} ilegível ({e}); guardado em {}", arquivo.display(), guardado.display());
             if let Err(e) = std::fs::rename(arquivo, &guardado) {
                 log::error!("ranking local: não deu para guardar o arquivo ilegível: {e}");
@@ -120,7 +118,9 @@ fn ler_de(arquivo: &Path) -> Vec<EntradaLocal> {
     }
 }
 
-/// Grava de forma atômica: escreve num temporário, guarda a versão atual em `.bak` e troca.
+/// Grava de forma atômica: escreve num temporário, a versão atual vira o `.bak` e o temporário
+/// assume o lugar dela. Quem chama ([`alterar`]) acabou de ler o arquivo: se estivesse ilegível, ele
+/// já teria ido para `.corrompido-<ms>`, então o que vira `.bak` é sempre uma versão boa.
 fn gravar_em(arquivo: &Path, lista: &[EntradaLocal]) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(pasta) = arquivo.parent() {
@@ -133,8 +133,8 @@ fn gravar_em(arquivo: &Path, lista: &[EntradaLocal]) -> std::io::Result<()> {
         f.write_all(&bytes)?;
         f.sync_all()?;
     }
-    if arquivo.exists() && ler_arquivo(arquivo).is_ok() {
-        let _ = std::fs::copy(arquivo, com_sufixo(arquivo, ".bak"));
+    if arquivo.exists() {
+        std::fs::rename(arquivo, com_sufixo(arquivo, ".bak"))?;
     }
     std::fs::rename(&temporario, arquivo)
 }
@@ -154,70 +154,91 @@ fn acrescentar(lista: &mut Vec<EntradaLocal>, entrada: EntradaLocal) {
     }
 }
 
-/// Lê, muda e grava a tabela com a trava; avisa a tela do jogo que mudou.
-fn alterar(app: &AppHandle, jogo: &str, mudar: impl FnOnce(&mut Vec<EntradaLocal>) -> bool) {
+/// Lê, muda e grava a tabela com a trava; avisa a tela de cada jogo que mudou (`mudar` devolve os
+/// jogos alterados; nenhum, nada é gravado).
+fn alterar(app: &AppHandle, mudar: impl FnOnce(&mut Vec<EntradaLocal>) -> Vec<String>) {
     let _trava = ARQUIVO.lock().unwrap_or_else(|p| p.into_inner());
     let Some(arquivo) = caminho(app) else { return };
     let mut lista = ler_de(&arquivo);
-    if !mudar(&mut lista) {
+    let mut jogos = mudar(&mut lista);
+    if jogos.is_empty() {
         return;
     }
     if let Err(e) = gravar_em(&arquivo, &lista) {
         log::error!("ranking local: não foi possível salvar: {e}");
         return;
     }
-    let _ = app.emit(EVENTO, jogo.to_string());
+    jogos.sort();
+    jogos.dedup();
+    for jogo in jogos {
+        let _ = app.emit(EVENTO, jogo);
+    }
 }
 
-/// Guarda uma run (aceita pelo servidor ou pendente) no ranking local e avisa a tela.
-pub fn registrar(app: &AppHandle, entrada: EntradaLocal) {
-    let jogo = entrada.jogo_id.clone();
-    alterar(app, &jogo, |lista| {
-        acrescentar(lista, entrada);
-        true
-    });
-}
-
-/// Runs da conta que ainda não chegaram ao servidor, do maior placar para o menor.
-pub fn pendentes(app: &AppHandle, uid: &str) -> Vec<EntradaLocal> {
+/// Runs que passam em `filtro`, do maior placar para o menor (no empate, a mais antiga): a ordem do
+/// ranking local e a da sincronização (a que pode virar recorde chega antes).
+fn ler_filtrado(app: &AppHandle, filtro: impl Fn(&EntradaLocal) -> bool) -> Vec<EntradaLocal> {
     let _trava = ARQUIVO.lock().unwrap_or_else(|p| p.into_inner());
     let Some(arquivo) = caminho(app) else { return Vec::new() };
-    let mut lista: Vec<EntradaLocal> = ler_de(&arquivo).into_iter().filter(|e| e.pendente && e.uid.as_deref() == Some(uid)).collect();
+    let mut lista: Vec<EntradaLocal> = ler_de(&arquivo).into_iter().filter(|e| filtro(e)).collect();
     lista.sort_by(|a, b| b.score.cmp(&a.score).then(a.quando.cmp(&b.quando)));
     lista
 }
 
-/// A run chegou ao servidor: deixa de ser pendente.
-pub fn marcar_sincronizada(app: &AppHandle, jogo: &str, run_id: &str, online: bool) {
-    alterar(app, jogo, |lista| {
-        let Some(e) = lista.iter_mut().find(|e| e.run_id == run_id) else { return false };
-        e.pendente = false;
-        e.online = online;
-        e.erro_sincronizacao = None;
-        true
+/// Guarda uma run (aceita pelo servidor ou pendente) no ranking local e avisa a tela.
+pub fn registrar(app: &AppHandle, entrada: EntradaLocal) {
+    alterar(app, |lista| {
+        let jogo = entrada.jogo_id.clone();
+        acrescentar(lista, entrada);
+        vec![jogo]
     });
 }
 
-/// O servidor recusou a run: tenta de novo mais tarde, cada vez mais espaçado (até 1 hora).
-pub fn adiar(app: &AppHandle, jogo: &str, run_id: &str, erro: &str) {
-    alterar(app, jogo, |lista| {
-        let Some(e) = lista.iter_mut().find(|e| e.run_id == run_id) else { return false };
-        e.tentativas = e.tentativas.saturating_add(1);
-        let espera_s = 60u64.saturating_mul(1u64 << e.tentativas.min(6)).min(3600);
-        e.proxima_tentativa = agora_ms() + espera_s * 1000;
-        e.erro_sincronizacao = Some(erro.chars().take(300).collect());
-        true
+/// Runs da conta que ainda não chegaram ao servidor.
+pub fn pendentes(app: &AppHandle, uid: &str) -> Vec<EntradaLocal> {
+    ler_filtrado(app, |e| e.pendente && e.uid.as_deref() == Some(uid))
+}
+
+/// O que aconteceu com uma run pendente na rodada de sincronização.
+pub enum Sincronizacao {
+    /// Chegou ao servidor: deixa de ser pendente.
+    Feita { online: bool },
+    /// O servidor recusou: tenta de novo mais tarde, cada vez mais espaçado (até 1 hora).
+    Adiada { erro: String },
+}
+
+/// Aplica de uma vez (uma leitura e uma gravação) o resultado de uma rodada de sincronização.
+pub fn aplicar_sincronizacao(app: &AppHandle, resultados: Vec<(String, Sincronizacao)>) {
+    if resultados.is_empty() {
+        return;
+    }
+    alterar(app, |lista| {
+        let mut jogos = Vec::new();
+        for (run_id, resultado) in resultados {
+            let Some(e) = lista.iter_mut().find(|e| e.run_id == run_id) else { continue };
+            match resultado {
+                Sincronizacao::Feita { online } => {
+                    e.pendente = false;
+                    e.online = online;
+                    e.erro_sincronizacao = None;
+                }
+                Sincronizacao::Adiada { erro } => {
+                    e.tentativas = e.tentativas.saturating_add(1);
+                    let espera_s = 60u64.saturating_mul(1u64 << e.tentativas.min(6)).min(3600);
+                    e.proxima_tentativa = crate::live::agora_ms() + espera_s * 1000;
+                    e.erro_sincronizacao = Some(erro.chars().take(300).collect());
+                }
+            }
+            jogos.push(e.jogo_id.clone());
+        }
+        jogos
     });
 }
 
 /// Ranking local de um jogo, da conta `uid`: do maior placar para o menor (no empate, a mais antiga).
 #[tauri::command]
 pub fn ranking_local(app: AppHandle, uid: Option<String>, jogo_id: String) -> Vec<EntradaLocal> {
-    let _trava = ARQUIVO.lock().unwrap_or_else(|p| p.into_inner());
-    let Some(arquivo) = caminho(&app) else { return Vec::new() };
-    let mut lista: Vec<EntradaLocal> = ler_de(&arquivo).into_iter().filter(|e| e.jogo_id == jogo_id && (uid.is_none() || e.uid == uid)).collect();
-    lista.sort_by(|a, b| b.score.cmp(&a.score).then(a.quando.cmp(&b.quando)));
-    lista
+    ler_filtrado(&app, |e| e.jogo_id == jogo_id && (uid.is_none() || e.uid == uid))
 }
 
 #[cfg(test)]
@@ -261,6 +282,9 @@ mod tests {
         assert_eq!(ler_de(&arquivo).len(), 2);
         assert_eq!(ler_arquivo(&com_sufixo(&arquivo, ".bak")).unwrap().unwrap().len(), 1);
         assert!(!com_sufixo(&arquivo, ".tmp").exists());
+        // Parou entre as duas trocas (só o .bak ficou): a leitura usa o .bak.
+        std::fs::remove_file(&arquivo).unwrap();
+        assert_eq!(ler_de(&arquivo).len(), 1);
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub async fn iniciar_corrida_safe(
     evento: Option<String>,
     // ROM aberto no ShmupX Emulator (`emulator://game-launched`): decide se a run vale pela memória.
     rom: Option<String>,
-) -> Result<u32, String> {
+) -> Result<InicioDaRun, String> {
     // Uma live no ar só transmite a run ranked do jogo dela (Play Ranked com live): a run sai
     // ligada à live, para o destaque do top 3. Live de outro jogo barra a run.
     let live_broadcast = live.broadcast_para_run(&jogo_id)?;
@@ -112,9 +112,9 @@ pub async fn iniciar_corrida_safe(
         Err(backend::FalhaServidor::Indisponivel(e)) if pela_memoria && live_broadcast.is_none() && evento.is_none() => {
             log::warn!("run de {jogo_id} offline: o servidor não respondeu ao início ({e})");
             offline = true;
-            let _ = app.emit("run://offline", RunOfflinePayload { jogo_id: jogo_id.clone() });
+            let sufixo = crate::auth::oauth::aleatorio_base64(16).unwrap_or_else(|_| crate::live::agora_ms().to_string());
             backend::IniciarRunResponse {
-                run_id: format!("offline-{}", id_aleatorio()),
+                run_id: format!("offline-{sufixo}"),
                 server_started_at: String::new(),
                 max_duration_segundos: DURACAO_OFFLINE_SEGUNDOS,
                 caravan_segundos: None,
@@ -166,7 +166,15 @@ pub async fn iniciar_corrida_safe(
     }
     spawn_safe_timer(app, state.0.clone(), jogo_id, run_id, limite);
 
-    Ok(pid)
+    Ok(InicioDaRun { pid, offline })
+}
+
+/// A run começou: o processo que a identifica na interface e se ela começou sem o servidor (a sala
+/// avisa que o placar fica no PC até ele voltar).
+#[derive(Debug, Clone, Serialize)]
+pub struct InicioDaRun {
+    pid: u32,
+    offline: bool,
 }
 
 /// Fecha a gravação da run (se houver) com o vídeo completo.
@@ -305,22 +313,6 @@ struct RunAnalysisPayload {
 /// Tempo da ficha numa run offline (o padrão do servidor; o motor fecha o Caravan sozinho).
 const DURACAO_OFFLINE_SEGUNDOS: i32 = 3600;
 
-/// A run começou sem o servidor (`run://offline`): a tela avisa que o placar fica no PC até ele voltar.
-#[derive(Debug, Clone, Serialize)]
-struct RunOfflinePayload {
-    jogo_id: String,
-}
-
-/// Id local de uma run offline (128 bits aleatórios em hexadecimal).
-fn id_aleatorio() -> String {
-    let mut bytes = [0u8; 16];
-    if getrandom::getrandom(&mut bytes).is_err() {
-        let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        bytes = agora.to_le_bytes();
-    }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 fn emit_analysis(app: &AppHandle, jogo_id: &str, pid: u32, status: &str, message: Option<String>) {
     emit_run(app, jogo_id, pid, None, status, message, None);
 }
@@ -342,12 +334,13 @@ fn emit_run(app: &AppHandle, jogo_id: &str, pid: u32, run_id: Option<&str>, stat
     );
 }
 
-/// Placar de uma run aceita (o que vai para o ranking local).
+/// Placar de uma run (o que vai para o servidor e para o ranking local).
 struct Placar {
     score: i64,
     vidas_perdidas: i32,
     continues: i32,
-    zerou: bool,
+    /// Só pela memória (o vídeo não sabe se o jogo foi zerado).
+    zerou: Option<bool>,
     rota: Option<String>,
     bombas_usadas: Option<i32>,
     nave: Option<String>,
@@ -355,9 +348,24 @@ struct Placar {
     estagio: Option<i32>,
 }
 
+impl Placar {
+    fn resultado(&self) -> backend::ResultadoRun<'_> {
+        backend::ResultadoRun {
+            score_bruto: self.score,
+            vidas_perdidas: self.vidas_perdidas,
+            continues_usados: self.continues,
+            zerou: self.zerou,
+            rota: self.rota.as_deref(),
+            bombas_usadas: self.bombas_usadas,
+            nave: self.nave.as_deref(),
+            sobrevivencia_ms: self.sobrevivencia_ms,
+            estagio: self.estagio,
+        }
+    }
+}
+
 /// A linha do ranking local de uma run.
 fn entrada_local(job: &AnaliseJob, placar: &Placar, online: bool, pendente: bool) -> super::ranking_local::EntradaLocal {
-    let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     super::ranking_local::EntradaLocal {
         run_id: job.run_id.clone(),
         jogo_id: job.jogo_id.clone(),
@@ -365,14 +373,14 @@ fn entrada_local(job: &AnaliseJob, placar: &Placar, online: bool, pendente: bool
         score: placar.score,
         vidas_perdidas: placar.vidas_perdidas,
         continues: placar.continues,
-        zerou: placar.zerou,
+        zerou: placar.zerou.unwrap_or(false),
         rota: placar.rota.clone(),
         bombas: placar.bombas_usadas,
         nave: placar.nave.clone(),
         sobrevivencia_ms: placar.sobrevivencia_ms,
         estagio: placar.estagio,
         modo: job.modo.clone(),
-        quando: agora,
+        quando: crate::live::agora_ms(),
         online,
         pendente,
         offline: job.offline,
@@ -380,11 +388,15 @@ fn entrada_local(job: &AnaliseJob, placar: &Placar, online: bool, pendente: bool
     }
 }
 
-/// Run com placar que o servidor não aceitou agora (ou jogada offline): entra no ranking local mesmo
-/// assim, pendente, com ou sem internet, e a sincronização tenta levá-la ao ranking online já.
-fn guardar_local_pendente(app: &AppHandle, job: &AnaliseJob, placar: &Placar) {
-    super::ranking_local::registrar(app, entrada_local(job, placar, false, true));
-    super::sincronizar::acordar(app);
+/// Run com placar que não chegou ao servidor: entra no ranking local mesmo assim. Servidor fora do ar
+/// (ou run offline): fica pendente, e a sincronização a leva ao ranking online quando ele voltar.
+/// Recusada pelo servidor: fica só no ranking local (tentar de novo não adiantaria).
+fn registrar_sem_envio(app: &AppHandle, job: &AnaliseJob, placar: &Placar, falha: &backend::FalhaServidor) {
+    let pendente = matches!(falha, backend::FalhaServidor::Indisponivel(_));
+    super::ranking_local::registrar(app, entrada_local(job, placar, false, pendente));
+    if pendente {
+        super::sincronizar::acordar();
+    }
 }
 
 /// Resultado aceito: guarda a run no ranking local, avisa a interface (placar, posição, pódio e se
@@ -460,36 +472,18 @@ async fn encerrar_e_enfileirar(app: &AppHandle, handle: RunHandle) {
         modo: handle.modo,
         offline: handle.offline,
     };
-    // Run offline: não existe no servidor ainda; o placar do motor vai para o ranking local.
-    if job.offline {
-        emit_run(app, &job.jogo_id, job.pid, Some(&job.run_id), "analyzing", None, None);
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move { analisar_e_enviar(&app, job).await });
-        return;
-    }
-    match backend::encerrar_run(&token_atual(app, &job.token), &job.run_id).await {
-        Ok(()) => {}
-        Err(backend::FalhaEncerramento::Recusado(erro)) => {
-            log::warn!(
-                "capture: run {} recusada no encerramento: {erro}",
-                job.run_id
-            );
-            emit_analysis(
-                app,
-                &job.jogo_id,
-                job.pid,
-                "failed",
-                Some(format!(
-                    "vídeo preservado; a run foi encerrada pelo servidor: {erro}"
-                )),
-            );
-            return;
-        }
-        Err(backend::FalhaEncerramento::Outro(erro)) => {
-            log::warn!(
-                "capture: aviso de encerramento da run {} falhou: {erro}",
-                job.run_id
-            );
+    // Run offline: não existe no servidor ainda, então não há o que encerrar lá.
+    if !job.offline {
+        match backend::encerrar_run(&token_atual(app, &job.token), &job.run_id).await {
+            Ok(()) => {}
+            Err(backend::FalhaEncerramento::Recusado(erro)) => {
+                log::warn!("capture: run {} recusada no encerramento: {erro}", job.run_id);
+                emit_analysis(app, &job.jogo_id, job.pid, "failed", Some(format!("vídeo preservado; a run foi encerrada pelo servidor: {erro}")));
+                return;
+            }
+            Err(backend::FalhaEncerramento::Outro(erro)) => {
+                log::warn!("capture: aviso de encerramento da run {} falhou: {erro}", job.run_id);
+            }
         }
     }
     emit_run(app, &job.jogo_id, job.pid, Some(&job.run_id), "analyzing", None, None);
@@ -526,20 +520,23 @@ async fn analisar_e_enviar(app: &AppHandle, job: AnaliseJob) {
             if resultado.game_over { "game over" } else { "encerrada antes do game over" },
             if resultado.zerou { ", zerou" } else { "" }
         );
-        let placar = Placar { score: resultado.placar, vidas_perdidas: resultado.vidas_perdidas, continues: 0, zerou: resultado.zerou, rota: resultado.rota.clone(), bombas_usadas: resultado.bombas_usadas, nave: resultado.nave.clone(), sobrevivencia_ms: resultado.sobrevivencia_ms, estagio: resultado.estagio };
+        let placar = Placar { score: resultado.placar, vidas_perdidas: resultado.vidas_perdidas, continues: 0, zerou: Some(resultado.zerou), rota: resultado.rota.clone(), bombas_usadas: resultado.bombas_usadas, nave: resultado.nave.clone(), sobrevivencia_ms: resultado.sobrevivencia_ms, estagio: resultado.estagio };
         // Offline: a run ainda não existe no servidor; a sincronização leva o placar quando ele voltar.
-        if job.offline {
-            log::info!("capture: run offline {} guardada no ranking local (placar {})", job.run_id, placar.score);
-            guardar_local_pendente(app, &job, &placar);
-            emit_run(app, &job.jogo_id, job.pid, Some(&job.run_id), "saved_local", None, Some(placar.score));
-            return;
-        }
-        match backend::submeter_run(&token_atual(app, &job.token), &job.run_id, &job.jogo_id, resultado.placar, resultado.vidas_perdidas, 0, Some(resultado.zerou), resultado.rota.as_deref(), resultado.bombas_usadas, resultado.nave.as_deref(), resultado.sobrevivencia_ms, resultado.estagio).await {
+        let envio = if job.offline {
+            Err(backend::FalhaServidor::Indisponivel("a run começou com o servidor fora do ar".into()))
+        } else {
+            backend::submeter_run(&token_atual(app, &job.token), &job.run_id, &job.jogo_id, placar.resultado()).await
+        };
+        match envio {
             Ok(resposta) => run_enviada(app, &job, placar, resposta),
-            Err(error) => {
-                log::warn!("capture: run {} (memória) não enviada: {error}", job.run_id);
-                guardar_local_pendente(app, &job, &placar);
-                emit_run(app, &job.jogo_id, job.pid, Some(&job.run_id), "saved_local", None, Some(placar.score));
+            Err(falha) => {
+                log::warn!("capture: run {} (memória) não enviada: {falha}", job.run_id);
+                registrar_sem_envio(app, &job, &placar, &falha);
+                let (status, mensagem) = match falha {
+                    backend::FalhaServidor::Indisponivel(_) => ("saved_local", None),
+                    backend::FalhaServidor::Recusado(e) => ("failed", Some(format!("a run ficou só no ranking local: {e}"))),
+                };
+                emit_run(app, &job.jogo_id, job.pid, Some(&job.run_id), status, mensagem, Some(placar.score));
             }
         }
         return;
@@ -554,54 +551,33 @@ async fn analisar_e_enviar(app: &AppHandle, job: AnaliseJob) {
     let fila = app.state::<AnalysisQueue>().0.clone();
     let _vez = fila.lock().await;
     // Falha da análise: não há placar, então a run fica só como "Não enviada" (com o vídeo).
-    // Falha do envio: o placar já foi lido, então a run também entra no ranking local (pendente).
-    let falha = match analysis::analisar_run(app, &video_path, &job.jogo_id).await {
-        Err(error) => Some((error, None)),
+    // Falha do envio: o placar já foi lido, então a run também entra no ranking local.
+    let erro = match analysis::analisar_run(app, &video_path, &job.jogo_id).await {
+        Err(erro) => erro,
         Ok(result) => {
-            let placar = Placar { score: result.score_bruto, vidas_perdidas: result.vidas_perdidas, continues: result.continues_usados, zerou: false, rota: None, bombas_usadas: None, nave: None, sobrevivencia_ms: None, estagio: None };
-            match backend::submeter_run(
-                &token_atual(app, &job.token),
-                &job.run_id,
-                &job.jogo_id,
-                result.score_bruto,
-                result.vidas_perdidas,
-                result.continues_usados,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
-            .await
-            {
-                Ok(resposta) => {
-                    run_enviada(app, &job, placar, resposta);
-                    None
+            let placar = Placar { score: result.score_bruto, vidas_perdidas: result.vidas_perdidas, continues: result.continues_usados, zerou: None, rota: None, bombas_usadas: None, nave: None, sobrevivencia_ms: None, estagio: None };
+            match backend::submeter_run(&token_atual(app, &job.token), &job.run_id, &job.jogo_id, placar.resultado()).await {
+                Ok(resposta) => return run_enviada(app, &job, placar, resposta),
+                Err(falha) => {
+                    registrar_sem_envio(app, &job, &placar, &falha);
+                    format!("vídeo preservado; falha ao enviar resultado: {falha}")
                 }
-                Err(error) => Some((format!("vídeo preservado; falha ao enviar resultado: {error}"), Some(placar))),
             }
         }
     };
-    if let Some((error, placar)) = falha {
-        {
-            if let Some(placar) = &placar {
-                guardar_local_pendente(app, &job, placar);
-            }
-            // O vídeo fica: o jogador pode analisar de novo (Ranking da sala › Analisar de novo).
-            pendentes::guardar(app, RunPendente {
-                run_id: job.run_id.clone(),
-                jogo_id: job.jogo_id.clone(),
-                uid: pendentes::uid_do_token(&job.token),
-                iniciada_em: pendentes::inicio_pelo_video(&video_path),
-                encerrada_em: pendentes::fim_pelo_video(&video_path),
-                video_path,
-                temporario: !job.manter_video,
-                erro: error.clone(),
-            });
-            emit_run(app, &job.jogo_id, job.pid, Some(&job.run_id), "failed", Some(error), None);
-        }
-    }
+    log::warn!("capture: run {} não enviada: {erro}", job.run_id);
+    // O vídeo fica: o jogador pode analisar de novo (Ranking da sala › Analisar de novo).
+    pendentes::guardar(app, RunPendente {
+        run_id: job.run_id.clone(),
+        jogo_id: job.jogo_id.clone(),
+        uid: pendentes::uid_do_token(&job.token),
+        iniciada_em: pendentes::inicio_pelo_video(&video_path),
+        encerrada_em: pendentes::fim_pelo_video(&video_path),
+        video_path,
+        temporario: !job.manter_video,
+        erro: erro.clone(),
+    });
+    emit_run(app, &job.jogo_id, job.pid, Some(&job.run_id), "failed", Some(erro), None);
 }
 
 /// Runs "Não enviada" da conta (`uid`, ou a da sessão) com o vídeo ainda no disco.

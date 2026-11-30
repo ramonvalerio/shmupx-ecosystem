@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type { NotificationSummary } from "../data/useNotifications";
 import { useNetplayInvites } from "../data/netplay";
+import { NetplayInviteCards } from "./NetplayCenter";
 
 interface NotificationBellProps {
   items: NotificationSummary[];
@@ -82,35 +83,7 @@ export default function NotificationBell({ items, unread, error, onOpen, onSeen 
             <strong>{t("Notificações")}</strong>
             <button type="button" onClick={() => openHistory(null)}>{t("Ver histórico")}</button>
           </div>
-          {netplay.outgoing && (
-            <ul className="notification-list netplay-bell-invites">
-              <li className="netplay-bell-invite">
-                <span className="notification-text">
-                  <strong>{t("Convite enviado para {name}", { name: netplay.outgoing.partner })}</strong>
-                  <span>{t("Esperando {name} aceitar para jogar {game} em dupla.", { name: netplay.outgoing.partner, game: netplay.outgoing.title })}</span>
-                </span>
-                <span className="netplay-bell-actions">
-                  <button type="button" className="netplay-chat-decline" onClick={netplay.cancelOutgoing}>{t("Cancelar convite")}</button>
-                </span>
-              </li>
-            </ul>
-          )}
-          {netplay.invites.length > 0 && (
-            <ul className="notification-list netplay-bell-invites">
-              {netplay.invites.map((session) => (
-                <li key={session.id} className="netplay-bell-invite">
-                  <span className="notification-text">
-                    <strong>{t("{name} convidou você para jogar {game} em dupla", { name: session.hostName, game: session.title })}</strong>
-                    <span>{netplay.busy ? t("Você está em outra partida. O convite continua aqui até você terminar.") : t("Treino online: não vale ranking nem gasta ficha. Você é o jogador 2.")}</span>
-                  </span>
-                  <span className="netplay-bell-actions">
-                    <button type="button" className="netplay-chat-decline" onClick={() => netplay.decline(session)}>{t("Recusar")}</button>
-                    <button type="button" className="netplay-chat-accept" disabled={netplay.busy} title={netplay.busy ? t("Termine a partida atual para aceitar") : undefined} onClick={() => netplay.accept(session)}>{t("Aceitar e jogar")}</button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <NetplayInviteCards />
           {error && shown.length === 0 && !hasDuo ? (
             <p className="muted notification-empty">{t("Não foi possível carregar as notificações agora.")}</p>
           ) : shown.length === 0 && !hasDuo ? (

@@ -133,6 +133,30 @@ async fn responder_ou_falha<T: for<'de> Deserialize<'de>>(response: reqwest::Res
     response.json::<T>().await.map_err(|e| FalhaServidor::Recusado(format!("resposta do backend em formato inesperado: {e}")))
 }
 
+/// O resultado de uma run, igual no envio normal (`POST /api/runs`) e na sincronização.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct ResultadoRun<'a> {
+    pub score_bruto: i64,
+    pub vidas_perdidas: i32,
+    pub continues_usados: i32,
+    /// O jogo foi zerado (só pela memória); sem ele, a run não entra na tabela 1CC.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zerou: Option<bool>,
+    /// Rota (letras maiúsculas seguidas) e bombas usadas, quando o motor lê do jogo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rota: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bombas_usadas: Option<i32>,
+    /// Nave/personagem escolhido e, no Caravan, o tempo vivido (ms): os campos NAVE / TIPO e SOBREVIVÊNCIA.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nave: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sobrevivencia_ms: Option<i32>,
+    /// Fase mais longe alcançada (coluna PROGRESSO do Hi-Score).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estagio: Option<i32>,
+}
+
 /// Uma run do ranking local que ainda não chegou ao servidor (`POST /api/runs/sync`).
 #[derive(Debug, Serialize)]
 pub struct SincronizarRunPayload<'a> {
@@ -142,20 +166,8 @@ pub struct SincronizarRunPayload<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modo: Option<&'a str>,
     pub jogada_em_ms: i64,
-    pub score_bruto: i64,
-    pub vidas_perdidas: i32,
-    pub continues_usados: i32,
-    pub zerou: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rota: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bombas_usadas: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub nave: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sobrevivencia_ms: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub estagio: Option<i32>,
+    #[serde(flatten)]
+    pub resultado: ResultadoRun<'a>,
 }
 
 /// `POST /api/runs/sync`: registra a run local no servidor (offline: debita a ficha agora). Reenviar
@@ -176,25 +188,19 @@ pub async fn sincronizar_run(token: &str, payload: &SincronizarRunPayload<'_>) -
 struct SubmeterRunPayload<'a> {
     run_id: &'a str,
     jogo_id: &'a str,
-    score_bruto: i64,
-    vidas_perdidas: i32,
-    continues_usados: i32,
-    /// O jogo foi zerado (só pela memória); sem ele, a run não entra na tabela 1CC.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    zerou: Option<bool>,
-    /// Rota (letras maiúsculas seguidas) e bombas usadas, quando o motor lê do jogo.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rota: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    bombas_usadas: Option<i32>,
-    /// Nave/personagem escolhido e, no Caravan, o tempo vivido (ms): os campos NAVE / TIPO e SOBREVIVÊNCIA.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    nave: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sobrevivencia_ms: Option<i32>,
-    /// Fase mais longe alcançada (coluna PROGRESSO do Hi-Score).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    estagio: Option<i32>,
+    #[serde(flatten)]
+    resultado: ResultadoRun<'a>,
+}
+
+/// `GET /api/client/roms` (público): o catálogo de ROMs do Lab, no formato do `roms.json`.
+pub async fn catalogo_de_roms() -> Result<serde_json::Value, FalhaServidor> {
+    let response = client()
+        .map_err(FalhaServidor::Indisponivel)?
+        .get(format!("{BACKEND_BASE_URL}/api/client/roms"))
+        .send()
+        .await
+        .map_err(|e| FalhaServidor::Indisponivel(format!("falha de rede ao buscar o catálogo de ROMs: {e}")))?;
+    responder_ou_falha(response).await
 }
 
 /// Um dos 3 primeiros do Hi-Score do jogo (o pódio da sala), já com a run enviada.
@@ -269,42 +275,17 @@ pub async fn encerrar_run(token: &str, run_id: &str) -> Result<(), FalhaEncerram
 ///
 /// Recebe somente métricas medidas pelo validador offline e aprovadas pelo contrato local.
 /// O `run_id` identifica a gameplay aberta em `/api/runs/start`; reenviar o mesmo resultado
-/// é idempotente no backend.
-pub async fn submeter_run(
-    token: &str,
-    run_id: &str,
-    jogo_id: &str,
-    score_bruto: i64,
-    vidas_perdidas: i32,
-    continues_usados: i32,
-    zerou: Option<bool>,
-    rota: Option<&str>,
-    bombas_usadas: Option<i32>,
-    nave: Option<&str>,
-    sobrevivencia_ms: Option<i32>,
-    estagio: Option<i32>,
-) -> Result<SubmeterRunResponse, String> {
-    let response = client()?
+/// é idempotente no backend. A falha diz se vale tentar de novo (`Indisponivel`) ou não (`Recusado`).
+pub async fn submeter_run(token: &str, run_id: &str, jogo_id: &str, resultado: ResultadoRun<'_>) -> Result<SubmeterRunResponse, FalhaServidor> {
+    let response = client()
+        .map_err(FalhaServidor::Indisponivel)?
         .post(format!("{BACKEND_BASE_URL}/api/runs"))
         .bearer_auth(token)
-        .json(&SubmeterRunPayload {
-            run_id,
-            jogo_id,
-            score_bruto,
-            vidas_perdidas,
-            continues_usados,
-            zerou,
-            rota,
-            bombas_usadas,
-            nave,
-            sobrevivencia_ms,
-            estagio,
-        })
+        .json(&SubmeterRunPayload { run_id, jogo_id, resultado })
         .send()
         .await
-        .map_err(|e| format!("falha de rede ao submeter a run: {e}"))?;
-
-    responder_ou_erro(response).await
+        .map_err(|e| FalhaServidor::Indisponivel(format!("falha de rede ao submeter a run: {e}")))?;
+    responder_ou_falha(response).await
 }
 
 #[derive(Debug, Serialize)]
@@ -342,17 +323,6 @@ pub async fn trocar_codigo_google(
         .map(|r| r.id_token)
 }
 
-async fn responder_ou_erro<T: for<'de> Deserialize<'de>>(
-    response: reqwest::Response,
-) -> Result<T, String> {
-    if !response.status().is_success() {
-        let status = response.status();
-        let corpo = response.text().await.unwrap_or_default();
-        return Err(format!("backend respondeu HTTP {status}: {corpo}"));
-    }
-
-    response
-        .json::<T>()
-        .await
-        .map_err(|e| format!("resposta do backend em formato inesperado: {e}"))
+async fn responder_ou_erro<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T, String> {
+    responder_ou_falha(response).await.map_err(|f| f.to_string())
 }

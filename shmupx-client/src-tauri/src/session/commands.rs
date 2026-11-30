@@ -6,14 +6,14 @@ use super::SessionState;
 /// chamadas HTTP que o Rust faz em nome do jogador (início/submissão de run, upload de voz) usam
 /// este token.
 #[tauri::command]
-pub fn definir_token_autenticacao(app: tauri::AppHandle, state: State<'_, SessionState>, token: String) {
+pub fn definir_token_autenticacao(state: State<'_, SessionState>, token: String) {
     state
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .token = Some(token);
     // Com a conta conectada, as runs pendentes do ranking local já podem ir para o servidor.
-    crate::capture::sincronizar::acordar(&app);
+    crate::capture::sincronizar::acordar();
 }
 
 /// Chamado pelo frontend quando o jogador entra numa sala. Necessário para o upload de voz do

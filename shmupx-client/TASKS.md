@@ -122,7 +122,9 @@ Contexto: `docs/adr/001..003` e `docs/specs/002`.
 ## 5. Integração e análise
 - [ ] 5.1 Comandos Tauri: `start_run`, `stop_run`, `get_run_state`.
 - [ ] 5.2 Sincronização de perfis em segundo plano (spec 001, passos 6–7), com validação de SHA-256.
-- [x] 5.3 Pipeline ONNX (`analysis/`, novo bounded context — `crop.rs`, `frames.rs`, `model.rs`,
+- [x] 5.3 Pipeline ONNX — **removido em 2026-11-30** (o ONNX Runtime pré-compilado exigia AVX2 e
+      fechava o Client em processadores antigos; a análise é do motor de validação externo, ADR 004).
+      Histórico: (`analysis/`, novo bounded context — `crop.rs`, `frames.rs`, `model.rs`,
       `pipeline.rs`, `profile.rs`): extração eficiente de frames do final do vídeo via
       `ffmpeg -sseof` (não decodifica a gravação inteira, mesmo numa run de 60min), crop
       geométrico das regiões do perfil (`image` crate, coordenadas normalizadas → pixels

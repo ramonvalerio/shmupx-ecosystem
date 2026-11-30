@@ -14,8 +14,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Notify;
 
-use super::{pendentes, ranking_local};
-use crate::net::backend::{self, FalhaServidor, SincronizarRunPayload};
+use super::ranking_local::{self, Sincronizacao};
+use super::pendentes;
+use crate::net::backend::{self, FalhaServidor, ResultadoRun, SincronizarRunPayload};
 use crate::session::SessionState;
 
 /// De quanto em quanto tempo conferir se há runs pendentes (sem pendentes, nenhuma chamada sai).
@@ -27,19 +28,16 @@ fn sinal() -> &'static Notify {
 }
 
 /// Pede uma rodada já (run nova pendente, login).
-pub fn acordar(_app: &AppHandle) {
+pub fn acordar() {
     sinal().notify_one();
 }
 
-/// Uma run pendente chegou ao ranking online (a tela atualiza o ranking e avisa o jogador).
+/// Uma run pendente chegou ao ranking online (a tela marca a run como enviada).
 #[derive(Debug, Clone, Serialize)]
 struct RunSincronizada {
-    jogo_id: String,
     run_id: String,
-    score: i64,
     online: bool,
     position: Option<usize>,
-    offline: bool,
 }
 
 /// Começa o laço de sincronização (uma vez, no início do Client).
@@ -55,59 +53,63 @@ pub fn iniciar(app: AppHandle) {
     });
 }
 
-fn agora_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
 async fn sincronizar_agora(app: &AppHandle) {
     let Some(token) = app.state::<SessionState>().snapshot().token else { return };
     let Some(uid) = pendentes::uid_do_token(&token) else { return };
-    let agora = agora_ms();
-    for run in ranking_local::pendentes(app, &uid) {
-        if run.proxima_tentativa > agora {
-            continue;
-        }
+    let leitor = app.clone();
+    let Ok(lista) = tauri::async_runtime::spawn_blocking(move || ranking_local::pendentes(&leitor, &uid)).await else { return };
+    let agora = crate::live::agora_ms();
+    let mut resultados = Vec::new();
+    for run in lista.iter().filter(|r| r.proxima_tentativa <= agora) {
         let payload = SincronizarRunPayload {
             id_local: &run.run_id,
             offline: run.offline,
             jogo_id: &run.jogo_id,
             modo: run.modo.as_deref(),
             jogada_em_ms: run.quando as i64,
-            score_bruto: run.score,
-            vidas_perdidas: run.vidas_perdidas,
-            continues_usados: run.continues,
-            zerou: run.zerou,
-            rota: run.rota.as_deref(),
-            bombas_usadas: run.bombas,
-            nave: run.nave.as_deref(),
-            sobrevivencia_ms: run.sobrevivencia_ms,
-            estagio: run.estagio,
+            resultado: ResultadoRun {
+                score_bruto: run.score,
+                vidas_perdidas: run.vidas_perdidas,
+                continues_usados: run.continues,
+                zerou: Some(run.zerou),
+                rota: run.rota.as_deref(),
+                bombas_usadas: run.bombas,
+                nave: run.nave.as_deref(),
+                sobrevivencia_ms: run.sobrevivencia_ms,
+                estagio: run.estagio,
+            },
         };
         match backend::sincronizar_run(&token, &payload).await {
             Ok(resposta) => {
                 log::info!("sincronizar: run {} ({}, placar {}) chegou ao servidor; online: {}", run.run_id, run.jogo_id, run.score, resposta.online);
-                ranking_local::marcar_sincronizada(app, &run.jogo_id, &run.run_id, resposta.online);
-                pendentes::remover(app, &run.run_id);
-                let _ = app.emit(
-                    "run://sincronizada",
-                    RunSincronizada {
-                        jogo_id: run.jogo_id.clone(),
-                        run_id: run.run_id.clone(),
-                        score: run.score,
-                        online: resposta.online,
-                        position: resposta.posicao,
-                        offline: run.offline,
-                    },
-                );
+                let _ = app.emit("run://sincronizada", RunSincronizada { run_id: run.run_id.clone(), online: resposta.online, position: resposta.posicao });
+                resultados.push((run.run_id.clone(), Sincronizacao::Feita { online: resposta.online }));
             }
             Err(FalhaServidor::Indisponivel(erro)) => {
                 log::info!("sincronizar: servidor indisponível, tento mais tarde ({erro})");
-                return;
+                break;
             }
             Err(FalhaServidor::Recusado(erro)) => {
                 log::warn!("sincronizar: run {} recusada pelo servidor: {erro}", run.run_id);
-                ranking_local::adiar(app, &run.jogo_id, &run.run_id, &erro);
+                resultados.push((run.run_id.clone(), Sincronizacao::Adiada { erro }));
             }
         }
     }
+    if resultados.is_empty() {
+        return;
+    }
+    // Uma gravação para a rodada toda; a run paga com vídeo sai também de "Não enviada".
+    let pagas: Vec<String> = resultados
+        .iter()
+        .filter(|(id, r)| matches!(r, Sincronizacao::Feita { .. }) && lista.iter().any(|run| &run.run_id == id && !run.offline))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let escritor = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        ranking_local::aplicar_sincronizacao(&escritor, resultados);
+        for id in pagas {
+            pendentes::remover(&escritor, &id);
+        }
+    })
+    .await;
 }

@@ -1,3 +1,8 @@
+/** Estados de uma run nesta sessão (a mesma lista valida o que volta do armazenamento local).
+ * `saved_local`: placar guardado no ranking local, esperando o servidor (offline ou envio com falha). */
+export const RUN_STATUSES = ["recording", "analyzing", "submitted", "saved_local", "expired", "failed"] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
+
 /** Runs observed by this client session; no synthetic scores or submission confirmations. */
 export interface SessionRun {
   id: string;
@@ -10,8 +15,7 @@ export interface SessionRun {
   /** Placar enviado ao servidor. */
   score?: number;
   message?: string;
-  /** `saved_local`: placar guardado no ranking local, esperando o servidor (offline ou envio com falha). */
-  status: "recording" | "analyzing" | "submitted" | "saved_local" | "expired" | "failed";
+  status: RunStatus;
   /** Começou com o servidor fora do ar: vale e vai para o ranking online quando ele voltar. */
   offline?: boolean;
   /** Posição da run no ranking do jogo (quando é o melhor placar do jogador). */
@@ -110,12 +114,9 @@ export function applyRunAnalysis(runs: SessionRun[], event: RunAnalysisEvent, no
 
 /** Run pendente que chegou ao servidor depois (Rust `capture::sincronizar`, evento `run://sincronizada`). */
 export interface RunSyncedEvent {
-  jogo_id: string;
   run_id: string;
-  score: number;
   online: boolean;
   position?: number | null;
-  offline: boolean;
 }
 
 export function applyRunSynced(runs: SessionRun[], event: RunSyncedEvent): SessionRun[] {

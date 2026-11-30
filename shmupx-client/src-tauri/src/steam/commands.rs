@@ -397,18 +397,20 @@ pub async fn emulador_identificar_monitor(app: AppHandle, id: String) -> Result<
     super::emulador::identificar_monitor(&app, &id).inspect_err(|e| log::warn!("monitor: falha ao identificar {id:?}: {e}"))
 }
 
-/// Catálogo de ROMs do Lab guardado nos dados do app. Com `esperar`, busca no servidor antes de
-/// devolver (o download, que já roda em segundo plano). Sem `esperar`, devolve o guardado na hora e
-/// atualiza em segundo plano: abrir o Client não espera a rede. Só a primeira vez, sem nada guardado,
-/// espera o servidor (no máximo o tempo da busca).
+/// Catálogo de ROMs do Lab guardado nos dados do app. Com `esperar` (o download, que já roda em
+/// segundo plano), espera a busca no servidor, inclusive uma que já esteja em andamento. Sem `esperar`,
+/// devolve o guardado na hora e atualiza em segundo plano; se mudou, avisa a interface
+/// (`roms://catalogo`) para ler a lista de novo. Só a primeira vez, sem nada guardado, espera a busca.
 async fn catalogo_de_roms(app: &AppHandle, esperar: bool) -> Option<std::path::PathBuf> {
     let arquivo = app.path().app_data_dir().ok()?.join(super::roms_auto::ARQUIVO_CATALOGO);
     if esperar || !arquivo.is_file() {
-        super::roms_auto::atualizar_catalogo(crate::net::backend::BACKEND_BASE_URL, &arquivo).await;
+        super::roms_auto::atualizar_catalogo(&arquivo).await;
     } else {
-        let destino = arquivo.clone();
+        let (destino, app) = (arquivo.clone(), app.clone());
         tauri::async_runtime::spawn(async move {
-            super::roms_auto::atualizar_catalogo(crate::net::backend::BACKEND_BASE_URL, &destino).await;
+            if super::roms_auto::atualizar_catalogo(&destino).await {
+                let _ = app.emit("roms://catalogo", ());
+            }
         });
     }
     Some(arquivo)

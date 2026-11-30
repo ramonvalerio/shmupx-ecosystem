@@ -56,17 +56,20 @@ export default function RomsView({ games }: { games: CatalogGame[] }) {
   useEffect(() => { void reload(); }, [reload]);
 
   const gameIds = useMemo(() => new Set(games.map((g) => g.id)), [games]);
-  const titleOf = (id: string) => games.find((g) => g.id === id)?.title;
+  const titles = useMemo(() => new Map(games.map((g) => [g.id, g.title])), [games]);
+  const titleOf = (id: string) => titles.get(id);
+  // Ids que já têm entrada no catálogo.
+  const romIds = useMemo(() => new Set(roms.map((r) => r.id)), [roms]);
   // Opções do require: as padrão e as BIOS já cadastradas (entradas que não são jogos).
   const requireOptions = useMemo(() => {
     const bios = roms.filter((r) => !gameIds.has(r.id)).map((r) => r.id);
     return [...new Set([...REQUIRE_PADRAO, ...bios])].sort();
   }, [roms, gameIds]);
   // Jogos ainda sem entrada aparecem primeiro na seleção.
-  const gameOptions = useMemo(() => {
-    const withRom = new Set(roms.map((r) => r.id));
-    return [...games].sort((a, b) => Number(withRom.has(a.id)) - Number(withRom.has(b.id)) || a.title.localeCompare(b.title));
-  }, [games, roms]);
+  const gameOptions = useMemo(
+    () => [...games].sort((a, b) => Number(romIds.has(a.id)) - Number(romIds.has(b.id)) || a.title.localeCompare(b.title)),
+    [games, romIds],
+  );
 
   function edit(rom: RomEntry | null) {
     setEditing(rom?.id ?? null);
@@ -153,7 +156,7 @@ export default function RomsView({ games }: { games: CatalogGame[] }) {
                 <tbody>
                   {visible.map((r) => {
                     const title = titleOf(r.id);
-                    const missing = r.require.filter((req) => !roms.some((x) => x.id === req));
+                    const missing = r.require.filter((req) => !romIds.has(req));
                     return (
                       <tr key={r.id} onClick={() => edit(r)} aria-selected={editing === r.id}
                         className={`cursor-pointer border-t border-white/5 ${editing === r.id ? "bg-cyan-400/5" : "hover:bg-white/[.03]"}`}>
@@ -191,7 +194,7 @@ export default function RomsView({ games }: { games: CatalogGame[] }) {
             <Field label="Jogo" hint="O id do jogo é a chave no roms.json.">
               <Select required value={draft.id} onChange={(e) => setDraft({ ...draft, id: e.target.value })}>
                 <option value="">Escolha o jogo…</option>
-                {gameOptions.map((g) => <option key={g.id} value={g.id}>{g.title} ({g.id}){roms.some((r) => r.id === g.id) ? " · já tem entrada" : ""}</option>)}
+                {gameOptions.map((g) => <option key={g.id} value={g.id}>{g.title} ({g.id}){romIds.has(g.id) ? " · já tem entrada" : ""}</option>)}
               </Select>
             </Field>
           )}
@@ -218,7 +221,7 @@ export default function RomsView({ games }: { games: CatalogGame[] }) {
               </Select>
             </Field>
           </div>
-          {draft.require && !roms.some((r) => r.id === draft.require) && (
+          {draft.require && !romIds.has(draft.require) && (
             <p className="text-xs text-amber-300">Ainda não há entrada para {draft.require}: cadastre o download dela como BIOS, senão o Client não consegue baixá-la.</p>
           )}
           <div>
