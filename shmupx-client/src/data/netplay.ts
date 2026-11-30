@@ -31,9 +31,7 @@ export interface NetplaySide {
 export interface NetplaySession {
   id: string;
   hostUid: string;
-  hostName: string;
   guestUid: string;
-  guestName: string;
   gameId: string;
   title: string;
   key: string;
@@ -69,9 +67,7 @@ function sessionFrom(id: string, data: Record<string, unknown>): NetplaySession 
   return {
     id,
     hostUid: data.hostUid,
-    hostName: typeof data.hostName === "string" ? data.hostName : "Jogador",
     guestUid: data.guestUid,
-    guestName: typeof data.guestName === "string" ? data.guestName : "Jogador",
     gameId: data.gameId,
     title: typeof data.title === "string" ? data.title : data.gameId,
     key: data.key,
@@ -95,18 +91,16 @@ function randomKey(): string {
  * aceito, recusado, cancelado ou substituído. Um convite novo substitui os pendentes do anfitrião (de
  * qualquer jogador), na mesma gravação: ou tudo vale, ou nada muda.
  */
-export async function createInvite(host: { uid: string; name: string }, guest: { uid: string; name: string }, room: GameRoom): Promise<string> {
-  const pending = await getDocs(query(collection(db, COLLECTION), where("hostUid", "==", host.uid), where("active", "==", true)));
+export async function createInvite(hostUid: string, guestUid: string, room: GameRoom): Promise<string> {
+  const pending = await getDocs(query(collection(db, COLLECTION), where("hostUid", "==", hostUid), where("active", "==", true)));
   const batch = writeBatch(db);
   for (const d of pending.docs.filter((d) => d.data().status === "invited")) {
     batch.update(d.ref, { status: "canceled", active: false, reason: "replaced", updatedAt: serverTimestamp() });
   }
   const ref = doc(collection(db, COLLECTION));
   batch.set(ref, {
-    hostUid: host.uid,
-    hostName: host.name.slice(0, 64),
-    guestUid: guest.uid,
-    guestName: guest.name.slice(0, 64),
+    hostUid,
+    guestUid,
     gameId: room.id,
     title: room.title.slice(0, 128),
     key: randomKey(),
@@ -177,12 +171,13 @@ export interface NetplayEngineEvent {
 /** Parceiro da dupla em andamento neste Client (o jogo já aberto), para a lista de jogadores da sala. */
 export interface NetplayPartner {
   gameId: string;
+  uid: string;
   name: string;
 }
 let partner: NetplayPartner | null = null;
 const partnerListeners = new Set<() => void>();
 export function setNetplayPartner(next: NetplayPartner | null) {
-  if (partner?.gameId === next?.gameId && partner?.name === next?.name) return;
+  if (partner?.gameId === next?.gameId && partner?.uid === next?.uid && partner?.name === next?.name) return;
   partner = next;
   partnerListeners.forEach((listener) => listener());
 }

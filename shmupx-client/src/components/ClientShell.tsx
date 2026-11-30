@@ -161,7 +161,7 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
   const liveVideoId = live.state.status === "live" ? videoIdFromUrl(live.state.watch_url) : null;
   // Jogo aberto na conta (aqui, no MiSTer ou pelo celular): aparece na lista de jogadores das salas.
   const accountPlaying = useAccountPlaying();
-  usePresenceHeartbeat({ uid: profile.uid, displayName: myPublic.profile?.handle ?? "" }, openRoomIds, section === "collection" ? activeRoomId : null, recordingRoomId,
+  usePresenceHeartbeat(profile.uid, openRoomIds, section === "collection" ? activeRoomId : null, recordingRoomId,
     liveVideoId && live.state.game_id ? { roomId: live.state.game_id, videoId: liveVideoId } : null, presenceMode === "away",
     accountPlaying ? { gameId: accountPlaying.gameId, title: accountPlaying.title, kind: accountPlaying.kind } : null, presenceMode === "invisible");
   // Fechar a aba sai da sala (chat e lista de jogadores): pede confirmação, o × é fácil de clicar sem querer.

@@ -28,15 +28,22 @@ fn acesso(usuario: &Option<String>, senha: &Option<String>) -> (String, String) 
 }
 
 async fn backend_post(sessao: &Sessao, caminho: &str) -> Result<Value, String> {
-    let token = sessao.0.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("entre na sua conta para conectar o MiSTer")?;
-    let resposta = reqwest::Client::builder()
+    backend(sessao, reqwest::Method::POST, caminho, "entre na sua conta para conectar o MiSTer").await
+}
+
+async fn backend(sessao: &Sessao, metodo: reqwest::Method, caminho: &str, sem_sessao: &str) -> Result<Value, String> {
+    let token = sessao.0.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or(sem_sessao)?;
+    let post = metodo == reqwest::Method::POST;
+    let mut pedido = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| e.to_string())?
-        .post(format!("{BACKEND}{caminho}"))
-        .bearer_auth(token)
-        .header(reqwest::header::CONTENT_LENGTH, 0)
-        .body(Vec::<u8>::new())
+        .request(metodo, format!("{BACKEND}{caminho}"))
+        .bearer_auth(token);
+    if post {
+        pedido = pedido.header(reqwest::header::CONTENT_LENGTH, 0).body(Vec::<u8>::new());
+    }
+    let resposta = pedido
         .send()
         .await
         .map_err(|e| format!("falha de rede com o ShmupX: {e}"))?;
@@ -45,6 +52,14 @@ async fn backend_post(sessao: &Sessao, caminho: &str) -> Result<Value, String> {
         return Err(format!("o ShmupX respondeu HTTP {status}: {}", resposta.text().await.unwrap_or_default()));
     }
     resposta.json::<Value>().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn perfil_obter(sessao: State<'_, Sessao>, nome: Option<String>) -> Result<Value, String> {
+    let consulta = nome
+        .map(|n| format!("?display_name={}", url::form_urlencoded::byte_serialize(n.as_bytes()).collect::<String>()))
+        .unwrap_or_default();
+    backend(&sessao, reqwest::Method::GET, &format!("/api/me/profile{consulta}"), "sem sessão: entre com sua conta").await
 }
 
 #[tauri::command]

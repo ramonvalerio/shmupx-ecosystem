@@ -5,6 +5,7 @@ import { db } from "../auth/firebase";
 import { currentNetProfile, netProfileFrom, refreshNetProfile, type NetProfile } from "./connectionQuality";
 import { useNetplayPartner } from "./netplay";
 import { useLastRankedMode } from "./gameModes";
+import { nickOf, useMyHandle, usePublicProfiles } from "./publicProfile";
 
 /** De quanto em quanto tempo o Client confirma que continua conectado. */
 const HEARTBEAT_MS = 30_000;
@@ -63,7 +64,12 @@ export function videoIdFromUrl(url: string | null | undefined): string | null {
   }
 }
 
-function presenceFrom(uid: string, data: Record<string, unknown>, now: number): RoomPresence {
+function withUidOf(data: Record<string, unknown>): string | undefined {
+  return typeof data.playingWithUid === "string" && data.playingWithUid ? data.playingWithUid : undefined;
+}
+
+function presenceFrom(uid: string, data: Record<string, unknown>, now: number, profiles: Map<string, { handle?: string }>): RoomPresence {
+  const withUid = withUidOf(data);
   const lastSeen = (data.lastSeen as Timestamp | null)?.toMillis() ?? Date.now();
   const offline = now - lastSeen >= STALE_MS;
   const state = typeof data.state === "string" ? data.state : "online";
@@ -72,10 +78,10 @@ function presenceFrom(uid: string, data: Record<string, unknown>, now: number): 
   const status: PresenceStatus = offline ? "offline" : live ? "live" : state === "away" ? "away" : "online";
   const game = !offline && typeof data.playingGameId === "string" && typeof data.playingTitle === "string"
     ? { id: data.playingGameId, title: data.playingTitle, kind: typeof data.playingKind === "string" && PLAYING_KINDS.includes(data.playingKind) ? data.playingKind as PlayingKind : undefined,
-        with: typeof data.playingWith === "string" && data.playingWith.trim() ? data.playingWith.trim().slice(0, 64) : undefined,
+        with: withUid ? nickOf(profiles, withUid) : undefined,
         mode: data.playingMode === "highscore" || data.playingMode === "caravan" ? data.playingMode as RankedMode : undefined } : undefined;
   const joinedAt = (data.joinedAt as Timestamp | null | undefined)?.toMillis?.();
-  return { uid, name: typeof data.name === "string" ? data.name : "Jogador", status, playing: !offline && (state === "playing" || Boolean(game)), live, game, joinedAt, net: offline ? undefined : netProfileFrom(data.net) };
+  return { uid, name: nickOf(profiles, uid), status, playing: !offline && (state === "playing" || Boolean(game)), live, game, joinedAt, net: offline ? undefined : netProfileFrom(data.net) };
 }
 
 /**
@@ -131,8 +137,9 @@ function useForeground() {
  * (online) ou com o Client aberto em outro lugar (away). Com um jogo aberto na conta (`playing`),
  * todas as salas mostram qual é.
  */
-export function usePresenceHeartbeat(me: { uid: string; displayName: string }, openRoomIds: string[], visibleRoomId: string | null, recordingRoomId: string | null, live: MyLive | null, away = false, playing: PresenceGame | null = null, invisible = false) {
+export function usePresenceHeartbeat(uid: string, openRoomIds: string[], visibleRoomId: string | null, recordingRoomId: string | null, live: MyLive | null, away = false, playing: PresenceGame | null = null, invisible = false) {
   const foreground = useForeground();
+  const nick = useMyHandle(uid);
   const rooms = openRoomIds.join("\n");
   const liveRoom = live?.roomId ?? null;
   const liveVideo = live?.videoId ?? null;
@@ -141,13 +148,13 @@ export function usePresenceHeartbeat(me: { uid: string; displayName: string }, o
   const playingKind = playing?.kind ?? null;
   // Na dupla online: com quem (só junto com o jogo da dupla).
   const netplay = useNetplayPartner();
-  const playingWith = netplay && netplay.gameId === playingId ? netplay.name.trim().slice(0, 64) : null;
+  const playingWithUid = netplay && netplay.gameId === playingId ? netplay.uid : null;
   // No Ranked e na Live: Hi-Score ou Caravan.
   const lastMode = useLastRankedMode(playingId);
   const playingMode: RankedMode | null = playingKind && playingKind !== "training" && lastMode ? (lastMode === "caravan" ? "caravan" : "highscore") : null;
   useEffect(() => {
     // Sem o nick (nome público) ainda, não confirma a presença: o nome completo nunca vai à sala.
-    if (!me.uid || !rooms || !me.displayName) return;
+    if (!uid || !rooms || !nick) return;
     const ids = rooms.split("\n");
     let viewers = 0;
     const beat = async () => {
@@ -160,18 +167,18 @@ export function usePresenceHeartbeat(me: { uid: string; displayName: string }, o
         // Invisível: não confirma a presença, e em até 75 s os outros veem offline. A live é pública
         // no YouTube: na sala dela continua aparecendo, para a janela da live funcionar.
         if (invisible && !(liveVideo && liveRoom === roomId)) continue;
-        const base = { name: me.displayName, lastSeen: serverTimestamp() };
+        const base = { name: nick, lastSeen: serverTimestamp() };
         const data = liveVideo && liveRoom === roomId
           ? { ...base, state: "live", liveVideoId: liveVideo, liveViewers: viewers }
           : { ...base, state: recordingRoomId === roomId || playingId === roomId ? "playing" : !away && foreground && visibleRoomId === roomId ? "online" : "away" };
-        const ref = presenceRef(roomId, me.uid);
+        const ref = presenceRef(roomId, uid);
         // Chegada na sala: hora do servidor na primeira confirmação, depois o valor gravado.
         const known = joined.get(roomId);
         const arrival = { joinedAt: known ?? serverTimestamp() };
         const game = playingId && playingTitle ? { playingGameId: playingId, playingTitle } : null;
         // Regras antigas recusam campos novos: tenta de novo sem a chegada, sem o modo e sem o jogo.
         const full = { ...data, ...arrival, ...(game ?? {}), ...(game && playingKind ? { playingKind } : {}) };
-        const extra = { ...(net ? { net } : {}), ...(game && playingWith ? { playingWith } : {}), ...(game && playingKind && playingMode ? { playingMode } : {}) };
+        const extra = { ...(net ? { net } : {}), ...(game && playingWithUid ? { playingWithUid } : {}), ...(game && playingKind && playingMode ? { playingMode } : {}) };
         const attempts = [
           ...(Object.keys(extra).length > 0 ? [{ ...full, ...extra }] : []),
           full,
@@ -197,7 +204,7 @@ export function usePresenceHeartbeat(me: { uid: string; displayName: string }, o
     void beat();
     const timer = window.setInterval(() => void beat(), HEARTBEAT_MS);
     return () => window.clearInterval(timer);
-  }, [me.uid, me.displayName, rooms, visibleRoomId, recordingRoomId, foreground, liveRoom, liveVideo, away, playingId, playingTitle, playingKind, playingWith, playingMode, invisible]);
+  }, [uid, nick, rooms, visibleRoomId, recordingRoomId, foreground, liveRoom, liveVideo, away, playingId, playingTitle, playingKind, playingWithUid, playingMode, invisible]);
 }
 
 /** Presença de um jogador (a janela da live acompanha quem transmite). */
@@ -213,7 +220,8 @@ export function usePlayerPresence(roomId: string, uid: string): RoomPresence | n
     const timer = window.setInterval(() => setNow(Date.now()), TICK_MS);
     return () => window.clearInterval(timer);
   }, []);
-  return data === undefined ? undefined : data === null ? null : presenceFrom(uid, data, now);
+  const profiles = usePublicProfiles([uid, (data && withUidOf(data)) ?? ""]);
+  return data === undefined ? undefined : data === null ? null : presenceFrom(uid, data, now, profiles);
 }
 
 /** Os outros jogadores da sala (quem entrou e não saiu pela aba), com o status de cada um. */
@@ -238,6 +246,8 @@ export function useRoomPresence(roomId: string, myUid: string): RoomPresence[] {
     return () => window.clearInterval(timer);
   }, []);
 
+  const others = entries.filter((e) => e.uid !== myUid);
+  const profiles = usePublicProfiles(others.flatMap((e) => [e.uid, withUidOf(e.data) ?? ""]));
   // O próprio jogador a tela mostra sempre, pelo estado local.
-  return entries.filter((e) => e.uid !== myUid).map(({ uid, data }) => presenceFrom(uid, data, now));
+  return others.map(({ uid, data }) => presenceFrom(uid, data, now, profiles));
 }

@@ -52,6 +52,7 @@ pub fn run() {
             login_google_desktop,
             mister::definir_token_autenticacao,
             mister::limpar_token_autenticacao,
+            mister::perfil_obter,
             mister::mister_biblioteca,
             mister::mister_usuarios,
             mister::mister_conectar,

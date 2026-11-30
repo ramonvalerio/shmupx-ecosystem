@@ -26,7 +26,7 @@ type Translate = ReturnType<typeof useI18n>["t"];
 interface Flow {
   sessionId: string;
   role: "host" | "guest";
-  partner: string;
+  partnerUid: string;
   room: GameRoom;
   phase: "waiting" | "preparing" | "launching" | "connecting" | "playing";
   side?: NetplaySide;
@@ -108,7 +108,7 @@ function noticeFor(reason: string, partner: string, game: string, t: Translate):
  * o chat da sala e o sininho mostram, ver `NetplayInviteCards`), a abertura do motor nos dois PCs e os
  * avisos da conexão.
  */
-export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: string }; rooms: GameRoom[] }) {
+export default function NetplayCenter({ me, rooms }: { me: { uid: string }; rooms: GameRoom[] }) {
   const { t } = useI18n();
   const emulator = useEmulatorLibrary();
   const [incoming, setIncoming] = useState<NetplaySession[]>([]);
@@ -122,10 +122,13 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
   const handled = useRef(new Set<string>());
   // Com o jogo aberto, a lista de jogadores da sala mostra "Jogando X com <parceiro>".
   const partnerGame = flow && (flow.phase === "connecting" || flow.phase === "playing") ? flow.room.id : null;
-  const partnerName = partnerGame ? flow!.partner : null;
+  const partnerUid = partnerGame ? flow!.partnerUid : null;
+  const partners = usePublicProfiles(flow ? [flow.partnerUid] : []);
+  const nameOf = (f: Flow) => nickOf(partners, f.partnerUid);
+  const partnerName = partnerGame ? nameOf(flow!) : null;
   useEffect(() => {
-    setNetplayPartner(partnerGame && partnerName ? { gameId: partnerGame, name: partnerName } : null);
-  }, [partnerGame, partnerName]);
+    setNetplayPartner(partnerGame && partnerUid && partnerName ? { gameId: partnerGame, uid: partnerUid, name: partnerName } : null);
+  }, [partnerGame, partnerUid, partnerName]);
   useEffect(() => () => setNetplayPartner(null), []);
 
   function setFlow(next: Flow | null | ((current: Flow | null) => Flow | null)) {
@@ -139,7 +142,7 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
     if (!current) return;
     setFlow(null);
     void finishSession(current.sessionId, status, reason);
-    const text = noticeFor(reason, current.partner, current.room.title, t);
+    const text = noticeFor(reason, nameOf(current), current.room.title, t);
     if (text) setNotice(text);
   }
 
@@ -175,7 +178,7 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
         // O parceiro encerrou: recusou, cancelou ou a partida dele terminou.
         if (current.phase === "playing" || current.phase === "connecting") return; // o motor avisa pelo próprio evento
         setFlow(null);
-        const text = noticeFor(status === "declined" ? (reason === "declined" ? "declined" : reason) : reason, current.partner, current.room.title, t);
+        const text = noticeFor(status === "declined" ? (reason === "declined" ? "declined" : reason) : reason, nameOf(current), current.room.title, t);
         if (text) setNotice(text);
         return;
       }
@@ -199,8 +202,8 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
       if (current && current.phase !== "waiting") return;
       void (async () => {
         try {
-          const id = await createInvite(me, guest, room);
-          setFlow({ sessionId: id, role: "host", partner: guest.name, room, phase: "waiting", createdAt: Date.now() });
+          const id = await createInvite(me.uid, guest.uid, room);
+          setFlow({ sessionId: id, role: "host", partnerUid: guest.uid, room, phase: "waiting", createdAt: Date.now() });
         } catch (error) {
           console.warn("dupla: falha ao criar o convite:", error);
           setNotice({ title: t("O convite não foi enviado"), text: t("Confira a internet e tente de novo."), steps: [] });
@@ -209,7 +212,7 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
     };
     window.addEventListener(INVITE_EVENT, onInvite);
     return () => window.removeEventListener(INVITE_EVENT, onInvite);
-  }, [me.uid, me.name]);
+  }, [me.uid]);
 
   // Eventos do motor na dupla: conexão, ping e o fim da partida.
   useEffect(() => {
@@ -283,7 +286,7 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
       setNotice({ title: t("Você não tem {game}", { game: session.title }), text: t("Para jogar em dupla, importe o jogo no ShmupX Emulator em Importar jogos."), steps: [] });
       return;
     }
-    const next: Flow = { sessionId: session.id, role: "guest", partner: session.hostName, room, phase: "preparing", createdAt: Date.now() };
+    const next: Flow = { sessionId: session.id, role: "guest", partnerUid: session.hostUid, room, phase: "preparing", createdAt: Date.now() };
     setFlow(next);
     try {
       const side = await prepareSide();
@@ -306,7 +309,7 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
 
   const pending = incoming.filter((s) => !handled.current.has(s.id));
   const busy = flow !== null;
-  const outgoing = flow && flow.role === "host" && flow.phase === "waiting" ? { partner: flow.partner, title: flow.room.title } : null;
+  const outgoing = flow && flow.role === "host" && flow.phase === "waiting" ? { partner: nameOf(flow), title: flow.room.title } : null;
 
   // Convites para o chat da sala e o sininho (`NetplayInviteCards`): publicados só quando mudam. As
   // ações passam pelo ref, então leem sempre o estado atual.
@@ -370,6 +373,7 @@ export function NetplayInviteCards() {
 /** Aviso discreto no canto: abrindo, conectando, em dupla (com o ping) ou conexão instável. */
 function NetplayStatus({ flow }: { flow: Flow }) {
   const { t } = useI18n();
+  const name = nickOf(usePublicProfiles([flow.partnerUid]), flow.partnerUid);
   const [hidden, setHidden] = useState(false);
   useEffect(() => {
     setHidden(false);
@@ -379,12 +383,12 @@ function NetplayStatus({ flow }: { flow: Flow }) {
   }, [flow.phase, flow.unstable]);
   if (hidden) return null;
   const text = flow.unstable
-    ? t("Conexão instável com {name}…", { name: flow.partner })
+    ? t("Conexão instável com {name}…", { name })
     : flow.phase === "playing"
-    ? t("Em dupla com {name}", { name: flow.partner }) + (typeof flow.rtt === "number" ? ` · ${flow.rtt} ms` : "")
+    ? t("Em dupla com {name}", { name }) + (typeof flow.rtt === "number" ? ` · ${flow.rtt} ms` : "")
     : flow.phase === "connecting"
-    ? t("Conectando com {name}…", { name: flow.partner })
-    : t("Abrindo {game} em dupla com {name}…", { game: flow.room.title, name: flow.partner });
+    ? t("Conectando com {name}…", { name })
+    : t("Abrindo {game} em dupla com {name}…", { game: flow.room.title, name });
   return <div className={`netplay-status ${flow.unstable ? "is-unstable" : ""}`} role="status">{text}</div>;
 }
 

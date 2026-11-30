@@ -14,6 +14,8 @@ export interface MyPublicProfile {
 
 export const DEFAULT_AVATAR = "/img/avatar-default.png";
 const EVENT = "shmupx:my-public-profile";
+const RETRY_MS = 3_000;
+const MAX_RETRY_MS = 60_000;
 
 /** O último perfil público lido (nick e avatar), para quem não é tela (o cartão do Caravan). */
 let latest: MyPublicProfile | null = null;
@@ -28,21 +30,31 @@ export function useMyPublicProfile(displayName: string) {
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!isTauri()) return;
+    if (!isTauri()) return true;
     try {
       const value = await invoke<MyPublicProfile>("perfil_obter", { nome: displayName });
       window.dispatchEvent(new CustomEvent(EVENT, { detail: value }));
       setError(null);
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
+      return false;
     }
   }, [displayName]);
 
   useEffect(() => {
     const onChange = (event: Event) => setProfile((event as CustomEvent<MyPublicProfile>).detail);
     window.addEventListener(EVENT, onChange);
-    void refresh();
-    return () => window.removeEventListener(EVENT, onChange);
+    let stopped = false;
+    let timer: number | undefined;
+    let delay = RETRY_MS;
+    const attempt = async () => {
+      if ((await refresh()) || stopped) return;
+      timer = window.setTimeout(() => void attempt(), delay);
+      delay = Math.min(delay * 2, MAX_RETRY_MS);
+    };
+    void attempt();
+    return () => { stopped = true; window.clearTimeout(timer); window.removeEventListener(EVENT, onChange); };
   }, [refresh]);
 
   /** Depois de trocar nick/avatar: o backend devolve o perfil (ou relemos). */
@@ -103,15 +115,8 @@ export function nickOf(profiles: Map<string, PublicInfo>, uid: string | undefine
   return (uid && profiles.get(uid)?.handle) || "Jogador";
 }
 
-/** Meu nick (o meu nome público), quando o perfil público já foi lido (`useMyPublicProfile`). */
-export function useMyHandle(): string | null {
-  const [handle, setHandle] = useState(() => latest?.handle ?? null);
-  useEffect(() => {
-    const onChange = (event: Event) => setHandle((event as CustomEvent<MyPublicProfile>).detail.handle);
-    window.addEventListener(EVENT, onChange);
-    return () => window.removeEventListener(EVENT, onChange);
-  }, []);
-  return handle;
+export function useMyHandle(uid: string): string | null {
+  return usePublicProfiles([uid]).get(uid)?.handle ?? null;
 }
 
 /** Avatar de um jogador (ou o padrão). */

@@ -4,6 +4,7 @@ import { db } from "../auth/firebase";
 import type { ChatMessage } from "../types/room";
 import { censor } from "./profanity";
 import { useHiddenChatAuthors, useMyModeration } from "./useModeration";
+import { useMyHandle } from "./publicProfile";
 
 /** Aviso do chat para quem foi mutado no Users Manager do Lab. */
 export const MUTED_MESSAGE = "Você está sem permissão para enviar mensagens no chat.";
@@ -28,7 +29,8 @@ const CLOCK_SLACK_MS = 30_000;
  * logados, em jogos publicados, postando com o próprio uid e nome). Funciona igual com várias
  * instâncias do backend, porque não passa por ele.
  */
-export function useRoomChat(roomId: string, author: { uid: string; displayName: string }, since?: number, enabled = true) {
+export function useRoomChat(roomId: string, uid: string, since?: number, enabled = true) {
+  const nick = useMyHandle(uid);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [status, setStatus] = useState<ChatStatus>("loading");
   const [error, setError] = useState<string | null>(null);
@@ -76,11 +78,11 @@ export function useRoomChat(roomId: string, author: { uid: string; displayName: 
 
   // Moderação (Lab): quem perdeu a visibilidade no chat some para os outros; mutado não envia.
   const hidden = useHiddenChatAuthors();
-  const { muted, banned, disabled, chatHidden } = useMyModeration(author.uid);
+  const { muted, banned, disabled, chatHidden } = useMyModeration(uid);
   const silenced = muted || banned || disabled || chatHidden;
   const visible = useMemo(
-    () => (hidden.size ? messages.filter((m) => !m.authorId || m.authorId === author.uid || !hidden.has(m.authorId)) : messages),
-    [messages, hidden, author.uid],
+    () => (hidden.size ? messages.filter((m) => !m.authorId || m.authorId === uid || !hidden.has(m.authorId)) : messages),
+    [messages, hidden, uid],
   );
 
   const send = useCallback(
@@ -95,7 +97,7 @@ export function useRoomChat(roomId: string, author: { uid: string; displayName: 
         throw new Error(message);
       }
       // O nick (nome público) ainda não chegou: o perfil público é lido logo ao abrir.
-      if (!author.displayName) {
+      if (!nick) {
         const message = "Carregando o seu nick. Tente de novo em instantes.";
         setError(message);
         throw new Error(message);
@@ -106,8 +108,8 @@ export function useRoomChat(roomId: string, author: { uid: string; displayName: 
       setError(null);
       try {
         await addDoc(collection(db, "rooms", roomId, "messages"), {
-          authorId: author.uid,
-          authorName: author.displayName,
+          authorId: uid,
+          authorName: nick,
           text: trimmed,
           createdAt: serverTimestamp(),
         });
@@ -117,7 +119,7 @@ export function useRoomChat(roomId: string, author: { uid: string; displayName: 
         throw failure;
       }
     },
-    [roomId, author.uid, author.displayName, silenced, chatHidden, enabled],
+    [roomId, uid, nick, silenced, chatHidden, enabled],
   );
 
   // Fora do chat: as Rules recusam a leitura; no lugar das mensagens, o aviso.

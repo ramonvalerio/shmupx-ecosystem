@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { PlayPreset } from "./prefs";
 import { useBackLayer } from "./back";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -12,7 +12,7 @@ import type { PlayerProfile } from "@client/auth/firebase";
 import type { GameRoom } from "@client/types/room";
 import PlayPanel from "./PlayPanel";
 import RankingTab from "./RankingTab";
-import { avatarOf, usePublicProfiles } from "@client/data/publicProfile";
+import { avatarOf, useMyHandle, useMyPublicProfile, usePublicProfiles } from "@client/data/publicProfile";
 
 const STATUS_ORDER: Record<PresenceStatus, number> = { live: 0, online: 1, away: 2, offline: 3 };
 const STATUS_LABEL: Record<PresenceStatus, string> = { live: "Ao vivo", online: "Online", away: "Ausente", offline: "Offline" };
@@ -60,18 +60,19 @@ export default function Room({ room, profile, preset, onBack, onSettings }: { ro
   const [tab, setTab] = useState<"chat" | "players" | "ranking">("chat");
   const [watching, setWatching] = useState<{ uid: string; name: string } | null>(null);
   useBackLayer(watching !== null, () => setWatching(null));
-  const author = useMemo(() => ({ uid: profile.uid, displayName: profile.displayName }), [profile.uid, profile.displayName]);
+  useMyPublicProfile(profile.displayName);
+  const myNick = useMyHandle(profile.uid);
   // Só as mensagens desde que entrou: sair pela seta e voltar começa com o chat limpo.
   const [since] = useState(() => Date.now());
-  const chat = useRoomChat(room.id, author, since);
+  const chat = useRoomChat(room.id, profile.uid, since);
   const others = useRoomPresence(room.id, profile.uid);
   // Presença: online com o app em primeiro plano nesta sala; ausente com o app em segundo plano.
-  usePresenceHeartbeat(author, [room.id], room.id, null, null);
+  usePresenceHeartbeat(profile.uid, [room.id], room.id, null, null);
   // Fotos de perfil (as mesmas do Client): a minha e a de quem está na sala.
   const avatars = usePublicProfiles([profile.uid, ...others.map((o) => o.uid)]);
 
   const players = [
-    { uid: profile.uid, name: profile.displayName, status: "online" as PresenceStatus, live: undefined, you: true },
+    { uid: profile.uid, name: myNick || "Jogador", status: "online" as PresenceStatus, live: undefined, you: true },
     ...others.map((o) => ({ uid: o.uid, name: o.name, status: o.status, live: o.live, you: false }))
       .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.name.localeCompare(b.name)),
   ];

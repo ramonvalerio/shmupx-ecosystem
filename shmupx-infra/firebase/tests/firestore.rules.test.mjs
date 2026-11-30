@@ -242,6 +242,9 @@ test("room presence: each player writes only their own entry, with profile name 
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ ...k, playingKind: "ranked", playingMode: "1cc" })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ playingWith: "Bob" })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ ...k, playingWith: "B".repeat(65) })));
+  await assertSucceeds(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ ...k, playingKind: "training", playingWithUid: "bob" })));
+  await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ playingWithUid: "bob" })));
+  await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ ...k, playingWithUid: "Bob Silva" })));
   await assertSucceeds(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ net: { sa: 14, use: 129, euw: 153 } })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ net: { sa: 14, ip: 1 } })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ net: { sa: "14" } })));
@@ -332,6 +335,8 @@ test("netplay: invite to play, only the two players read and each side changes i
   await assertFails(setDoc(doc(alice, "netplaySessions/s1"), invite({ status: "ready" })));
   await assertFails(setDoc(doc(alice, "netplaySessions/s1"), invite({ host: side })));
   await assertFails(setDoc(doc(alice, "netplaySessions/s1"), invite({ key: "curta" })));
+  const { hostName, guestName, ...semNomes } = invite();
+  await assertSucceeds(setDoc(doc(alice, "netplaySessions/s0"), semNomes));
   await assertSucceeds(setDoc(doc(alice, "netplaySessions/s1"), invite()));
   // Leitura: os dois, e o convidado acha os convites dele.
   await assertSucceeds(getDoc(doc(bob, "netplaySessions/s1")));

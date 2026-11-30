@@ -16,9 +16,9 @@ service cloud.firestore {
     //   published games' rooms; authorId/authorName must match the caller's own profile,
     //   createdAt is the server time, messages are immutable (no edit/delete by clients).
     // rooms/{gameId}/presence/{uid}: who joined the room. Each player writes only their own
-    //   doc (name = profile displayName, state online|away|playing|live, lastSeen = server time; live
+    //   doc (name = nick from publicProfiles, state online|away|playing|live, lastSeen = server time; live
     //   adds liveVideoId and liveViewers; playingGameId + playingTitle = the game open on the
-    //   account, shown in the room's player list, with playingKind, playingWith (duo partner) and
+    //   account, shown in the room's player list, with playingKind, playingWithUid (duo partner uid) and
     //   playingMode (ranked mode); net = ping in ms to AWS reference regions, no IP) every
     //   30 s and deletes it on leaving the room; entries older than 75 s show as offline.
     // moderation/{uid}: Users Manager do Lab (banned, muted, disabled, chatHidden). Server-only
@@ -90,7 +90,7 @@ service cloud.firestore {
     }
     function validPresence(data) {
       return data.keys().hasAll(['name', 'state', 'lastSeen'])
-        && data.keys().hasOnly(['name', 'state', 'lastSeen', 'liveVideoId', 'liveViewers', 'playingGameId', 'playingTitle', 'playingKind', 'playingWith', 'playingMode', 'joinedAt', 'net'])
+        && data.keys().hasOnly(['name', 'state', 'lastSeen', 'liveVideoId', 'liveViewers', 'playingGameId', 'playingTitle', 'playingKind', 'playingWith', 'playingWithUid', 'playingMode', 'joinedAt', 'net'])
         && myPublicName(data.name)
         && data.state in ['online', 'away', 'playing', 'live']
         && data.lastSeen == request.time
@@ -104,6 +104,7 @@ service cloud.firestore {
         && (!data.keys().hasAny(['playingKind']) || (data.keys().hasAll(['playingGameId']) && data.playingKind in ['training', 'ranked', 'live']))
         // Dupla online: com quem joga (só junto com o jogo). Ranked/Live: Hi-Score ou Caravan.
         && (!data.keys().hasAny(['playingWith']) || (data.keys().hasAll(['playingGameId']) && data.playingWith is string && data.playingWith.size() >= 1 && data.playingWith.size() <= 64))
+        && (!data.keys().hasAny(['playingWithUid']) || (data.keys().hasAll(['playingGameId']) && data.playingWithUid is string && data.playingWithUid.matches('^[A-Za-z0-9]{1,128}$')))
         && (!data.keys().hasAny(['playingMode']) || (data.keys().hasAll(['playingKind']) && data.playingKind in ['ranked', 'live'] && data.playingMode in ['highscore', 'caravan']))
         // Ping (ms) até os pontos de referência da AWS, para as barrinhas de conexão (sem IP).
         && (!data.keys().hasAny(['net']) || validNet(data.net))
@@ -122,11 +123,11 @@ service cloud.firestore {
         && side.candidates is list && side.candidates.size() >= 1 && side.candidates.size() <= 6;
     }
     function validNetplay(data) {
-      return data.keys().hasAll(['hostUid', 'hostName', 'guestUid', 'guestName', 'gameId', 'title', 'key', 'status', 'active', 'createdAt'])
+      return data.keys().hasAll(['hostUid', 'guestUid', 'gameId', 'title', 'key', 'status', 'active', 'createdAt'])
         && data.keys().hasOnly(['hostUid', 'hostName', 'guestUid', 'guestName', 'gameId', 'title', 'key', 'status', 'active', 'createdAt', 'updatedAt', 'host', 'guest', 'reason'])
         && data.hostUid is string && data.guestUid is string && data.hostUid != data.guestUid
-        && data.hostName is string && data.hostName.size() <= 64
-        && data.guestName is string && data.guestName.size() <= 64
+        && (!data.keys().hasAny(['hostName']) || (data.hostName is string && data.hostName.size() <= 64))
+        && (!data.keys().hasAny(['guestName']) || (data.guestName is string && data.guestName.size() <= 64))
         && data.gameId is string && data.gameId.size() <= 128
         && data.title is string && data.title.size() <= 128
         && data.key is string && data.key.size() >= 32 && data.key.size() <= 64

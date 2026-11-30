@@ -28,7 +28,7 @@ import PlaySetup from "./PlaySetup";
 import { isSupported } from "../data/validation";
 import RankedPanel, { useRankedLive } from "./RankedPanel";
 import EventsCarousel from "./EventsCarousel";
-import { avatarOf, nickOf, usePublicProfiles } from "../data/publicProfile";
+import { avatarOf, usePublicProfiles } from "../data/publicProfile";
 import { netplayCertified } from "../data/netplay";
 import { inviteToPlay, NetplayInviteCards } from "./NetplayCenter";
 import PlayerContextMenu from "./PlayerContextMenu";
@@ -311,11 +311,9 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
   const me = { id: "you", name: playerName, score: null as number | null, playing: isRecording || Boolean(myGame), status: (meLive ? "live" : presenceMode === "invisible" ? "offline" : presenceMode === "away" ? "away" : "online") as PresenceStatus, live: undefined as RoomPresence["live"], game: myGame, you: true, net: undefined as NetProfile | undefined };
   // Conexão com cada jogador (barrinhas): ping estimado pelos pontos de referência dos dois.
   const myNet = useNetProfile();
-  // Nome dos outros: sempre o nick do perfil público, nunca o nome gravado na presença (Clients
-  // antigos gravavam o nome completo da conta).
   const avatars = usePublicProfiles([playerId ?? "", ...others.map((o) => o.uid)]);
   const rest = others
-    .map((o) => ({ id: o.uid, name: nickOf(avatars, o.uid), score: null as number | null, playing: o.playing, status: o.status, live: o.live, game: o.game, you: false, joinedAt: o.joinedAt, net: o.net as NetProfile | undefined }));
+    .map((o) => ({ id: o.uid, name: o.name, score: null as number | null, playing: o.playing, status: o.status, live: o.live, game: o.game, you: false, joinedAt: o.joinedAt, net: o.net as NetProfile | undefined }));
   // Ranking: 1º, 2º e 3º do ranking do jogo da sala primeiro; os outros na ordem em que chegaram à
   // sala (quem não tem a chegada gravada, de um Client antigo, vai para o fim). Nome: alfabética.
   const place = (p: { id: string; you: boolean }) => podium.get(p.you ? playerId ?? "" : p.id) ?? 99;
