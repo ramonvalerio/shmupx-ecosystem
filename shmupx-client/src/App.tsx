@@ -161,13 +161,6 @@ export default function App() {
 
 
   useEffect(() => {
-    if (!isTauri() || !selectedRoomId) return;
-    invoke("definir_sala_ativa", { salaId: selectedRoomId }).catch((error) =>
-      console.error("falha ao configurar a sala ativa:", error),
-    );
-  }, [selectedRoomId]);
-
-  useEffect(() => {
     if (!isTauri()) return;
     // Jogo aberto (Steam ou emulador): começa a run, vigiando o processo dele. `rom`: o aberto no
     // ShmupX Emulator (os validados pela memória não gravam vídeo).

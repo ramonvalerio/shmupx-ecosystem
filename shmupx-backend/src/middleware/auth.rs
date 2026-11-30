@@ -1,7 +1,7 @@
 use crate::error::AppError;
 
 /// Extrai o token de `Authorization: Bearer <token>`. A validação do token em si fica em
-/// `middleware::firebase` (Firebase Authentication substituiu o JWT HS256 do Supabase Auth).
+/// `middleware::firebase` (Firebase Authentication).
 pub(crate) fn extrair_bearer_token(header_value: Option<&str>) -> Result<&str, AppError> {
     let header = header_value
         .ok_or_else(|| AppError::unauthorized("cabeçalho Authorization ausente"))?;

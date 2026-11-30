@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn token_hs256_e_rejeitado() {
-        // Um token do Supabase (HS256) não pode passar por um token Firebase.
+        // Um token HS256 (segredo compartilhado, de outro emissor) não pode passar por um token Firebase.
         let token = encode(&Header::default(), &claims("uid"), &EncodingKey::from_secret(b"segredo")).unwrap();
         assert!(validar(&token).is_err());
     }

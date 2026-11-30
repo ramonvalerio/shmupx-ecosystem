@@ -1,6 +1,6 @@
 //! Normalização de score (Spec 002, seção 3): converte o score bruto de um jogo em uma nota
 //! 0..10 comparável entre jogos diferentes, usando a média/desvio padrão dos scores válidos
-//! daquele jogo. Lógica pura — sem I/O, sem axum, sem sqlx — para ficar trivial de testar.
+//! daquele jogo. Lógica pura — sem I/O, sem axum — para ficar trivial de testar.
 
 /// Nota devolvida quando não há dados suficientes para calcular um Z-score de verdade (jogo
 /// novo sem histórico, ou só uma run válida até agora — desvio padrão indefinido). Nota neutra,

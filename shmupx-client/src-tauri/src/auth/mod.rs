@@ -3,8 +3,8 @@
 //! efêmero, troca o código usando PKCE e devolve o `id_token` do Google ao React, que entra no
 //! Firebase Authentication com ele. Nada de formulário de login dentro da WebView.
 //!
-//! O token Firebase resultante NÃO é entregue a `session::SessionState`: o `shmupx-backend`
-//! atual valida JWT do Supabase e recusaria (ou, pior, interpretaria mal) esse token.
+//! O ID token do Firebase resultante vai para `session::SessionState` (`definir_token_autenticacao`):
+//! é ele que o `shmupx-backend` valida (`middleware/firebase.rs`).
 
 pub mod commands;
 pub mod oauth;

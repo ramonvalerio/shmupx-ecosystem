@@ -1,7 +1,6 @@
 mod error;
 mod firestore;
 mod middleware;
-mod models;
 mod routes;
 mod segredos_aws;
 mod services;
@@ -11,7 +10,6 @@ use std::process::exit;
 use std::sync::Arc;
 
 use axum::Router;
-use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
@@ -110,7 +108,7 @@ async fn servidor() {
         }
     });
 
-    let mut app = Router::new()
+    let app = Router::new()
         .merge(routes::health::router())
         .merge(routes::auth::router(google))
         .merge(routes::me::router())
@@ -124,26 +122,6 @@ async fn servidor() {
         .merge(routes::ranking_publico::router(firestore.clone()))
         .merge(routes::runs::router(firestore, youtube));
 
-    // Legado: catálogo e ranking do portal ainda leem o PostgreSQL/Supabase. Só são montados
-    // quando DATABASE_URL existe; o fluxo do cliente não depende deles.
-    if let Ok(database_url) = env::var("DATABASE_URL") {
-        let pool = PgPoolOptions::new()
-            .max_connections(10)
-            .connect(&database_url)
-            .await
-            .unwrap_or_else(|err| {
-                eprintln!("
-Falha ao conectar no Postgres (DATABASE_URL configurada, mas a conexão falhou): {err}
-");
-                exit(1);
-            });
-        app = app.merge(
-            Router::new()
-                .merge(routes::jogos::router())
-                .merge(routes::rankings::router())
-                .with_state(pool),
-        );
-    }
 
     let app = app.layer(conferir_agendadas).layer(cors).layer(TraceLayer::new_for_http());
 

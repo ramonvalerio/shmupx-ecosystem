@@ -10,7 +10,6 @@ pub mod auth;
 pub mod capture;
 pub mod chat;
 pub mod inicio;
-pub mod input;
 pub mod interface;
 pub mod live;
 pub mod net;
@@ -41,7 +40,6 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(capture::RunState::default())
         .manage(capture::AnalysisQueue::default())
-        .manage(capture::RecordingState::default())
         .manage(session::SessionState::default())
         .manage(live::LiveState::default())
         .manage(steam::controles::CapturaState::default())
@@ -93,7 +91,6 @@ pub fn run() {
             steam::treino::treino_parar,
             session::commands::definir_token_autenticacao,
             session::commands::limpar_token_autenticacao,
-            session::commands::definir_sala_ativa,
             session::notificacoes::notificacoes_listar,
             session::eventos::eventos_listar,
             session::eventos::evento_participar,
@@ -136,7 +133,6 @@ pub fn run() {
 
             capture::ffmpeg::usar_empacotado(app.path().resource_dir().ok());
             live::ytdlp::usar_empacotado(app.path().resource_dir().ok());
-            input::spawn_listener(app.handle().clone());
             portatil::limpar_atualizacoes();
             // Runs do ranking local que ainda não chegaram ao servidor (jogadas offline ou com o envio
             // falhando): vão para o ranking online quando ele responder.

@@ -1,4 +1,6 @@
-# ShmupX Backend — Tarefas de implementação (Supabase)
+# ShmupX Backend — Tarefas de implementação
+
+> **Supabase removido (2026-11-30):** o projeto não usa mais Supabase (Postgres, Edge Functions, Storage, Realtime). O banco é o Firestore e o login é o Firebase Authentication. As menções a Supabase abaixo são históricas.
 
 Contexto: `docs/adr/001`, `docs/adr/002`, `docs/adr/003`, `docs/specs/001`, `docs/specs/002`.
 

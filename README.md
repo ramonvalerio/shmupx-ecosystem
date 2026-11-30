@@ -42,4 +42,4 @@ Instale primeiro as dependências em ambiente virtual conforme o README da pasta
 
 ## Banco da plataforma: Firebase
 
-Firebase Authentication + Firestore Standard, cobrindo perfis, jogos, eventos, gameplays, análises, fichas e rankings. A configuração local e seus testes ficam em [shmupx-infra/firebase](shmupx-infra/firebase/README.md). O Client, o Lab, o Lite e o backend já usam o Firebase; o backend só mantém rotas legadas no PostgreSQL/Supabase quando `DATABASE_URL` existe. Os vídeos continuam locais.
+Firebase Authentication + Firestore Standard, cobrindo perfis, jogos, eventos, gameplays, análises, fichas e rankings. A configuração local e seus testes ficam em [shmupx-infra/firebase](shmupx-infra/firebase/README.md). O Client, o Lab, o Lite e o backend usam o Firebase; o Supabase saiu do projeto. Os vídeos continuam locais.

@@ -1,5 +1,7 @@
 # ADR 002 — Motor de análise local (ONNX), perfis versionados e variantes CRT/LCD
 
+> **Supabase removido (2026-11-30):** o projeto não usa mais Supabase (Postgres, Edge Functions, Storage, Realtime). O banco é o Firestore e o login é o Firebase Authentication. As menções a Supabase abaixo são históricas.
+
 - **Status:** Substituído quanto à escolha do motor pela [ADR 004](004-validadores-offline-por-jogo.md). A implementação ONNX anterior permanece durante a transição.
 - **Data:** 2026-10-08
 

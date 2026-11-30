@@ -1,5 +1,7 @@
 # ShmupX Client — Tarefas de implementação (Rust)
 
+> **Supabase removido (2026-11-30):** o projeto não usa mais Supabase (Postgres, Edge Functions, Storage, Realtime). O banco é o Firestore e o login é o Firebase Authentication. As menções a Supabase abaixo são históricas.
+
 Ordem sequencial. Cada item deve terminar com `cargo check` e testes unitários passando.
 Contexto: `docs/adr/001..003` e `docs/specs/002`.
 

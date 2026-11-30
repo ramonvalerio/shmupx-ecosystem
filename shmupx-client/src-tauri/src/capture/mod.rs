@@ -2,7 +2,6 @@
 //! vídeo via FFmpeg, análise e envio).
 //! O timer é a fonte da verdade antifraude (docs/specs/002-economia-fichas-e-ranking.md).
 
-pub mod audio;
 pub mod commands;
 pub mod destino;
 pub mod ffmpeg;
@@ -14,6 +13,5 @@ pub mod ranking_local;
 pub mod sincronizar;
 pub mod state;
 
-pub use audio::RecordingState;
 pub use commands::{finalizar_corrida_manual, iniciar_corrida_safe};
 pub use state::{AnalysisQueue, RunState};

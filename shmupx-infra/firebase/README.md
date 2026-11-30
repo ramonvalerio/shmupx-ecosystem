@@ -92,7 +92,7 @@ Executar a publicação modifica as permissões e índices do banco real; não �
 
 ## Situação do backend
 
-O backend Rust usa o Firestore como banco da plataforma: valida o ID token do Firebase (`middleware/firebase.rs`), debita fichas em transação, grava gameplays e serve o ranking público a partir delas. O PostgreSQL/Supabase ficou só para rotas legadas (`/api/jogos`, `/api/rankings`), montadas quando `DATABASE_URL` existe. A troca não migra dados do Postgres automaticamente. Pendências em `shmupx-backend/TASKS.md`. Preservar a regra existente do ranking global até uma decisão explícita.
+O backend Rust usa o Firestore como banco da plataforma: valida o ID token do Firebase (`middleware/firebase.rs`), debita fichas em transação, grava gameplays e serve o ranking público a partir delas. O PostgreSQL/Supabase saiu do projeto (2026-11-30), com as rotas legadas `/api/jogos` e `/api/rankings`. Pendências em `shmupx-backend/TASKS.md`. Preservar a regra existente do ranking global até uma decisão explícita.
 
 ## Aplicativo registrado e login escolhido
 

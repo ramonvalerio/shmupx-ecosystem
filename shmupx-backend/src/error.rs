@@ -8,8 +8,6 @@ use serde_json::json;
 /// só chama `into_response` nele).
 #[derive(Debug)]
 pub enum AppError {
-    /// Falha de banco (conexão, query, etc.) — sempre 500; o detalhe fica só no log do servidor.
-    Database(sqlx::Error),
     /// Entrada inválida do cliente (payload malformado, regra de negócio violada) — 400.
     BadRequest(String),
     /// Recurso referenciado não existe (jogador, jogo, ficha ativa) — 404.
@@ -27,7 +25,7 @@ pub enum AppError {
     Unavailable(String),
     TooManyRequests(String),
     /// Erro do nosso lado que não é culpa do cliente (ex.: variável de ambiente obrigatória
-    /// ausente) — 500. Mensagem detalhada só no log do servidor, igual a `Database`.
+    /// ausente) — 500. Mensagem detalhada só no log do servidor.
     Internal(String),
 }
 
@@ -69,23 +67,10 @@ impl AppError {
     }
 }
 
-impl From<sqlx::Error> for AppError {
-    fn from(err: sqlx::Error) -> Self {
-        Self::Database(err)
-    }
-}
-
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let codigo = matches!(self, AppError::RunExpirada(_)).then_some("run_expired");
         let (status, message) = match self {
-            AppError::Database(err) => {
-                eprintln!("erro de banco de dados: {err}");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "falha ao consultar o banco de dados".to_string(),
-                )
-            }
             AppError::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
             AppError::NotFound(message) => (StatusCode::NOT_FOUND, message),
             AppError::Conflict(message) | AppError::RunExpirada(message) => (StatusCode::CONFLICT, message),

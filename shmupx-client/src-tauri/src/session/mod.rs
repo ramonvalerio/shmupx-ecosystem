@@ -1,7 +1,7 @@
-//! Bounded context `session`: credencial (ID token do Firebase Auth) e sala ativa do jogador nesta
-//! sessão do app. Guardado em Rust (não só no React) porque fluxos autônomos — o timer seguro
-//! expirando, o push-to-talk disparado pelo gamepad — precisam chamar o backend/a Edge Function
-//! sem depender de um `invoke` vindo do frontend no momento exato em que isso acontece.
+//! Bounded context `session`: credencial (ID token do Firebase Auth) do jogador nesta sessão do app.
+//! Guardado em Rust (não só no React) porque fluxos autônomos — o timer seguro expirando, a
+//! sincronização das runs pendentes — precisam chamar o backend sem depender de um `invoke` vindo do
+//! frontend no momento exato em que isso acontece.
 
 pub mod commands;
 pub mod eventos;
@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug, Clone, Default)]
 pub struct Session {
     pub token: Option<String>,
-    pub sala_id: Option<String>,
 }
 
 /// `Mutex` padrão (não `tokio::sync::Mutex`): só protege leituras/escritas síncronas rápidas
@@ -28,4 +27,4 @@ impl SessionState {
     }
 }
 
-pub use commands::{definir_sala_ativa, definir_token_autenticacao, limpar_token_autenticacao};
+pub use commands::{definir_token_autenticacao, limpar_token_autenticacao};

@@ -17,7 +17,7 @@ Adotar um **monorepo** com responsabilidades isoladas por pasta e linguagem ubí
 | `shmupx_offline/` | Scripts locais de validação por jogo | Python, OpenCV |
 | `shmupx-lab/` | Backoffice local do admin | Tauri v2, Rust, React |
 | `shmupx-frontend/` | Portal web público (rankings) | React/Next.js |
-| `shmupx-backend/` | API e Supabase (migrations, Edge Functions) | PostgreSQL, pgvector |
+| `shmupx-backend/` | API Axum (Rust) | Firestore, Firebase Authentication (o Supabase saiu em 2026-11-30, ADR 005) |
 | `shmupx-infra/` | Infraestrutura como código | Terraform |
 | `docs/` | Specs e ADRs | Markdown |
 

@@ -26,11 +26,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "process", "time", "sync
 sysinfo = "0.33"
 # Procurar opções no executável do ShmupX Engine (motor antigo não abre com opção desconhecida).
 memchr = "2"
-gilrs = "0.11"
 cpal = "0.15"
-hound = "3.5"
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls-native-roots", "charset", "http2", "system-proxy"] }
-rodio = { version = "0.19", default-features = false, features = ["mp3"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 sha2 = "0.10"
 # assinatura da interface publicada sem instalador (a mesma verificação do updater)
@@ -69,3 +66,5 @@ windows-core = "0.62.2"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
 
+[dev-dependencies]
+rodio = { version = "0.19", default-features = false }  # só nos testes da live (tom de teste)

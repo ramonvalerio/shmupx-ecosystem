@@ -1,7 +1,7 @@
 # ADR 005 — Firebase como base de dados da plataforma
 
 - **Data:** 2026-10-26
-- **Status:** Aceito e implementado: o backend usa Firebase Authentication e Firestore (fichas, gameplays e ranking público). O PostgreSQL/Supabase ficou só para rotas legadas, montadas quando `DATABASE_URL` existe.
+- **Status:** Aceito e implementado: o backend usa Firebase Authentication e Firestore (fichas, gameplays e ranking público). O PostgreSQL/Supabase saiu do projeto em 2026-11-30.
 
 ## Escopo
 

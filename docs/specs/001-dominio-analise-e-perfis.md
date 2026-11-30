@@ -1,5 +1,7 @@
 # Spec 001 — Domínio de Análise e Perfis (ciclo de vida do Lab ao Client)
 
+> **Supabase removido (2026-11-30):** o projeto não usa mais Supabase (Postgres, Edge Functions, Storage, Realtime). O banco é o Firestore e o login é o Firebase Authentication. As menções a Supabase abaixo são históricas.
+
 - **Status:** Rascunho
 - **Relacionado:** ADR 002
 

@@ -44,7 +44,7 @@ export function useAuth() {
     loadProfile(user);
   }), [loadProfile]);
 
-  // O Rust chama o backend sozinho (timer seguro expirando, push-to-talk), então precisa sempre
+  // O Rust chama o backend sozinho (timer seguro expirando, runs pendentes), então precisa sempre
   // do ID token vigente. onIdTokenChanged dispara no login, na renovação horária e no logout.
   useEffect(() => {
     if (!isTauri()) return;
