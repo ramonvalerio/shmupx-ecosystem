@@ -9,16 +9,20 @@
 //! - Nas rotas de partida, `Authorization: Bearer sxm_...` vale como o jogador dono do token.
 //!   Revogar = `revoked: true` no documento.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::AppError;
-use crate::firestore::valor::{booleano, data, ler_booleano, ler_texto, texto};
+use crate::firestore::valor::{booleano, data, filtro, ler_booleano, ler_data, ler_texto, texto, texto_igual};
 use crate::firestore::{Campos, Firestore};
 
 /// Prefixo que distingue o token do MiSTer de um ID token do Firebase (JWT).
 pub const PREFIXO: &str = "sxm_";
+
+const ESPERA_ENTRE_PEDIDOS_SEGUNDOS: i64 = 60;
+const TOKENS_ATIVOS_POR_CONTA: usize = 5;
 
 /// `sxm_` + 64 caracteres hexadecimais (dois UUID v4: 244 bits aleatórios).
 pub fn gerar_token() -> String {
@@ -51,8 +55,67 @@ pub async fn registrar(fs: &Firestore, uid: &str, token: &str) -> Result<(), App
 
 /// Invalida o token (ex.: o e-mail não pôde ser enviado).
 pub async fn revogar(fs: &Firestore, token: &str) -> Result<(), AppError> {
+    revogar_caminho(fs, &caminho(token)).await
+}
+
+async fn revogar_caminho(fs: &Firestore, caminho: &str) -> Result<(), AppError> {
     let campos: Campos = [("revoked".to_string(), booleano(true))].into_iter().collect();
-    fs.gravar(&caminho(token), campos, &["revoked"]).await
+    fs.gravar(caminho, campos, &["revoked"]).await
+}
+
+fn pedido_recente(ultimo: Option<DateTime<Utc>>, agora: DateTime<Utc>) -> bool {
+    ultimo.is_some_and(|quando| (agora - quando).num_seconds() < ESPERA_ENTRE_PEDIDOS_SEGUNDOS)
+}
+
+pub async fn reservar_pedido(fs: &Firestore, uid: &str) -> Result<(), AppError> {
+    let muitos = || AppError::too_many_requests("aguarde um minuto antes de pedir outro token do MiSTer");
+    let caminho = format!("misterTokenRequests/{uid}");
+    let agora = Utc::now();
+    let tx = fs.iniciar_transacao().await?;
+    let ultimo = match fs.ler(&caminho, &tx).await {
+        Ok(campos) => campos.as_ref().and_then(|c| ler_data(c, "lastRequestAt")),
+        Err(e) => {
+            fs.desfazer(&tx).await;
+            return Err(e);
+        }
+    };
+    if pedido_recente(ultimo, agora) {
+        fs.desfazer(&tx).await;
+        return Err(muitos());
+    }
+    let campos: Campos = [("lastRequestAt".to_string(), data(agora))].into_iter().collect();
+    let escrita = json!({ "update": { "name": fs.nome(&caminho), "fields": campos } });
+    match fs.confirmar(&tx, vec![escrita]).await {
+        Err(AppError::Conflict(_)) => Err(muitos()),
+        outro => outro,
+    }
+}
+
+pub async fn liberar_pedido(fs: &Firestore, uid: &str) {
+    if let Err(erro) = fs.apagar(&format!("misterTokenRequests/{uid}")).await {
+        eprintln!("falha ao liberar o pedido de token do MiSTer de {uid}: {erro:?}");
+    }
+}
+
+fn excedentes(mut ativos: Vec<(String, Option<DateTime<Utc>>)>) -> Vec<String> {
+    ativos.sort_by(|a, b| b.1.cmp(&a.1));
+    ativos.into_iter().skip(TOKENS_ATIVOS_POR_CONTA).map(|(id, _)| id).collect()
+}
+
+pub async fn limitar_ativos(fs: &Firestore, uid: &str) -> Result<(), AppError> {
+    let consulta = json!({
+        "from": [{ "collectionId": "misterTokens" }],
+        "where": { "compositeFilter": { "op": "AND", "filters": [
+            texto_igual("ownerId", uid),
+            filtro("revoked", "EQUAL", booleano(false)),
+        ] } },
+        "select": { "fields": [{ "fieldPath": "createdAt" }] },
+    });
+    let ativos = fs.consultar(consulta).await?.into_iter().map(|(id, campos)| (id, ler_data(&campos, "createdAt"))).collect();
+    for id in excedentes(ativos) {
+        revogar_caminho(fs, &format!("misterTokens/{id}")).await?;
+    }
+    Ok(())
 }
 
 /// Dono de um token válido e não revogado.
@@ -121,6 +184,23 @@ mod tests {
         assert!(caminho.starts_with("misterTokens/"));
         assert!(!caminho.contains(&token[PREFIXO.len()..]));
         assert_eq!(caminho.len(), "misterTokens/".len() + 64);
+    }
+
+    #[test]
+    fn espera_um_minuto_entre_pedidos() {
+        let agora = Utc::now();
+        assert!(!pedido_recente(None, agora));
+        assert!(pedido_recente(Some(agora - chrono::Duration::seconds(59)), agora));
+        assert!(!pedido_recente(Some(agora - chrono::Duration::seconds(60)), agora));
+    }
+
+    #[test]
+    fn revoga_os_mais_antigos_alem_de_cinco() {
+        let agora = Utc::now();
+        let ativos: Vec<_> =
+            (0..7).map(|i| (format!("t{i}"), Some(agora - chrono::Duration::minutes(i)))).chain([("sem_data".to_string(), None)]).collect();
+        assert_eq!(excedentes(ativos), vec!["t5", "t6", "sem_data"]);
+        assert!(excedentes(vec![("a".into(), Some(agora))]).is_empty());
     }
 
     #[test]

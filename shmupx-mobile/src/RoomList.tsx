@@ -4,6 +4,7 @@ import { useGameArt } from "@client/data/gameArt";
 import { PLAY_MODES } from "@client/data/gameModes";
 import { readMisterPlayer } from "@client/data/misterPlayer";
 import { avatarOf, usePublicProfiles } from "@client/data/publicProfile";
+import type { CatalogStatus } from "@client/data/useCatalog";
 import type { GameRoom } from "@client/types/room";
 import { ALL_PLATFORMS, PLATFORM_LABEL, SessionBar, platformsFor, useMisterCompatible, usePlay } from "./play";
 import type { PlayPreset } from "./prefs";
@@ -81,8 +82,10 @@ function PresetBar({ preset, onChange, onSettings }: { preset: PlayPreset; onCha
 }
 
 /** Tela inicial: Salas (com a configuração de jogo e o ▶ em cada jogo) e Ranking. */
-export default function RoomList({ rooms, uid, profileName, preset, onPreset, onOpen, onSettings, onSignOut }: {
+export default function RoomList({ rooms, catalogStatus, onRetryCatalog, uid, profileName, preset, onPreset, onOpen, onSettings, onSignOut }: {
   rooms: GameRoom[];
+  catalogStatus: CatalogStatus;
+  onRetryCatalog: () => void;
   uid: string;
   profileName: string;
   preset: PlayPreset;
@@ -115,7 +118,9 @@ export default function RoomList({ rooms, uid, profileName, preset, onPreset, on
           <PresetBar preset={preset} onChange={onPreset} onSettings={onSettings} />
           {generalError && <p className="lite-error" role="alert">{t(generalError)}</p>}
           <input className="lite-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("Buscar jogo…")} aria-label={t("Buscar jogo")} />
-          {rooms.length === 0 && <p className="lite-muted lite-center-text">{t("Carregando as salas…")}</p>}
+          {rooms.length === 0 && catalogStatus === "loading" && <p className="lite-muted lite-center-text">{t("Carregando as salas…")}</p>}
+          {catalogStatus === "error" && <p className="lite-error" role="alert">{t("Não foi possível carregar as salas agora.")} <button type="button" className="text-action" onClick={onRetryCatalog}>{t("Tentar de novo")}</button></p>}
+          {rooms.length === 0 && catalogStatus === "ready" && <p className="lite-muted lite-center-text">{t("Ainda não há salas no ShmupX.")}</p>}
           <div className="lite-room-list">
             {visible.map((room) => <RoomCard key={room.id} room={room} preset={preset} onOpen={() => onOpen(room.id)} />)}
           </div>

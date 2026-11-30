@@ -8,11 +8,10 @@ Contexto: `docs/adr/001`, `docs/adr/002`, `docs/adr/003`, `docs/specs/001`, `doc
 - [ ] 0.3 Configurar `OPENAI_API_KEY` nos secrets do projeto (`supabase secrets set OPENAI_API_KEY=...`)
       — obrigatório para `robotx-voice` rodar (Whisper, embeddings, chat, TTS). `SUPABASE_URL` e
       `SUPABASE_SERVICE_ROLE_KEY` são injetadas automaticamente pela plataforma, não precisam de
-      configuração manual. Deploy: `supabase functions deploy robotx-voice`.
-- [ ] 0.4 Configurar `SUPABASE_JWT_SECRET` no ambiente do `shmupx-backend` (Axum) — necessário
-      para `POST /api/runs/start` e `POST /api/runs` validarem o token do jogador (ver 3.9).
-      No painel do Supabase: Project Settings → API → JWT Settings → "JWT Secret" (esquema
-      legado HS256; não confundir com `SUPABASE_SERVICE_ROLE_KEY`, que é outra chave).
+      configuração manual. `FIREBASE_PROJECT_ID` também é obrigatório. Deploy:
+      `supabase functions deploy robotx-voice --no-verify-jwt` (o gateway do Supabase não aceita o token do Firebase).
+- [x] ~~0.4~~ Obsoleto: o backend não lê mais `SUPABASE_JWT_SECRET`. As rotas validam o ID token
+      do Firebase (`middleware/firebase.rs`; ver a seção Firestore).
 
 ## 1. Schema inicial (`20261008120000_init_core_schema.sql`)
 - [x] 1.1 Extensões `vector` e `uuid-ossp` no schema `extensions` (idempotente via `CREATE EXTENSION IF NOT EXISTS`).
@@ -125,6 +124,8 @@ Isso muda o destino dos itens abaixo (antes listados como Edge Functions):
       criado via `PgPoolOptions::new().max_connections(10).connect(...)` e injetado com
       `.with_state(pool)` no router (depois de mesclar `routes::health` + `routes::jogos`, que por
       isso teve que virar `Router<S>` genérico — ver `routes/health.rs`).
+      **Substituído:** hoje `DATABASE_URL` é opcional; sem ela o backend sobe só com o Firestore
+      (ver a seção Firestore).
 - [x] 3.6 `GET /api/jogos` (`routes/jogos.rs`): `sqlx::query_as!(Jogo, "SELECT id, steam_app_id,
       nome, criado_em FROM public.jogos ORDER BY nome")`, checada em **tempo de compilação** contra
       um Postgres real (não só contra o cache — ver nota de validação abaixo). `Jogo` agora usa
@@ -147,7 +148,10 @@ Isso muda o destino dos itens abaixo (antes listados como Edge Functions):
 - [ ] 3.8 `GET /ranking/:jogo_id` — depende de uma tabela/view de ranking agregado (Spec 002,
       seção 3: Z-score **por temporada**; a implementação atual em `services::ranking` não é
       ainda escopada por temporada, ver 4.4).
-- [x] 3.9 Middleware de autenticação JWT (`middleware/auth.rs::exigir_usuario_autenticado`),
+- [x] 3.9 **Substituído pelo Firebase:** `exigir_usuario_autenticado` não existe mais;
+      `middleware/auth.rs` só extrai o Bearer e quem valida é
+      `middleware/firebase.rs::exigir_usuario_firebase` (RS256/JWKS). Registro original:
+      Middleware de autenticação JWT (`middleware/auth.rs::exigir_usuario_autenticado`),
       aplicado via `route_layer` só no router de `routes/runs.rs` (`/api/runs/start`,
       `/api/runs`) — `/health`, `/api/jogos` e `/api/rankings/global` continuam públicas,
       sem tocar no roteador principal em `main.rs`. Valida `Authorization: Bearer <token>`
@@ -284,10 +288,10 @@ adicionada) para gerar um token HS256 válido com um `sub` escolhido, subi o ser
       payload — o campo foi removido dos structs, não só "parou de ser lido".
 - [ ] 4.5b `GET /api/jogos` e `GET /api/rankings/global` continuam públicas de propósito (não
       precisam de sessão para ler dados agregados/catálogo); se isso mudar no futuro (ex.: um
-      ranking "só para assinantes"), o mesmo `middleware::auth::exigir_usuario_autenticado`
+      ranking "só para assinantes"), o mesmo `middleware::firebase::exigir_usuario_firebase`
       pode ser aplicado via `route_layer` nelas também.
-- [ ] 4.5c Suporte a RS256 (JWKS) para projetos Supabase que assinam com chave assimétrica —
-      hoje só HS256/segredo compartilhado é suportado (ver nota em 3.9).
+- [x] ~~4.5c~~ Resolvido pelo Firebase: `middleware/firebase.rs` valida RS256 com as chaves JWKS
+      do Google.
 - [ ] 4.6 Índice de ranking: `GET /ranking/:jogo_id` (3.8) ainda não existe; hoje só é possível ver
       `pontuacao_global_normalizada` lendo `perfis_jogadores` diretamente, sem ordenação/paginação.
 - [ ] 4.7 "Índice global do jogador" (Spec 002: média/soma dos top-K jogos, com *shrinkage* para
@@ -303,8 +307,8 @@ adicionada) para gerar um token HS256 válido com um `sub` escolhido, subi o ser
       { param_embedding: embedding, ... })` passa o embedding como array JS puro — é o padrão
       documentado do Supabase para `vector`, mas só fica 100% confirmado testando contra um
       Postgres com pgvector de verdade e uma `OPENAI_API_KEY` válida.
-- [ ] 5.2 Nenhum rate limit / proteção contra abuso (um jogador podendo disparar `robotx-voice`
-      em loop e gerar custo de API sem controle).
+- [ ] 5.2 Sem rate limit por jogador: só login do Firebase e áudio até 8 MB (um jogador logado ainda
+      pode disparar `robotx-voice` em loop e gerar custo de API).
 - [ ] 5.3 `shmupx-client` ainda não chama esta função (TASKS.md do client, item 4.5): o `.wav`
       gerado por `capture/audio.rs` hoje só fica salvo localmente, nada o envia.
 - [ ] 5.4 Sem teste automatizado (unitário/integração) para o pipeline da Edge Function.
@@ -322,10 +326,12 @@ adicionada) para gerar um token HS256 válido com um `sub` escolhido, subi o ser
 - [ ] Cadastrar `earthion` pelo Lab (com o `steam_app_id` real) e publicar — sem jogo publicado nenhuma run inicia.
 - [ ] Segurança do ranking (o Client não é confiável): o servidor deve receber a evidência da run (vídeo ou quadros-chave) e reanalisar por amostragem e em placares altos; limites de frequência; detecção de resultados fora do padrão; gravar a versão do validador na gameplay. Pré-requisito para publicar ranking.
 - [ ] Aprovação de `needs_review`, nota normalizada e publicação dos rankings no Firestore (preservar a regra dos 5 jogos mais jogados).
-- [ ] Edge Function `robotx-voice` ainda valida JWT do Supabase.
+- [x] Edge Function `robotx-voice` valida o ID token do Firebase (mesmas regras de `middleware/firebase.rs`). Deploy com `supabase functions deploy robotx-voice --no-verify-jwt` e `supabase secrets set FIREBASE_PROJECT_ID=...`; sem essa variável a função recusa tudo.
 
 ## Ambientes
 - [x] Produção = projeto real, banco `(default)`. Desenvolvimento = emuladores do Firestore e do Authentication em Docker (`shmupx-infra/firebase/docker-compose.yml`, projeto `demo-shmupx`). `start-dev.ps1` usa dev por padrão (sobe o Docker, remove conta de serviço, role da AWS e remetente de e-mail do processo); `-Ambiente prd` é explícito.
+- [ ] Trocar `CorsLayer::permissive()` em `main.rs` por uma allowlist de origens (pendência de 3.3;
+      o backend já roda em produção no Cloud Run).
 - [x] Tokens do emulador (sem assinatura) aceitos só com `FIREBASE_AUTH_EMULATOR_HOST` + `FIRESTORE_EMULATOR_HOST` + projeto `demo-*` + fora do Cloud Run; senão o backend recusa subir (`middleware/firebase.rs`).
 
 ## Versões do Client e avisos (ADR 007)

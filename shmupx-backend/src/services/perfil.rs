@@ -101,6 +101,10 @@ pub async fn garantir(fs: &Firestore, uid: &str, nome: Option<&str>, email: Opti
     for tentativa in 0..50 {
         let nick = if tentativa == 0 { base.clone() } else { format!("{}{}", &base[..base.len().min(16)], tentativa + 1) };
         let tx = fs.iniciar_transacao().await?;
+        if fs.ler(&caminho_perfil(uid), &tx).await?.as_ref().and_then(perfil_de).is_some() {
+            fs.desfazer(&tx).await;
+            break;
+        }
         if let Some(dono) = fs.ler(&format!("handles/{nick}"), &tx).await? {
             fs.desfazer(&tx).await;
             if ler_texto(&dono, "uid").as_deref() == Some(uid) {

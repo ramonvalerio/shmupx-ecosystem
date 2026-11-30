@@ -55,7 +55,13 @@ function onProgress(p: RomProgress) {
 /** Abre a modal (lendo o `roms.json`) e passa a ouvir o andamento do download. */
 export function openRomDownload() {
   set({ ...CLOSED, open: true });
-  if (isTauri() && !unlisten) unlisten = listen<RomProgress>("roms://progresso", (event) => onProgress(event.payload));
+  if (isTauri() && !unlisten) {
+    unlisten = listen<RomProgress>("roms://progresso", (event) => onProgress(event.payload)).catch((error) => {
+      console.warn("ROMs: falha ao ouvir o andamento do download:", error);
+      unlisten = null;
+      return () => {};
+    });
+  }
 }
 
 /** Terminou: mostra o resumo (o resultado final do download manda sobre os avisos). */

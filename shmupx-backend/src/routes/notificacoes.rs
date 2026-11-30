@@ -21,6 +21,10 @@ pub fn versao_do_client(headers: &HeaderMap) -> Option<String> {
     headers.get(CABECALHO_VERSAO).and_then(|v| v.to_str().ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+pub fn sistema_do_client(headers: &HeaderMap) -> versoes::Sistema {
+    versoes::Sistema::do_cabecalho(headers.get("x-shmupx-platform").and_then(|v| v.to_str().ok()))
+}
+
 /// Rotas do Client (jogador logado): sininho, detalhe, lidas, preferência de e-mail e situação
 /// da versão. O jogador vem sempre do ID token, nunca do corpo.
 pub fn router<S>(firestore: Arc<Firestore>) -> Router<S>
@@ -229,5 +233,5 @@ async fn situacao_da_versao(
     headers: HeaderMap,
 ) -> Result<Json<SituacaoClient>, AppError> {
     let lista = versoes::listar(&firestore).await?;
-    Ok(Json(versoes::situacao(&lista, versao_do_client(&headers).as_deref())))
+    Ok(Json(versoes::situacao(&lista, versao_do_client(&headers).as_deref(), sistema_do_client(&headers))))
 }

@@ -19,11 +19,11 @@ pub const VARIAVEL_CAMINHO: &str = "SHMUPX_LAB_CLAUDE";
 /// A pesquisa na web leva alguns turnos; ainda assim é finita.
 const TIMEOUT: Duration = Duration::from_secs(240);
 /// Variáveis que fariam o Claude Code usar a API (ou se achar dentro de outra sessão dele).
-const VARIAVEIS_REMOVIDAS: [&str; 3] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE"];
+pub(crate) const VARIAVEIS_REMOVIDAS: [&str; 3] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE"];
 
 /// Acha o executável: `SHMUPX_LAB_CLAUDE`, depois o PATH (`claude.exe`, ou o `claude.exe` que o
 /// `claude.cmd` do npm chama) e o instalador nativo (`~/.local/bin`).
-fn executavel() -> Result<PathBuf, String> {
+pub(crate) fn executavel() -> Result<PathBuf, String> {
     if let Some(caminho) = std::env::var_os(VARIAVEL_CAMINHO).map(PathBuf::from).filter(|p| p.is_file()) {
         return Ok(caminho);
     }
@@ -95,8 +95,7 @@ pub async fn estruturado(modelo: &str, sistema: &str, conteudo: &str, esquema: &
     for variavel in VARIAVEIS_REMOVIDAS {
         comando.env_remove(variavel);
     }
-    #[cfg(windows)]
-    comando.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: sem janela de console piscando
+    crate::sem_janela(&mut comando);
 
     let mut filho = comando.spawn().map_err(|e| format!("não foi possível abrir o Claude Code: {e}"))?;
     if let Some(mut entrada) = filho.stdin.take() {

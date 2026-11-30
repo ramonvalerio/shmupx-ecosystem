@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
 /** Jogo instalado na Steam deste PC (Rust `steam::biblioteca`). */
@@ -40,6 +40,10 @@ export function saveSteamLibrary(appIds: number[], total = appIds.length) {
   return value;
 }
 
+export function saveSteamScan(result: { games: SteamGame[] }): number[] {
+  return saveSteamLibrary(result.games.filter((g) => g.installed).map((g) => g.app_id), result.games.length).appIds;
+}
+
 /** O jogador desconectou a Steam (a importação automática está parada até ele importar de novo). */
 export function steamDisconnected(): boolean {
   try { return localStorage.getItem(OFF_KEY) !== null; } catch { return false; }
@@ -68,7 +72,7 @@ export async function autoImportSteam(): Promise<number | null | "off"> {
   if (steamDisconnected()) return "off";
   const result = await scanSteam();
   if (!result.found) return null;
-  return saveSteamLibrary(result.games.filter((g) => g.installed).map((g) => g.app_id), result.games.length).appIds.length;
+  return saveSteamScan(result).length;
 }
 
 /** Biblioteca importada, atualizada em todas as telas quando muda. */
@@ -82,9 +86,10 @@ export function useSteamLibrary() {
   /** Lê de novo a Steam e guarda o resultado (botão "Atualizar biblioteca"). */
   const refresh = useCallback(async () => {
     const result = await scanSteam();
-    if (result.found) saveSteamLibrary(result.games.filter((g) => g.installed).map((g) => g.app_id), result.games.length);
+    if (result.found) saveSteamScan(result);
     return result;
   }, []);
-  const owns = useCallback((appId: number) => Boolean(library?.appIds.includes(appId)), [library]);
+  const appIds = useMemo(() => new Set(library?.appIds), [library]);
+  const owns = useCallback((appId: number) => appIds.has(appId), [appIds]);
   return { library, owns, refresh };
 }

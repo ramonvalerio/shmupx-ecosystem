@@ -33,6 +33,7 @@ async fn token_direto(
 ) -> Result<Json<Value>, AppError> {
     let token = mister::gerar_token();
     mister::registrar(&firestore, &usuario.uid, &token).await?;
+    limitar_ativos(&firestore, &usuario.uid).await;
     let resumo = "O ShmupX Client gravou um token novo do MiSTer no seu MiSTer. Se não foi você, avise o suporte.";
     if let Err(erro) = notificacoes::notificar_jogador(&firestore, &usuario.uid, "mister", "MiSTer conectado", resumo).await {
         eprintln!("falha ao registrar o aviso do token do MiSTer no sininho: {erro:?}");
@@ -55,15 +56,21 @@ async fn enviar_token(
         .ok_or_else(|| AppError::forbidden("a conta precisa de um e-mail verificado para receber o token do MiSTer"))?;
     let email = email.ok_or_else(|| AppError::unavailable("envio de e-mail não configurado no servidor"))?;
 
+    mister::reservar_pedido(&firestore, &usuario.uid).await?;
     let token = mister::gerar_token();
-    mister::registrar(&firestore, &usuario.uid, &token).await?;
+    if let Err(erro) = mister::registrar(&firestore, &usuario.uid, &token).await {
+        mister::liberar_pedido(&firestore, &usuario.uid).await;
+        return Err(erro);
+    }
     let (assunto, html, texto) = mister::mensagem(&token);
     if let Err(erro) = email.enviar(std::slice::from_ref(&destino), &assunto, &html, &texto).await {
+        mister::liberar_pedido(&firestore, &usuario.uid).await;
         // Token que não chegou a ninguém não pode ficar valendo.
         mister::revogar(&firestore, &token).await?;
         eprintln!("falha ao enviar o token do MiSTer: {erro}");
         return Err(AppError::unavailable("não foi possível enviar o e-mail agora; tente de novo"));
     }
+    limitar_ativos(&firestore, &usuario.uid).await;
     // Todo e-mail ao jogador também vira aviso no sininho do Client (sem o token, só no e-mail).
     let mascarado = mister::mascarar_email(&destino);
     let resumo = format!("Enviamos um token novo do MiSTer para {mascarado}. Se não foi você, ignore o e-mail.");
@@ -72,4 +79,10 @@ async fn enviar_token(
         eprintln!("falha ao registrar o aviso do token do MiSTer no sininho: {erro:?}");
     }
     Ok(Json(json!({ "enviado_para": mascarado })))
+}
+
+async fn limitar_ativos(firestore: &Firestore, uid: &str) {
+    if let Err(erro) = mister::limitar_ativos(firestore, uid).await {
+        eprintln!("falha ao revogar tokens antigos do MiSTer: {erro:?}");
+    }
 }

@@ -34,8 +34,6 @@ export function useAutoUpdate(busy: boolean) {
   const running = useRef(false);
   const portable = useRef<Promise<boolean> | null>(null);
   const isPortable = () => (portable.current ??= invoke<boolean>("portatil_ativo").catch(() => false));
-  /** Segundos até instalar sozinho (null: sem contagem). */
-  const [countdown, setCountdown] = useState<number | null>(null);
   /** O jogador escolheu "Depois": fica só o botão "Reiniciar e atualizar". */
   const [postponed, setPostponed] = useState(false);
 
@@ -111,15 +109,23 @@ export function useAutoUpdate(busy: boolean) {
     }
   }, [busy]);
 
-  const install = useRef(installNow);
-  install.current = installNow;
-  const waiting = state.status === "ready" && !busy && !postponed;
+  const countdown = useCountdownAction(state.status === "ready" && !busy && !postponed, INSTALAR_EM_S, installNow);
+
+  const postpone = useCallback(() => setPostponed(true), []);
+
+  return { state, installNow, countdown, postpone };
+}
+
+export function useCountdownAction(waiting: boolean, seconds: number, run: () => unknown): number | null {
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const action = useRef(run);
+  action.current = run;
   useEffect(() => {
     if (!waiting) {
       setCountdown(null);
       return;
     }
-    let left = INSTALAR_EM_S;
+    let left = seconds;
     setCountdown(left);
     const timer = window.setInterval(() => {
       left -= 1;
@@ -129,12 +135,9 @@ export function useAutoUpdate(busy: boolean) {
       }
       window.clearInterval(timer);
       setCountdown(null);
-      void install.current();
+      void action.current();
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [waiting]);
-
-  const postpone = useCallback(() => setPostponed(true), []);
-
-  return { state, installNow, countdown, postpone };
+  }, [waiting, seconds]);
+  return countdown;
 }

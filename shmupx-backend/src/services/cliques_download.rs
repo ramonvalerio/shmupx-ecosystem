@@ -8,7 +8,7 @@
 //! - Contra repetição em massa, cada visitante conta no máximo [`CLIQUES_POR_HORA`] por hora.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use serde::{Deserialize, Serialize};
@@ -36,8 +36,13 @@ pub fn dia_de(quando: DateTime<Utc>) -> String {
 
 /// Id anônimo do visitante: SHA-256 do IP com o sal do servidor.
 pub fn visitante(ip: &str) -> String {
-    let sal = std::env::var("DOWNLOAD_HASH_SALT")
-        .unwrap_or_else(|_| format!("shmupx-download:{}", std::env::var("FIREBASE_PROJECT_ID").unwrap_or_default()));
+    let sal = std::env::var("DOWNLOAD_HASH_SALT").unwrap_or_else(|_| {
+        static AVISO: Once = Once::new();
+        AVISO.call_once(|| {
+            eprintln!("aviso: DOWNLOAD_HASH_SALT ausente; sem ele, o id dos visitantes de Download pode ser revertido para o IP");
+        });
+        format!("shmupx-download:{}", std::env::var("FIREBASE_PROJECT_ID").unwrap_or_default())
+    });
     let hash = Sha256::digest(format!("{sal}|{}", ip.trim()).as_bytes());
     hash.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
@@ -54,6 +59,9 @@ fn dentro_do_limite(id: &str, agora: i64) -> bool {
     let janelas = guarda.get_or_insert_with(HashMap::new);
     if janelas.len() > 50_000 {
         janelas.retain(|_, (inicio, _)| agora - *inicio < 3600);
+        if janelas.len() > 50_000 {
+            janelas.clear();
+        }
     }
     let (inicio, n) = janelas.entry(id.to_string()).or_insert((agora, 0));
     if agora - *inicio >= 3600 {

@@ -4,7 +4,7 @@ import Button from "../../components/ui/Button";
 import { Field, Select, TextInput } from "../../components/ui/Field";
 import { IconAlert, IconRefresh } from "../../components/ui/Icons";
 import { deleteRom, listRoms, saveRom, type CatalogGame, type RomEntry } from "../../lib/backend";
-import { formatDateTime } from "../coins/options";
+import { formatDateTime, errorMessage } from "../../lib/format";
 
 /** BIOS e arquivos que os jogos exigem (`require`). As entradas BIOS já cadastradas entram também. */
 const REQUIRE_PADRAO = ["neogeo", "pgm", "snes", "nes"];
@@ -51,7 +51,7 @@ export default function RomsView({ games }: { games: CatalogGame[] }) {
   const reload = useCallback(async () => {
     setLoading(true);
     setListError(null);
-    try { setRoms(await listRoms()); } catch (e) { setListError(e instanceof Error ? e.message : String(e)); } finally { setLoading(false); }
+    try { setRoms(await listRoms()); } catch (e) { setListError(errorMessage(e)); } finally { setLoading(false); }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 
@@ -88,6 +88,7 @@ export default function RomsView({ games }: { games: CatalogGame[] }) {
     if (!draft.download.trim().startsWith("https://")) { setError("O download precisa começar com https://."); return; }
     if (!rom) { setError("O download precisa terminar no .zip do ROM (ex.: https://…/sonicwi2.zip)."); return; }
     if (draft.require === id) { setError("A entrada não pode exigir ela mesma."); return; }
+    if (!editing && romIds.has(id)) { setError(`Já existe uma entrada para ${id}: abra ela na lista para editar.`); return; }
     setSaving(true);
     setError(null);
     try {
@@ -96,7 +97,7 @@ export default function RomsView({ games }: { games: CatalogGame[] }) {
       edit(saved);
       setNotice(`Entrada ${saved.id} salva. Os Clients pegam a mudança na próxima vez que abrirem.`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -112,7 +113,7 @@ export default function RomsView({ games }: { games: CatalogGame[] }) {
       edit(null);
       setNotice("Entrada excluída. Os ROMs já baixados continuam nos PCs dos jogadores.");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }

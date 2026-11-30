@@ -37,7 +37,7 @@ export default function GameVideoDialog({ onClose, art, game, cabinet }: {
 
         <footer className="am-foot">
           <p role="status">{saved ? t("Salvo automaticamente neste computador.") : t("Preferências aplicadas nesta sessão. Não foi possível salvar neste dispositivo.")}</p>
-          <button type="button" className="am-reset" onClick={() => update(defaultEmulatorSettings())}>{t("Restaurar padrão")}</button>
+          <button type="button" className="am-reset" onClick={() => update({ ...defaultEmulatorSettings(), playOnMister: settings.playOnMister })}>{t("Restaurar padrão")}</button>
         </footer>
       </div>
     </div>,

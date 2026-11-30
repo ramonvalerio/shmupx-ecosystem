@@ -1,6 +1,6 @@
 //! Procura o MiSTer na rede local, para o jogador não precisar saber o IP: testa a porta do SSH
-//! em todos os endereços da mesma sub-rede (/24) e, nos que respondem, entra com o usuário e a
-//! senha (padrão `root` / `1`) e confere se é um MiSTer.
+//! em todos os endereços da mesma sub-rede (/24) e, nos que respondem, entra só com o acesso de
+//! fábrica (`root` / `1`) e confere se é um MiSTer.
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
@@ -98,9 +98,13 @@ pub async fn procurar(usuario: &str, senha: &str) -> Result<Vec<String>, String>
     let mut misters = Vec::new();
     for host in com_ssh {
         let host = host.to_string();
-        if crate::ssh::eh_mister(&host, usuario, senha).await {
+        if crate::ssh::eh_mister(&host, crate::USUARIO_PADRAO, crate::SENHA_PADRAO).await {
             misters.push(host);
         }
+    }
+    let acesso_de_fabrica = crate::usuario_ou_padrao(Some(usuario)) == crate::USUARIO_PADRAO && crate::senha_ou_padrao(Some(senha)) == crate::SENHA_PADRAO;
+    if misters.is_empty() && !acesso_de_fabrica {
+        return Err("nenhum MiSTer com a senha de fábrica nesta rede; com usuário ou senha próprios, a procura não envia a sua senha a outros aparelhos: digite o IP do MiSTer".into());
     }
     Ok(misters)
 }

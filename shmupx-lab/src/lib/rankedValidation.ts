@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { errorMessage } from "./format";
 
 /**
  * Como o Client valida as runs ranked do jogo (Rust `validacao_ranked_dos_jogos`, lido de
@@ -25,7 +26,7 @@ export function useRankedValidation() {
         setByGame(new Map(list.map((item) => [item.game, item])));
         setError(null);
       })
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => setError(errorMessage(e)));
   }, []);
   useEffect(reload, [reload]);
   return { byGame, error, reload };

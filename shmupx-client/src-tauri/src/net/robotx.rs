@@ -1,9 +1,12 @@
 use std::path::Path;
 use std::time::Duration;
 
-/// Edge Function `robotx-voice` servida localmente pelo `supabase start` (Supabase CLI expõe
-/// Edge Functions em `:54321/functions/v1/<nome>` por padrão). Sem variável de ambiente ainda.
-const ROBOTX_VOICE_URL: &str = "http://localhost:54321/functions/v1/robotx-voice";
+/// Edge Function `robotx-voice`; sem `SHMUPX_ROBOTX_VOICE_URL`, só em desenvolvimento (`supabase start`).
+const ROBOTX_VOICE_URL: Option<&str> = match option_env!("SHMUPX_ROBOTX_VOICE_URL") {
+    Some(url) => Some(url),
+    None if cfg!(debug_assertions) => Some("http://localhost:54321/functions/v1/robotx-voice"),
+    None => None,
+};
 
 /// Mais generoso que o timeout do backend: o pipeline do lado de lá é Whisper + embedding +
 /// busca vetorial + chat completion + TTS, em série — tudo isso pode legitimamente passar de
@@ -21,6 +24,7 @@ pub async fn enviar_audio_ptt(
     sala_id: &str,
     wav_path: &Path,
 ) -> Result<Vec<u8>, String> {
+    let url = ROBOTX_VOICE_URL.ok_or_else(|| "RobotX indisponível nesta versão".to_string())?;
     let bytes = tokio::fs::read(wav_path)
         .await
         .map_err(|e| format!("falha ao ler o áudio gravado ({}): {e}", wav_path.display()))?;
@@ -46,7 +50,7 @@ pub async fn enviar_audio_ptt(
         .map_err(|e| format!("falha ao construir cliente HTTP: {e}"))?;
 
     let response = client
-        .post(ROBOTX_VOICE_URL)
+        .post(url)
         .bearer_auth(token)
         .multipart(form)
         .send()

@@ -11,7 +11,8 @@ export type Ambiente = "dev" | "prd";
 const forcado = import.meta.env.VITE_SHMUPX_ENV;
 
 /** Ambiente fixado por `VITE_SHMUPX_ENV`; `null` quando o Lab deve perguntar. */
-export const AMBIENTE_FORCADO: Ambiente | null = forcado ? (forcado === "prd" ? "prd" : "dev") : null;
+export const AMBIENTE_FORCADO: Ambiente | null = forcado === "dev" || forcado === "prd" ? forcado : null;
+if (forcado && !AMBIENTE_FORCADO) console.error(`VITE_SHMUPX_ENV inválido: ${forcado} (use dev ou prd)`);
 
 /** Endereço do shmupx-backend em cada ambiente. As variáveis do Vite só sobrescrevem o padrão. */
 const BACKEND_URLS: Record<Ambiente, string> = {

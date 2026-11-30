@@ -1,6 +1,6 @@
 # ADR 007 — Versões do Client e avisos antecipados
 
-- **Status:** Aceito; Lab, backend e sininho do Client implementados. Atualização automática do Client pendente.
+- **Status:** Aceito; Lab, backend, sininho e atualização automática do Client implementados.
 - **Data:** 2026-10-27
 - **Complementa:** a [ADR 004](004-validadores-offline-por-jogo.md) (scripts por versão) e a [ADR 006](006-pacote-por-jogo-e-robotx-offline.md) (publicação de scripts).
 
@@ -31,5 +31,5 @@ O Client manda a própria versão em toda chamada (`x-shmupx-client-version`). D
 
 - (+) Mudança de regra ou de script nunca pega o jogador de surpresa, e a antecedência é escolha do admin a cada versão.
 - (+) Uma versão obrigatória garante que todos jogam com os mesmos scripts de validação.
-- (−) A atualização ainda é manual: o aviso diz que existe versão nova, mas o Client não se atualiza sozinho.
-- Pendente: atualizador do Tauri (pacote assinado, chave privada fora do app e do servidor, como na ADR 006), liberado só depois de `releaseAt`; publicar junto os scripts incluídos na versão e tirar a lista fixa de validadores do Client (`offline.rs`).
+- Atualização automática: `tauri-plugin-updater` com pacote assinado (chave privada fora do app e do servidor, como na ADR 006), servido pelo backend em `GET /api/client/update/{target}/{arch}/{atual}`. O Lab envia o instalador e o portátil (`PUT /api/admin/releases/{versão}/installer` e `.../portable`; ver spec 004).
+- Pendente: publicar junto os scripts incluídos na versão e tirar a lista fixa de scripts aceitos do Client (`src-tauri/scripts-aceitos.json`).

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { getNotification, setEmailNotices, type NotificationDetail, type NotificationSummary } from "../data/useNotifications";
-import { formatDate } from "./NotificationBell";
+import { runDate } from "./AccountPages";
+import { errorMessage } from "../data/errorMessage";
 
 interface NotificationPageProps {
   /** Notificação aberta no histórico; `null` mostra só a lista. */
@@ -34,7 +35,7 @@ export default function NotificationPage({ id, items, onSelect, onRead }: Notifi
         setDetail(result);
         onRead();
       })
-      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => alive && setError(errorMessage(e)));
     return () => {
       alive = false;
     };
@@ -73,7 +74,7 @@ export default function NotificationPage({ id, items, onSelect, onRead }: Notifi
                 <span className="notification-text">
                   <strong>{item.title}</strong>
                   <span>{item.summary}</span>
-                  <time dateTime={item.created_at}>{formatDate(item.created_at, locale)}</time>
+                  <time dateTime={item.created_at}>{runDate(item.created_at, locale)}</time>
                 </span>
               </button>
             </li>
@@ -88,8 +89,8 @@ export default function NotificationPage({ id, items, onSelect, onRead }: Notifi
             <h1>{detail.title}</h1>
             <p>{detail.summary}</p>
             <p className="notification-meta">
-              <time dateTime={detail.created_at}>{t("Publicada em {date}", { date: formatDate(detail.created_at, locale) })}</time>
-              {detail.release_at && <span>{t("Liberação: {date}", { date: formatDate(detail.release_at, locale) })}</span>}
+              <time dateTime={detail.created_at}>{t("Publicada em {date}", { date: runDate(detail.created_at, locale) })}</time>
+              {detail.release_at && <span>{t("Liberação: {date}", { date: runDate(detail.release_at, locale) })}</span>}
               {detail.mandatory && <span className="notification-mandatory">{t("Atualização obrigatória")}</span>}
             </p>
           </header>

@@ -5,6 +5,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
@@ -33,6 +34,10 @@ pub fn programa() -> PathBuf {
 
 /// Verifica se o FFmpeg (empacotado ou do PATH) executa.
 pub fn is_ffmpeg_available() -> bool {
+    static DISPONIVEL: AtomicBool = AtomicBool::new(false);
+    if DISPONIVEL.load(Ordering::Relaxed) {
+        return true;
+    }
     let mut cmd = std::process::Command::new(programa());
     cmd.arg("-version").stdout(Stdio::null()).stderr(Stdio::null());
     // Sem `CREATE_NO_WINDOW`, o Client instalado (sem console) abre uma janela de console para o
@@ -40,9 +45,13 @@ pub fn is_ffmpeg_available() -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(crate::util::SEM_JANELA);
     }
-    cmd.status().map(|status| status.success()).unwrap_or(false)
+    let ok = cmd.status().is_ok_and(|status| status.success());
+    if ok {
+        DISPONIVEL.store(true, Ordering::Relaxed);
+    }
+    ok
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,7 +113,7 @@ fn codifica(encoder: EncoderH264) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
+        cmd.creation_flags(crate::util::SEM_JANELA);
     }
     let Ok(mut child) = cmd.spawn() else { return false };
     let prazo = std::time::Instant::now() + Duration::from_secs(10);

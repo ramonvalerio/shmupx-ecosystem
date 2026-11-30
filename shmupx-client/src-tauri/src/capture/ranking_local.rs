@@ -85,23 +85,29 @@ fn com_sufixo(arquivo: &Path, sufixo: &str) -> PathBuf {
     arquivo.with_file_name(nome)
 }
 
-/// `Ok(None)`: o arquivo não existe. `Err`: existe mas não dá para ler (corrompido).
-fn ler_arquivo(arquivo: &Path) -> Result<Option<Vec<EntradaLocal>>, String> {
+enum FalhaDeLeitura {
+    Ilegivel(String),
+    Io(std::io::Error),
+}
+
+/// `Ok(None)`: o arquivo não existe.
+fn ler_arquivo(arquivo: &Path) -> Result<Option<Vec<EntradaLocal>>, FalhaDeLeitura> {
     match std::fs::read(arquivo) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| e.to_string()),
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|e| FalhaDeLeitura::Ilegivel(e.to_string())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(FalhaDeLeitura::Io(e)),
     }
 }
 
 /// Lê a tabela. Arquivo ilegível: vai para `.corrompido-<ms>` (nunca é sobrescrito) e a leitura
 /// segue pela cópia `.bak`, a versão boa anterior. Sem o arquivo (a escrita parou entre as duas
 /// trocas de [`gravar_em`]), também vale o `.bak`.
-fn ler_de(arquivo: &Path) -> Vec<EntradaLocal> {
+fn ler_de(arquivo: &Path) -> std::io::Result<Vec<EntradaLocal>> {
     match ler_arquivo(arquivo) {
-        Ok(Some(lista)) => return lista,
+        Ok(Some(lista)) => return Ok(lista),
         Ok(None) => {}
-        Err(e) => {
+        Err(FalhaDeLeitura::Io(e)) => return Err(e),
+        Err(FalhaDeLeitura::Ilegivel(e)) => {
             let guardado = com_sufixo(arquivo, &format!(".corrompido-{}", crate::live::agora_ms()));
             log::error!("ranking local: {} ilegível ({e}); guardado em {}", arquivo.display(), guardado.display());
             if let Err(e) = std::fs::rename(arquivo, &guardado) {
@@ -110,10 +116,11 @@ fn ler_de(arquivo: &Path) -> Vec<EntradaLocal> {
         }
     }
     match ler_arquivo(&com_sufixo(arquivo, ".bak")) {
-        Ok(lista) => lista.unwrap_or_default(),
-        Err(e) => {
+        Ok(lista) => Ok(lista.unwrap_or_default()),
+        Err(FalhaDeLeitura::Io(e)) => Err(e),
+        Err(FalhaDeLeitura::Ilegivel(e)) => {
             log::error!("ranking local: a cópia .bak também está ilegível ({e})");
-            Vec::new()
+            Ok(Vec::new())
         }
     }
 }
@@ -157,9 +164,23 @@ fn acrescentar(lista: &mut Vec<EntradaLocal>, entrada: EntradaLocal) {
 /// Lê, muda e grava a tabela com a trava; avisa a tela de cada jogo que mudou (`mudar` devolve os
 /// jogos alterados; nenhum, nada é gravado).
 fn alterar(app: &AppHandle, mudar: impl FnOnce(&mut Vec<EntradaLocal>) -> Vec<String>) {
-    let _trava = ARQUIVO.lock().unwrap_or_else(|p| p.into_inner());
+    let _trava = crate::util::travar(&ARQUIVO);
     let Some(arquivo) = caminho(app) else { return };
-    let mut lista = ler_de(&arquivo);
+    let mut leitura = ler_de(&arquivo);
+    for _ in 0..3 {
+        if leitura.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        leitura = ler_de(&arquivo);
+    }
+    let mut lista = match leitura {
+        Ok(lista) => lista,
+        Err(e) => {
+            log::error!("ranking local: não foi possível ler {}: {e}", arquivo.display());
+            return;
+        }
+    };
     let mut jogos = mudar(&mut lista);
     if jogos.is_empty() {
         return;
@@ -178,9 +199,15 @@ fn alterar(app: &AppHandle, mudar: impl FnOnce(&mut Vec<EntradaLocal>) -> Vec<St
 /// Runs que passam em `filtro`, do maior placar para o menor (no empate, a mais antiga): a ordem do
 /// ranking local e a da sincronização (a que pode virar recorde chega antes).
 fn ler_filtrado(app: &AppHandle, filtro: impl Fn(&EntradaLocal) -> bool) -> Vec<EntradaLocal> {
-    let _trava = ARQUIVO.lock().unwrap_or_else(|p| p.into_inner());
+    let _trava = crate::util::travar(&ARQUIVO);
     let Some(arquivo) = caminho(app) else { return Vec::new() };
-    let mut lista: Vec<EntradaLocal> = ler_de(&arquivo).into_iter().filter(|e| filtro(e)).collect();
+    let mut lista: Vec<EntradaLocal> = match ler_de(&arquivo) {
+        Ok(lista) => lista.into_iter().filter(|e| filtro(e)).collect(),
+        Err(e) => {
+            log::warn!("ranking local: não foi possível ler {}: {e}", arquivo.display());
+            return Vec::new();
+        }
+    };
     lista.sort_by(|a, b| b.score.cmp(&a.score).then(a.quando.cmp(&b.quando)));
     lista
 }
@@ -238,7 +265,7 @@ pub fn aplicar_sincronizacao(app: &AppHandle, resultados: Vec<(String, Sincroniz
 /// Ranking local de um jogo, da conta `uid`: do maior placar para o menor (no empate, a mais antiga).
 #[tauri::command]
 pub fn ranking_local(app: AppHandle, uid: Option<String>, jogo_id: String) -> Vec<EntradaLocal> {
-    ler_filtrado(&app, |e| e.jogo_id == jogo_id && (uid.is_none() || e.uid == uid))
+    ler_filtrado(&app, |e| e.jogo_id == jogo_id && e.uid == uid)
 }
 
 #[cfg(test)]
@@ -279,12 +306,12 @@ mod tests {
         let arquivo = pasta_de_teste("grava").join("ranking-local.json");
         gravar_em(&arquivo, &[e("r1", "ana", 1)]).unwrap();
         gravar_em(&arquivo, &[e("r1", "ana", 1), e("r2", "ana", 2)]).unwrap();
-        assert_eq!(ler_de(&arquivo).len(), 2);
-        assert_eq!(ler_arquivo(&com_sufixo(&arquivo, ".bak")).unwrap().unwrap().len(), 1);
+        assert_eq!(ler_de(&arquivo).unwrap().len(), 2);
+        assert_eq!(ler_arquivo(&com_sufixo(&arquivo, ".bak")).ok().flatten().unwrap().len(), 1);
         assert!(!com_sufixo(&arquivo, ".tmp").exists());
         // Parou entre as duas trocas (só o .bak ficou): a leitura usa o .bak.
         std::fs::remove_file(&arquivo).unwrap();
-        assert_eq!(ler_de(&arquivo).len(), 1);
+        assert_eq!(ler_de(&arquivo).unwrap().len(), 1);
     }
 
     #[test]
@@ -295,7 +322,7 @@ mod tests {
         gravar_em(&arquivo, &[e("r1", "ana", 1), e("r2", "ana", 2)]).unwrap();
         std::fs::write(&arquivo, b"{lixo").unwrap();
         // Lê pela cópia .bak e guarda o ilegível à parte.
-        assert_eq!(ler_de(&arquivo).len(), 1);
+        assert_eq!(ler_de(&arquivo).unwrap().len(), 1);
         let guardados = std::fs::read_dir(&pasta).unwrap().filter_map(|f| f.ok()).filter(|f| f.file_name().to_string_lossy().contains(".corrompido-")).count();
         assert_eq!(guardados, 1);
     }

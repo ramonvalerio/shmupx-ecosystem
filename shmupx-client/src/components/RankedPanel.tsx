@@ -15,6 +15,7 @@ import { RANKED_MISTER_OFF, type useGameLauncher } from "./useGameLauncher";
 import { eventRunning, playableEvents, useEvents, type ClientEvent } from "../data/events";
 import { RECORD_GAMEPLAY_SOON, setRecordGameplay, useRecordGameplay } from "../data/recordGameplay";
 import ToggleSwitch from "./ToggleSwitch";
+import { errorMessage } from "../data/errorMessage";
 
 /** Opções do Play Ranked: transmitir no YouTube e se a live é pública. */
 export interface LivePrefs { on: boolean; public: boolean }
@@ -60,19 +61,19 @@ export function useRankedLive(room: GameRoom) {
   async function start(platform: PlayOn, ensureInstalled: (platform: PlayOn) => Promise<boolean>, mode?: GameMode) {
     setLiveError(null);
     if (platform === "mister") return;
-    if (!(await ensureInstalled(platform))) return;
-    const launch: LiveLaunch = platform === "steam"
-      ? { platform: "steam", steamAppId: room.steamAppId, semSteam: room.noSteamProtection === true }
-      : { platform: "emulator", roms: romsFor(room), sistema: systemFor(room), pasta: readEmulatorLibrary()?.root || null, motorVideo: emulatorVideoForLaunch(), motorControles: readEmulatorControls(),
-        ...(await rankedLaunchFields(caravanSecondsOf(room), mode === "caravan", true)) };
     try {
+      if (!(await ensureInstalled(platform))) return;
+      const launch: LiveLaunch = platform === "steam"
+        ? { platform: "steam", steamAppId: room.steamAppId, semSteam: room.noSteamProtection === true }
+        : { platform: "emulator", roms: romsFor(room), sistema: systemFor(room), pasta: readEmulatorLibrary()?.root || null, motorVideo: emulatorVideoForLaunch(), motorControles: readEmulatorControls(),
+          ...(await rankedLaunchFields(caravanSecondsOf(room), mode === "caravan", true)) };
       // O servidor monta o título com o jogador (`Ketsui · HI-SCORE — jogador | ShmupX`); este é o
       // de reserva, para um servidor antigo.
       const runMode = runModeOf(mode ?? "highscore");
       setLastRankedMode(room.id, mode === "caravan" ? "caravan" : "highscore");
       await live.start(room.id, `${room.title} · ${runMode.startsWith("caravan") ? "CARAVAN" : "HI-SCORE"} | ShmupX`, prefs.public, launch, runMode);
     } catch (error) {
-      setLiveError(error instanceof Error ? error.message : String(error));
+      setLiveError(errorMessage(error));
     }
   }
 
@@ -81,7 +82,7 @@ export function useRankedLive(room: GameRoom) {
     try {
       await live.stop();
     } catch (error) {
-      setLiveError(error instanceof Error ? error.message : String(error));
+      setLiveError(errorMessage(error));
     }
   }
 
@@ -155,7 +156,7 @@ function PlayModeDialog({ game, mode, platform, withLive, livePublic, rankedBloc
             </span>
           </button>
           {events.map(({ event, blocked }, i) => (
-            <button key={event.id} type="button" className="play-mode-choice is-event" onClick={() => onEvent(event)} disabled={Boolean(blocked)} title={blocked ?? undefined} aria-keyshortcuts={String(i + 3)}>
+            <button key={event.id} type="button" className="play-mode-choice is-event" onClick={() => onEvent(event)} disabled={Boolean(blocked)} title={blocked ?? undefined} aria-keyshortcuts={i + 3 <= 9 ? String(i + 3) : undefined}>
               <span className="play-mode-art" aria-hidden="true" style={event.banner_url ? { backgroundImage: `url("${event.banner_url}")` } : undefined}>
                 {!event.banner_url && <img className="play-mode-coin" src="/img/shmupx-token-front.png" alt="" draggable={false} />}
               </span>
@@ -173,7 +174,7 @@ function PlayModeDialog({ game, mode, platform, withLive, livePublic, rankedBloc
             </button>
           ))}
         </div>
-        <footer><span className="play-mode-hint">{t(events.length > 0 ? "Aperte 1, 2 ou 3 para escolher" : "Aperte 1 ou 2 para escolher")}</span><button type="button" className="secondary-action" onClick={onClose}>{t("Cancelar")}</button></footer>
+        <footer><span className="play-mode-hint">{events.length > 0 ? t("Aperte de 1 a {last} para escolher", { last: Math.min(9, events.length + 2) }) : t("Aperte 1 ou 2 para escolher")}</span><button type="button" className="secondary-action" onClick={onClose}>{t("Cancelar")}</button></footer>
       </div>
     </div>
   );

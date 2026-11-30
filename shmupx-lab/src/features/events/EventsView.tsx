@@ -5,7 +5,8 @@ import Switch from "../../components/ui/Switch";
 import { Field, Select, TextInput } from "../../components/ui/Field";
 import { IconAlert, IconRefresh } from "../../components/ui/Icons";
 import { deleteEvent, listEvents, saveEvent, type CatalogGame, type EventMode, type LabEvent } from "../../lib/backend";
-import { formatDateTime, toLocalInput } from "../coins/options";
+import { toLocalInput } from "../coins/options";
+import { formatDateTime, errorMessage } from "../../lib/format";
 import CoverField from "../catalog/CoverField";
 import { BANNER_FORMAT } from "../../lib/cover";
 
@@ -36,6 +37,7 @@ const slug = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toL
 function phase(e: LabEvent, now: number): { label: string; tone: "info" | "success" | "neutral" } {
   const start = e.starts_at ? Date.parse(e.starts_at) : NaN;
   const end = e.ends_at ? Date.parse(e.ends_at) : NaN;
+  if (Number.isNaN(start) || Number.isNaN(end)) return { label: "Sem datas", tone: "neutral" };
   if (now >= end) return { label: "Encerrado", tone: "neutral" };
   if (now < start) return { label: "Em breve", tone: "info" };
   return { label: "Aberto", tone: "success" };
@@ -61,7 +63,7 @@ export default function EventsView({ games }: { games: CatalogGame[] }) {
   const reload = useCallback(async () => {
     setLoading(true);
     setListError(null);
-    try { setEvents(await listEvents()); } catch (e) { setListError(e instanceof Error ? e.message : String(e)); } finally { setLoading(false); }
+    try { setEvents(await listEvents()); } catch (e) { setListError(errorMessage(e)); } finally { setLoading(false); }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 
@@ -73,11 +75,12 @@ export default function EventsView({ games }: { games: CatalogGame[] }) {
     setConfirmDelete(false);
   }
   const toggleGame = (id: string) => setDraft((d) => ({ ...d, games: d.games.includes(id) ? d.games.filter((g) => g !== id) : [...d.games, id] }));
-  const id = editing ?? (draft.id || slug(draft.title));
+  const id = editing ?? slug(draft.id || draft.title);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!id) { setError("Dê um título ao evento."); return; }
+    if (!editing && events.some((e) => e.id === id)) { setError(`Já existe um evento com o ID ${id}. Escolha outro.`); return; }
     if (draft.games.length === 0) { setError("Escolha pelo menos um jogo."); return; }
     if (!draft.starts || !draft.ends || new Date(draft.ends) <= new Date(draft.starts)) { setError("O fim precisa ser depois do começo."); return; }
     const fee = Number(draft.fee || "0");
@@ -96,7 +99,7 @@ export default function EventsView({ games }: { games: CatalogGame[] }) {
       edit(saved);
       setNotice(`Evento ${saved.title} salvo${saved.published ? " e publicado" : ""}.`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -112,7 +115,7 @@ export default function EventsView({ games }: { games: CatalogGame[] }) {
       edit(null);
       setNotice("Evento excluído.");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -168,7 +171,7 @@ export default function EventsView({ games }: { games: CatalogGame[] }) {
         <form onSubmit={(e) => void submit(e)} aria-label={editing ? "Editar evento" : "Novo evento"} className="flex max-h-full w-[400px] flex-shrink-0 flex-col gap-4 self-start overflow-auto rounded-lg border border-white/5 bg-zinc-950/60 p-5">
           <p className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">{editing ? `Editar evento · ${editing}` : "Novo evento"}</p>
           <Field label="Título"><TextInput required maxLength={80} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} placeholder="Ex.: Vertical Master Cup" /></Field>
-          {!editing && <Field label="ID" hint="Fica no endereço do evento e não muda depois."><TextInput value={draft.id || slug(draft.title)} onChange={(e) => setDraft({ ...draft, id: slug(e.target.value) })} /></Field>}
+          {!editing && <Field label="ID" hint="Fica no endereço do evento e não muda depois."><TextInput value={draft.id || slug(draft.title)} onChange={(e) => setDraft({ ...draft, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })} /></Field>}
           <Field label="Descrição (opcional)"><textarea rows={3} maxLength={600} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} className={TEXTAREA} /></Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Começa"><TextInput type="datetime-local" className="[color-scheme:dark]" value={draft.starts} onChange={(e) => setDraft({ ...draft, starts: e.target.value })} /></Field>

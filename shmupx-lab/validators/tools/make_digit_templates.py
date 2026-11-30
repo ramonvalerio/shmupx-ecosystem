@@ -7,7 +7,7 @@ Uso:
 Requer games/NOVOJOGO/<versão>/config.json com o rótulo do HUD (label_template) e a posição do placar
 (score.dx/dy/pitch/count) já ajustados. Os recortes vão para templates/raw_digits da versão (ou --out),
 fora de templates/digits para não serem lidos como um conjunto de dígitos. O script lê as células do placar a cada N segundos, agrupa recortes parecidos
-(em tons de cinza, sem binarizar) e salva a mediana de cada grupo como cluster_XX_nYYY.png.
+(em tons de cinza, sem binarizar) e salva a média de cada grupo como cluster_XX_nYYY.png.
 Depois, OLHE cada cluster e renomeie para 0.png ... 9.png (apague o que não for dígito).
 Dica: confirme 3 x 8 e 6 x 8 pela regra do placar crescente (o placar nunca diminui).
 """

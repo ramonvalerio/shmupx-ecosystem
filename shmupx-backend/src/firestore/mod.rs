@@ -151,6 +151,20 @@ impl Firestore {
         Ok(())
     }
 
+    pub async fn apagar_colecao(&self, colecao: &str) -> Result<(), AppError> {
+        loop {
+            let documentos = self.listar(colecao).await?;
+            if documentos.is_empty() {
+                return Ok(());
+            }
+            for lote in documentos.chunks(400) {
+                let escritas: Vec<Value> =
+                    lote.iter().map(|(id, _)| json!({ "delete": self.nome(&format!("{colecao}/{id}")) })).collect();
+                let _: Value = self.post(&format!("{}:commit", self.raiz), &json!({ "writes": escritas })).await?;
+            }
+        }
+    }
+
     /// Como [`Self::ler_documento`], mas com as datas de criação e da última escrita do documento.
     pub async fn ler_documento_com_datas(&self, caminho: &str) -> Result<Option<DocumentoComDatas>, AppError> {
         #[derive(Deserialize)]
@@ -165,18 +179,7 @@ impl Firestore {
     /// Lê um documento fora de transação (leitura simples, sem garantia de consistência com
     /// escritas concorrentes). `None` quando não existe.
     pub async fn ler_documento(&self, caminho: &str) -> Result<Option<Campos>, AppError> {
-        #[derive(Deserialize)]
-        struct Documento {
-            #[serde(default)]
-            fields: Campos,
-        }
-        #[derive(Deserialize)]
-        struct Item {
-            found: Option<Documento>,
-        }
-        let itens: Vec<Item> =
-            self.post(&format!("{}:batchGet", self.raiz), &json!({ "documents": [self.nome(caminho)] })).await?;
-        Ok(itens.into_iter().find_map(|item| item.found).map(|documento| documento.fields))
+        Ok(self.ler_documento_com_datas(caminho).await?.map(|d| d.campos))
     }
 
     /// Acrescenta textos a uma lista do documento sem repetir os que já estão lá (`arrayUnion`),
@@ -217,6 +220,14 @@ impl Firestore {
 
     /// Como [`Self::listar`], mas com as datas de criação e da última escrita de cada documento.
     pub async fn listar_com_datas(&self, colecao: &str) -> Result<Vec<DocumentoComDatas>, AppError> {
+        self.listar_ate(colecao, Some(1000)).await
+    }
+
+    pub async fn listar_tudo(&self, colecao: &str) -> Result<Vec<(String, Campos)>, AppError> {
+        Ok(self.listar_ate(colecao, None).await?.into_iter().map(|d| (d.id, d.campos)).collect())
+    }
+
+    async fn listar_ate(&self, colecao: &str, limite: Option<usize>) -> Result<Vec<DocumentoComDatas>, AppError> {
         #[derive(Deserialize)]
         struct Pagina {
             #[serde(default)]
@@ -225,8 +236,6 @@ impl Firestore {
             proxima: Option<String>,
         }
 
-        // Teto de segurança: o catálogo é pequeno, e uma coleção enorme não deve travar a rota.
-        const LIMITE: usize = 1000;
         let mut itens = Vec::new();
         let mut pagina: Option<String> = None;
         loop {
@@ -245,7 +254,7 @@ impl Firestore {
             let lote: Pagina = Self::corpo(resposta).await?;
             itens.extend(lote.documents.into_iter().map(DocumentoBruto::com_datas));
             match lote.proxima {
-                Some(token) if itens.len() < LIMITE => pagina = Some(token),
+                Some(token) if limite.is_none_or(|l| itens.len() < l) => pagina = Some(token),
                 _ => break,
             }
         }
@@ -464,6 +473,6 @@ impl DocumentoBruto {
     }
 }
 
-fn agora() -> u64 {
+pub(crate) fn agora() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).expect("relógio do sistema antes de 1970").as_secs()
 }

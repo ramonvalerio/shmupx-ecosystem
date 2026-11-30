@@ -13,8 +13,8 @@ import {
   type RemoteCommand, type RemotePlatform, type RemoteState,
 } from "./remoteLaunch";
 import { blocksLaunch, getAccountPlaying } from "./playing";
+import { errorMessage } from "./errorMessage";
 
-const describe = (error: unknown) => (typeof error === "string" ? error : error instanceof Error ? error.message : String(error));
 
 interface HostState {
   rooms: GameRoom[];
@@ -37,6 +37,7 @@ export function useRemoteLaunchHost(uid: string | null, state: HostState) {
   /** Pedido "play" ranqueado à espera da run começar (para avisar o celular se ela falhar). */
   const awaitingRun = useRef<{ id: string; gameId: string } | null>(null);
   const handled = useRef(new Set<string>());
+  const launching = useRef(false);
 
   // Sinal de vida com as plataformas de cada jogo neste PC.
   useEffect(() => {
@@ -71,17 +72,18 @@ export function useRemoteLaunchHost(uid: string | null, state: HostState) {
           }
           answer(command.id, "stopped", "Jogo encerrado no PC.");
         } catch (error) {
-          answer(command.id, "failed", describe(error));
+          answer(command.id, "failed", errorMessage(error));
         }
         return;
       }
       const room = rooms.find((candidate) => candidate.id === command.gameId);
       if (!room || !command.platform) { answer(command.id, "failed", "Este jogo não está no catálogo do Client."); return; }
-      if (recordingRoomId || Object.keys(practiceGames).length > 0) { answer(command.id, "failed", "Já há um jogo aberto no PC. Pare o jogo antes de abrir outro."); return; }
+      if (launching.current || recordingRoomId || Object.keys(practiceGames).length > 0) { answer(command.id, "failed", "Já há um jogo aberto no PC. Pare o jogo antes de abrir outro."); return; }
       // Um jogo valendo ranking por vez na conta (ex.: Ranked no MiSTer): Training não trava.
       const open = getAccountPlaying();
       if (blocksLaunch(open, command.kind === "ranked" ? "ranked" : "training")) { answer(command.id, "failed", `Já tem um jogo aberto na sua conta: ${open.title}. Pare esse jogo antes de abrir outro.`); return; }
       const training = command.kind !== "ranked";
+      launching.current = true;
       try {
         if (!(await stillInstalled(room, command.platform))) {
           answer(command.id, "failed", command.platform === "steam"
@@ -92,7 +94,7 @@ export function useRemoteLaunchHost(uid: string | null, state: HostState) {
         if (!training && command.mode) setPendingRunMode(room.id, command.mode);
         setPendingRunEvent(room.id, null);
         if (command.platform === "steam") {
-          if (room.steamAppId === 0) throw "Este jogo não tem app_id da Steam no catálogo.";
+          if (room.steamAppId === 0) throw new Error("Este jogo não tem app_id da Steam no catálogo.");
           await invoke("inicializar_jogo_steam", { steamAppId: room.steamAppId, treino: training, semSteam: room.noSteamProtection === true });
         } else {
           await invoke("inicializar_jogo_emulador", { jogoId: room.id, roms: romsFor(room), sistema: systemFor(room), pasta: readEmulatorLibrary()?.root || null, treino: training, motorVideo: emulatorVideoForLaunch(), motorControles: readEmulatorControls(),
@@ -103,7 +105,9 @@ export function useRemoteLaunchHost(uid: string | null, state: HostState) {
           ? `Abrindo ${room.title} no PC em treino (sem ficha).`
           : `Abrindo ${room.title} no PC valendo ranking: a gravação começa quando o jogo abrir.`);
       } catch (error) {
-        answer(command.id, "failed", describe(error));
+        answer(command.id, "failed", errorMessage(error));
+      } finally {
+        launching.current = false;
       }
     }
 

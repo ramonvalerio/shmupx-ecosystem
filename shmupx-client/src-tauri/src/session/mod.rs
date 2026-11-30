@@ -24,10 +24,7 @@ pub struct SessionState(pub Arc<Mutex<Session>>);
 
 impl SessionState {
     pub fn snapshot(&self) -> Session {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        crate::util::travar(&self.0).clone()
     }
 }
 

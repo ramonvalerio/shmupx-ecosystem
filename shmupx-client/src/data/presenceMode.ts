@@ -9,8 +9,10 @@ const MODES: readonly string[] = ["online", "away", "invisible"];
 
 const KEY = "shmupx.client.presenceMode.v1";
 const EVENT = "shmupx:presence-mode";
+let sessionMode: PresenceMode | null = null;
 
 export function readPresenceMode(): PresenceMode {
+  if (sessionMode) return sessionMode;
   try {
     const saved = localStorage.getItem(KEY);
     return saved && MODES.includes(saved) ? saved as PresenceMode : "online";
@@ -18,6 +20,7 @@ export function readPresenceMode(): PresenceMode {
 }
 
 export function savePresenceMode(mode: PresenceMode) {
+  sessionMode = mode;
   try { localStorage.setItem(KEY, mode); } catch { /* fica só nesta sessão */ }
   window.dispatchEvent(new CustomEvent(EVENT, { detail: mode }));
 }

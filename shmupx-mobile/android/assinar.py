@@ -13,11 +13,13 @@ ASSINATURA = """
         create("release") {
             val propriedades = Properties()
             val arquivo = rootProject.file("keystore.properties")
-            if (arquivo.exists()) FileInputStream(arquivo).use { entrada -> propriedades.load(entrada) }
-            keyAlias = propriedades.getProperty("keyAlias")
-            keyPassword = propriedades.getProperty("password")
-            storeFile = file(propriedades.getProperty("storeFile"))
-            storePassword = propriedades.getProperty("password")
+            if (arquivo.exists()) {
+                FileInputStream(arquivo).use { entrada -> propriedades.load(entrada) }
+                keyAlias = propriedades.getProperty("keyAlias")
+                keyPassword = propriedades.getProperty("password")
+                storeFile = file(propriedades.getProperty("storeFile"))
+                storePassword = propriedades.getProperty("password")
+            }
         }
     }
 """

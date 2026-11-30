@@ -91,15 +91,24 @@ function presenceFrom(uid: string, data: Record<string, unknown>, now: number, p
  */
 const joined = new Map<string, Timestamp>();
 const joinedListeners = new Set<() => void>();
+const subscribeJoined = (listener: () => void) => { joinedListeners.add(listener); return () => { joinedListeners.delete(listener); }; };
 let joinedVersion = 0;
+let joinedOwner: string | null = null;
 function setJoined(roomId: string, value: Timestamp | null) {
   if (value) joined.set(roomId, value); else joined.delete(roomId);
   joinedVersion += 1;
   joinedListeners.forEach((listener) => listener());
 }
+function resetJoinedFor(uid: string) {
+  if (joinedOwner === uid) return;
+  joinedOwner = uid;
+  joined.clear();
+  joinedVersion += 1;
+  joinedListeners.forEach((listener) => listener());
+}
 /** Quando o próprio jogador entrou na sala (ms), para a ordem de chegada da lista. */
 export function useMyJoinedAt(roomId: string): number | undefined {
-  useSyncExternalStore((listener) => { joinedListeners.add(listener); return () => joinedListeners.delete(listener); }, () => joinedVersion);
+  useSyncExternalStore(subscribeJoined, () => joinedVersion);
   return joined.get(roomId)?.toMillis();
 }
 
@@ -155,14 +164,17 @@ export function usePresenceHeartbeat(uid: string, openRoomIds: string[], visible
   useEffect(() => {
     // Sem o nick (nome público) ainda, não confirma a presença: o nome completo nunca vai à sala.
     if (!uid || !rooms || !nick) return;
+    resetJoinedFor(uid);
     const ids = rooms.split("\n");
     let viewers = 0;
+    let cancelled = false;
     const beat = async () => {
       // Ping até os pontos de referência: mede de vez em quando, nunca com jogo, gravação ou live.
       refreshNetProfile(Boolean(playingId || recordingRoomId || liveVideo));
       const net = currentNetProfile();
       // Quem transmite publica quantos assistem (a janela da live dos outros mostra o número).
       if (liveVideo && isTauri()) viewers = await invoke<number>("live_espectadores", { broadcastId: liveVideo }).catch(() => viewers);
+      if (cancelled) return;
       for (const roomId of ids) {
         // Invisível: não confirma a presença, e em até 75 s os outros veem offline. A live é pública
         // no YouTube: na sala dela continua aparecendo, para a janela da live funcionar.
@@ -186,24 +198,24 @@ export function usePresenceHeartbeat(uid: string, openRoomIds: string[], visible
           ...(game ? [{ ...data, ...game }, data] : []),
         ];
         let saved = attempts.reduce<Promise<number>>(
-          (previous, attempt, index) => previous.catch(() => setDoc(ref, attempt).then(() => index)),
+          (previous, attempt, index) => previous.catch((failure) => cancelled ? Promise.reject(failure) : setDoc(ref, attempt).then(() => index)),
           Promise.reject(new Error("início")),
         );
         if (!known) {
           saved = saved.then(async (index) => {
             if (index === 0 || (Object.keys(extra).length > 0 && index === 1)) {
               const stored = (await getDoc(ref)).get("joinedAt") as Timestamp | undefined;
-              if (stored) setJoined(roomId, stored);
+              if (stored && !cancelled) setJoined(roomId, stored);
             }
             return index;
           });
         }
-        saved.catch((failure) => console.warn("falha ao registrar a presença na sala:", failure));
+        saved.catch((failure) => { if (!cancelled) console.warn("falha ao registrar a presença na sala:", failure); });
       }
     };
     void beat();
     const timer = window.setInterval(() => void beat(), HEARTBEAT_MS);
-    return () => window.clearInterval(timer);
+    return () => { cancelled = true; window.clearInterval(timer); };
   }, [uid, nick, rooms, visibleRoomId, recordingRoomId, foreground, liveRoom, liveVideo, away, playingId, playingTitle, playingKind, playingWithUid, playingMode, invisible]);
 }
 

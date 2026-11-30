@@ -57,10 +57,6 @@ export function formatDuration(seconds: number | undefined): string {
   return `${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
 
-/** Data e hora curtas (25/11/2026 14:30). */
-export function formatDate(iso: string | undefined): string {
-  return iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—";
-}
 
 export function isModerated(user: AdminUser): boolean {
   const m = user.moderation;

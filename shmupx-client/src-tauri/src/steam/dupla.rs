@@ -132,7 +132,11 @@ fn stun(socket: &UdpSocket) -> Option<String> {
         }
         let fim_da_rodada = Instant::now() + Duration::from_millis(400);
         while Instant::now() < fim_da_rodada {
-            let Ok((n, _)) = socket.recv_from(&mut resposta) else { break };
+            let n = match socket.recv_from(&mut resposta) {
+                Ok((n, _)) => n,
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => break,
+                Err(_) => continue,
+            };
             if let Some(endereco) = ler_resposta_stun(&resposta[..n], &transacao) {
                 return Some(endereco.to_string());
             }
@@ -157,7 +161,7 @@ fn ler_resposta_stun(dados: &[u8], transacao: &[u8; 12]) -> Option<SocketAddrV4>
     while pos + 4 <= fim {
         let tipo = u16::from_be_bytes([dados[pos], dados[pos + 1]]);
         let len = usize::from(u16::from_be_bytes([dados[pos + 2], dados[pos + 3]]));
-        let valor = dados.get(pos + 4..pos + 4 + len)?;
+        let Some(valor) = dados[..fim].get(pos + 4..pos + 4 + len) else { break };
         if (tipo == 0x0020 || tipo == 0x0001) && len >= 8 && valor[1] == 0x01 {
             let mut porta = u16::from_be_bytes([valor[2], valor[3]]);
             let mut ip = u32::from_be_bytes([valor[4], valor[5], valor[6], valor[7]]);

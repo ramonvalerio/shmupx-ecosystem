@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { createGame, saveGame, type CatalogGame } from "../../lib/backend";
 import type { GameSuggestion } from "../../lib/ai";
 import Button from "../../components/ui/Button";
@@ -12,6 +12,7 @@ import { RobotxField } from "./RobotxEditor";
 import RankedValidationBadge from "./RankedValidationBadge";
 import type { RankedValidation } from "../../lib/rankedValidation";
 import { MODES, PLAY_ON, formatDateTime, playOnOf, slugFromName } from "./options";
+import { errorMessage } from "../../lib/format";
 
 interface GameEditorProps {
   /** Jogo em edição; `null` cria um novo. */
@@ -187,15 +188,21 @@ export default function GameEditor({ game, games, ranked, onClose, onSaved, onDe
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const duplicate = isNew ? takenBy(draft, games) : undefined;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(toDraft(game));
+
+  const requestClose = useCallback(() => {
+    if (dirty && !window.confirm("Descartar as alterações deste jogo?")) return;
+    onClose();
+  }, [dirty, onClose]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // Com a confirmação de exclusão aberta, o Esc fecha só ela.
-      if (event.key === "Escape" && !saving && !confirmDelete) onClose();
+      if (event.key === "Escape" && !saving && !confirmDelete) requestClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, saving, confirmDelete]);
+  }, [requestClose, saving, confirmDelete]);
 
   const patch = (changes: Partial<Draft>) => setDraft((current) => ({ ...current, ...changes }));
 
@@ -219,7 +226,7 @@ export default function GameEditor({ game, games, ranked, onClose, onSaved, onDe
       // Sem app_id na sugestão, mantém o que já estava digitado.
       steamAppId: s.steam_app_id ? String(s.steam_app_id) : current.steamAppId,
     }));
-    setUnverifiedSteamId(verified ? null : s.steam_app_id);
+    if (s.steam_app_id) setUnverifiedSteamId(verified ? null : s.steam_app_id);
   }
 
   function togglePlatform(value: string) {
@@ -259,7 +266,7 @@ export default function GameEditor({ game, games, ranked, onClose, onSaved, onDe
       });
       onSaved(saved);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -287,7 +294,8 @@ export default function GameEditor({ game, games, ranked, onClose, onSaved, onDe
         </div>
         <button
           type="button"
-          onClick={onClose}
+          onClick={requestClose}
+          disabled={saving}
           aria-label="Fechar"
           className="rounded-md p-1.5 text-zinc-500 transition-colors hover:bg-white/5 hover:text-zinc-200 focus-visible:ring-2 focus-visible:ring-cyan-400/50 focus-visible:outline-none"
         >
@@ -481,7 +489,7 @@ export default function GameEditor({ game, games, ranked, onClose, onSaved, onDe
             </Button>
           )}
           <p role={error ? "alert" : undefined} className="min-w-0 flex-1 text-xs text-red-300">{error}</p>
-          <Button variant="info" onClick={onClose} disabled={saving}>Cancelar</Button>
+          <Button variant="info" onClick={requestClose} disabled={saving}>Cancelar</Button>
           <Button variant="success" type="submit" loading={saving} disabled={Boolean(duplicate)}>{isNew ? "Criar jogo" : "Salvar"}</Button>
         </footer>
       </form>

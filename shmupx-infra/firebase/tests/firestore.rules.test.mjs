@@ -137,6 +137,7 @@ test("wallets and ledger are private, server writes cannot be forged", async () 
   await assertSucceeds(getDoc(doc(db("alice"), "wallets/alice/entries/debit")));
   await assertFails(getDoc(doc(db("bob"), "wallets/alice")));
   await assertFails(updateDoc(doc(db("alice"), "wallets/alice"), { balance: 999 }));
+  await assertFails(setDoc(doc(db("bob"), "wallets/bob"), { balance: 999 }));
   await assertFails(setDoc(doc(db("alice"), "wallets/alice/entries/credit"), { amount: 999 }));
 });
 
@@ -348,6 +349,9 @@ test("netplay: invite to play, only the two players read and each side changes i
   await assertFails(updateDoc(doc(bob, "netplaySessions/s1"), { status: "accepted", gameId: "outro" }));
   await assertFails(updateDoc(doc(bob, "netplaySessions/s1"), { status: "accepted", host: side }));
   await assertFails(updateDoc(doc(bob, "netplaySessions/s1"), { status: "accepted", guest: { port: 0, candidates: [] } }));
+  await assertFails(updateDoc(doc(bob, "netplaySessions/s1"), { status: "accepted", guest: { port: 50000, candidates: [{ ip: "x" }] } }));
+  await assertFails(updateDoc(doc(bob, "netplaySessions/s1"), { status: "accepted", guest: { port: 50000, candidates: ["1.2.3.4:5", "x".repeat(65)] } }));
+  await assertFails(updateDoc(doc(alice, "netplaySessions/s1"), { status: "ready", host: side }));
   await assertSucceeds(updateDoc(doc(bob, "netplaySessions/s1"), { status: "accepted", guest: side, updatedAt: serverTimestamp() }));
   // O anfitrião publica os dele e marca ready; não mexe na parte do convidado.
   await assertFails(updateDoc(doc(alice, "netplaySessions/s1"), { status: "ready", guest: { port: 1, candidates: ["198.51.100.1:1"] } }));
@@ -356,6 +360,12 @@ test("netplay: invite to play, only the two players read and each side changes i
   // Qualquer um encerra; um estranho não.
   await assertFails(updateDoc(doc(db("carol"), "netplaySessions/s1"), { status: "ended", active: false }));
   await assertSucceeds(updateDoc(doc(bob, "netplaySessions/s1"), { status: "ended", active: false, reason: "partner_left" }));
+  await assertFails(updateDoc(doc(bob, "netplaySessions/s1"), { status: "accepted", active: true }));
+  await assertFails(updateDoc(doc(alice, "netplaySessions/s1"), { status: "ready", active: true }));
+  await assertSucceeds(updateDoc(doc(alice, "netplaySessions/s1"), { status: "ended", active: false, reason: "closed" }));
+  await environment.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), "moderation/bob"), { banned: true }));
+  await assertFails(updateDoc(doc(bob, "netplaySessions/s0"), { status: "accepted", guest: side }));
+  await assertSucceeds(updateDoc(doc(bob, "netplaySessions/s0"), { status: "declined", active: false }));
   await assertFails(deleteDoc(doc(bob, "netplaySessions/s1")));
   await assertSucceeds(deleteDoc(doc(alice, "netplaySessions/s1")));
 });

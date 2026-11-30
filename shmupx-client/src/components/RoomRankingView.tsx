@@ -4,12 +4,12 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useGameRanking } from "../data/useRanking";
 import { avatarOf, usePublicProfiles } from "../data/publicProfile";
 import { useRoomPresence, videoIdFromUrl } from "../data/useRoomPresence";
-import { useLive } from "../data/useLive";
+import { openYouTube, useLive } from "../data/useLive";
 import type { GameRankingEntry } from "../types/ranking";
 import type { GameMode, GameRoom, PlayOn } from "../types/room";
 import type { SessionRun } from "../types/submission";
 import { RUN_LABELS } from "./AccountPages";
-import { useLocalRanking } from "../data/useLocalRanking";
+import { useLocalRanking, type LocalRankingEntry } from "../data/useLocalRanking";
 
 type Scope = "local" | "online";
 
@@ -46,6 +46,8 @@ function formatWhen(timestamp: number, locale: string): string {
   return `${day} · ${time}`;
 }
 
+const isOneCC = (entry: LocalRankingEntry) => entry.modo === "1cc" || (entry.zerou && entry.continues === 0);
+
 /** "highscore" | "1cc" | "caravan-classic"… do backend para o modo da tela. */
 function modeOf(value: string | null | undefined): GameMode | undefined {
   if (!value) return undefined;
@@ -63,11 +65,8 @@ function timeOf(value: string | null | undefined): number | undefined {
   return Number.isFinite(time) ? time : undefined;
 }
 
-/** O Rust (`live_abrir`) só abre links `watch?v=` do YouTube no navegador. */
-function openYouTube(videoId: string) {
-  const url = `https://www.youtube.com/watch?v=${videoId}`;
-  if (isTauri()) void invoke("live_abrir", { url }).catch((error) => console.warn("falha ao abrir o YouTube:", error));
-  else window.open(url, "_blank", "noopener");
+function openVideo(videoId: string) {
+  openYouTube(`https://www.youtube.com/watch?v=${videoId}`);
 }
 
 /** Linha do ranking já normalizada (online: `GET /api/ranking/jogos/{id}`; local: runs desta sessão). */
@@ -162,7 +161,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
   // Runs desta sessão ainda sem resultado aceito (em andamento, analisando, não enviada); as aceitas
   // já estão no ranking local.
   const localRuns = useMemo(
-    () => (events ? [] : runs.filter((run) => run.gameId === room.id && run.status !== "submitted").sort((a, b) => b.startedAt - a.startedAt)),
+    () => (events ? [] : runs.filter((run) => run.gameId === room.id && run.status !== "submitted" && run.status !== "saved_local").sort((a, b) => b.startedAt - a.startedAt)),
     [runs, room.id, events],
   );
   const localAll = useLocalRanking(uid, room.id, scope === "local" && !events);
@@ -173,12 +172,11 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
       const caravan = entry.modo?.startsWith("caravan") ?? false;
       if (mode === "caravan") return caravan;
       if (caravan) return false;
-      if (mode === "1cc") return entry.modo === "1cc" || (entry.zerou && entry.continues === 0);
+      if (mode === "1cc") return isOneCC(entry);
       return true;
     };
     const list = localAll.filter(matches);
     const last = (value: number | null | undefined) => value ?? Number.MAX_SAFE_INTEGER;
-    const oneCC = (entry: (typeof localAll)[number]) => entry.modo === "1cc" || (entry.zerou && entry.continues === 0);
     const thrift = (a: (typeof localAll)[number], b: (typeof localAll)[number]) =>
       a.vidas_perdidas - b.vidas_perdidas || last(a.bombas) - last(b.bombas) || a.quando - b.quando;
     // Regras padrão (as mesmas do servidor). Caravan: placar, tempo vivido, mortes, bombas, quem registrou
@@ -186,8 +184,8 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
     // primeiro. 1CC: placar, mortes, bombas, quem registrou primeiro.
     if (mode === "caravan") list.sort((a, b) => b.score - a.score || (b.sobrevivencia_ms ?? -1) - (a.sobrevivencia_ms ?? -1) || thrift(a, b));
     else if (mode === "1cc") list.sort((a, b) => b.score - a.score || thrift(a, b));
-    else list.sort((a, b) => b.score - a.score || Number(oneCC(b)) - Number(oneCC(a))
-      || (oneCC(a) ? 0 : (b.estagio ?? 0) - (a.estagio ?? 0)) || thrift(a, b));
+    else list.sort((a, b) => b.score - a.score || Number(isOneCC(b)) - Number(isOneCC(a))
+      || (isOneCC(a) ? 0 : (b.estagio ?? 0) - (a.estagio ?? 0)) || thrift(a, b));
     return list;
   }, [localAll, mode]);
 
@@ -263,7 +261,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
     bombs: entry.bombas,
     ship: entry.nave,
     survivalMs: entry.sobrevivencia_ms,
-    oneCC: entry.modo === "1cc" || (entry.zerou && entry.continues === 0),
+    oneCC: isOneCC(entry),
     stage: entry.estagio,
     localStatus: (entry.pendente ? "pending" : entry.online ? "online" : "local") as RankRecord["localStatus"],
   }))], [localRuns, localRanking, uid, playerName, myLiveId, t]);
@@ -278,8 +276,8 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
   const total = scope === "online" ? ranking.data?.total ?? online.length : localRanking.length;
 
   // Sem escolha: o 1º lugar (ou a run mais recente) já aparece nos detalhes.
-  const current = records.find((record) => record.key === selected) ?? (selected === null ? visible[0] : undefined);
-  useEffect(() => { setThumbFailed(null); setPlaying(null); }, [current?.key, current?.video?.id]);
+  const current = records.find((record) => record.key === selected) ?? visible[0];
+  useEffect(() => { setThumbFailed(null); setPlaying(null); setRetryError(null); }, [current?.key, current?.video?.id]);
 
   /** Run "Não enviada": analisa o vídeo de novo e envia (ou tira da lista). */
   async function retryRun(runId: string, discard = false) {
@@ -368,7 +366,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
     const label = video.live ? t("Assistir à live de {player} no YouTube", { player: identity(record).nick }) : t("Assistir ao vídeo de {player} no YouTube", { player: identity(record).nick });
     return (
       <button type="button" className={`rk-yt ${video.live ? "is-live" : "is-vod"}`} title={label} aria-label={label}
-        onClick={(event) => { event.stopPropagation(); openYouTube(video.id); }}>
+        onClick={(event) => { event.stopPropagation(); openVideo(video.id); }}>
         {video.live ? <><span className="rk-live-dot" aria-hidden="true" />LIVE</> : <><YouTubeIcon />VOD</>}
       </button>
     );
@@ -389,7 +387,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
           <span>{t("MODO DE JOGO")}</span>
           <div className="segmented" role="group" aria-label={t("Modo de jogo")}>
             {MODES.map((item) => (
-              <button key={item.id} type="button" aria-pressed={mode === item.id} disabled={scope === "local"} onClick={() => { setMode(item.id); setSelected(null); }}>
+              <button key={item.id} type="button" aria-pressed={mode === item.id} onClick={() => { setMode(item.id); setSelected(null); }}>
                 {t(item.label)}
               </button>
             ))}
@@ -403,7 +401,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
         )}
         {scope === "online" && <button type="button" className="room-action" onClick={ranking.reload} disabled={ranking.status === "loading"}>{t("Atualizar")}</button>}
         <div className="rk-meta" aria-live="polite">
-          <b>{scope === "online" ? t("{count} jogadores", { count: total }) : t("{count} runs nesta sessão", { count: total })}</b>
+          <b>{scope === "online" ? t("{count} jogadores", { count: total }) : t("{count} runs neste PC", { count: total })}</b>
           {scope === "online" && updatedAt !== undefined && <span>{t("Atualizado às {time}", { time: new Date(updatedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false }) })}</span>}
         </div>
       </div>
@@ -638,7 +636,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
               )}
 
               <div className="rk-actions">
-                <button type="button" className="room-action rk-watch" disabled={!current.video} onClick={() => current.video && openYouTube(current.video.id)}>
+                <button type="button" className="room-action rk-watch" disabled={!current.video} onClick={() => current.video && openVideo(current.video.id)}>
                   <YouTubeIcon />{current.video?.live ? t("Assistir à live") : t("Assistir no YouTube")}
                 </button>
                 {!current.video && <p>{t("Disponível quando a run tiver vídeo vinculado")}</p>}

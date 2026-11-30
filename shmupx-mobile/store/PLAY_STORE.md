@@ -33,7 +33,7 @@ Play Console › **Criar app**:
 >
 > O jogo roda no PC ou no MiSTer, não no celular. Para jogar pelo computador, instale o ShmupX Client (Windows ou Linux) em shmupx.com. Para o MiSTer, basta ele estar na mesma rede Wi-Fi do celular.
 >
-> Entre com sua conta Google: é a mesma conta do ShmupX Client.
+> Entre com sua conta Google ou com e-mail e senha: é a mesma conta do ShmupX Client.
 
 ### English (en-US), para adicionar como tradução
 
@@ -52,7 +52,7 @@ Play Console › **Criar app**:
 >
 > The game runs on your PC or MiSTer, not on the phone. To play on a computer, install the ShmupX Client (Windows or Linux) from shmupx.com. For the MiSTer, it just needs to be on the same Wi-Fi network as your phone.
 >
-> Sign in with your Google account, the same one you use in the ShmupX Client.
+> Sign in with your Google account or with email and password, the same account you use in the ShmupX Client.
 
 ### Imagens
 
@@ -77,7 +77,7 @@ Play Console › **Criar app**:
 
 **Acesso ao app:**
 - Escolha "Todas ou algumas funcionalidades estão restritas".
-- Nas instruções, informe: "O app usa Login com o Google. Qualquer conta Google funciona, sem convite nem restrição: toque em Entrar com Google e escolha uma conta."
+- Nas instruções, informe: "O app usa Login com o Google ou cadastro por e-mail e senha (confirmado pelo link enviado ao e-mail). Qualquer conta Google funciona, sem convite nem restrição: toque em Entrar com Google e escolha uma conta."
 
 **Classificação do conteúdo:**
 - **Categoria:** "Redes sociais, fóruns, conteúdo gerado por usuários…"

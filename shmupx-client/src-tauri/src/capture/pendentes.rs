@@ -34,10 +34,14 @@ fn caminho(app: &AppHandle) -> Option<PathBuf> {
 }
 
 fn ler(app: &AppHandle) -> Vec<RunPendente> {
-    caminho(app)
-        .and_then(|arquivo| std::fs::read(arquivo).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    let Some(arquivo) = caminho(app) else { return Vec::new() };
+    let Ok(bytes) = std::fs::read(&arquivo) else { return Vec::new() };
+    serde_json::from_slice(&bytes).unwrap_or_else(|erro| {
+        let guardado = arquivo.with_extension(format!("json.corrompido-{}", crate::live::agora_ms()));
+        log::warn!("runs pendentes: {} ilegível ({erro}); guardado em {}", arquivo.display(), guardado.display());
+        let _ = std::fs::rename(&arquivo, guardado);
+        Vec::new()
+    })
 }
 
 fn gravar(app: &AppHandle, lista: &[RunPendente]) {
@@ -47,7 +51,8 @@ fn gravar(app: &AppHandle, lista: &[RunPendente]) {
     }
     match serde_json::to_vec_pretty(lista) {
         Ok(bytes) => {
-            if let Err(erro) = std::fs::write(&arquivo, bytes) {
+            let temporario = arquivo.with_extension("json.tmp");
+            if let Err(erro) = std::fs::write(&temporario, bytes).and_then(|()| std::fs::rename(&temporario, &arquivo)) {
                 log::warn!("runs pendentes: falha ao gravar {}: {erro}", arquivo.display());
             }
         }
@@ -84,7 +89,7 @@ pub fn fim_pelo_video(video: &std::path::Path) -> Option<u64> {
 
 /// Guarda (ou atualiza) a run que falhou.
 pub fn guardar(app: &AppHandle, run: RunPendente) {
-    let _vez = ARQUIVO.lock().unwrap_or_else(|p| p.into_inner());
+    let _vez = crate::util::travar(&ARQUIVO);
     let mut lista = ler(app);
     lista.retain(|r| r.run_id != run.run_id);
     lista.insert(0, run);
@@ -92,7 +97,7 @@ pub fn guardar(app: &AppHandle, run: RunPendente) {
 }
 
 pub fn remover(app: &AppHandle, run_id: &str) {
-    let _vez = ARQUIVO.lock().unwrap_or_else(|p| p.into_inner());
+    let _vez = crate::util::travar(&ARQUIVO);
     let mut lista = ler(app);
     let antes = lista.len();
     lista.retain(|r| r.run_id != run_id);
@@ -102,13 +107,13 @@ pub fn remover(app: &AppHandle, run_id: &str) {
 }
 
 pub fn buscar(app: &AppHandle, run_id: &str) -> Option<RunPendente> {
-    let _vez = ARQUIVO.lock().unwrap_or_else(|p| p.into_inner());
+    let _vez = crate::util::travar(&ARQUIVO);
     ler(app).into_iter().find(|r| r.run_id == run_id)
 }
 
 /// Runs pendentes da conta, só as que ainda têm o vídeo.
 pub fn listar(app: &AppHandle, uid: Option<&str>) -> Vec<RunPendente> {
-    let _vez = ARQUIVO.lock().unwrap_or_else(|p| p.into_inner());
+    let _vez = crate::util::travar(&ARQUIVO);
     ler(app)
         .into_iter()
         .filter(|r| r.video_path.is_file())

@@ -103,7 +103,6 @@ img { max-width: 100%; }
 
 /* Lista de salas */
 .lite-content { flex: 1; overflow-y: auto; padding: 16px; }
-.lite-title { margin: 0 0 12px; padding-left: 10px; border-left: 3px solid var(--cyan); font-size: 22px; font-weight: 600; }
 .lite-search { width: 100%; margin-bottom: 14px; padding: 11px 12px; border: 1px solid var(--stroke); border-radius: 4px; background: var(--surface); color: var(--text); font-size: 15px; }
 .lite-room-list { display: flex; flex-direction: column; gap: 10px; }
 .lite-room-card { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border: 1px solid var(--stroke); border-radius: 6px; background: var(--surface); text-align: left; }
@@ -113,7 +112,6 @@ img { max-width: 100%; }
 .lite-room-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
 .lite-room-info strong { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lite-room-info small { color: var(--muted); font-size: 12px; }
-.lite-chevron { color: var(--cyan); font-size: 24px; }
 
 /* Sala */
 .lite-room-title { margin: 0; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -182,18 +180,9 @@ img { max-width: 100%; }
 .muted { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .success-text { margin: 0; color: var(--success); font-size: 13px; line-height: 1.5; }
 .mode-error, .mode-error-inline { margin: 0; color: var(--error); font-size: 13px; line-height: 1.5; }
-.lite-mister { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--stroke); background: var(--panel); }
-.lite-mister .lite-muted, .lite-mister .lite-note { margin: 0; padding: 0; }
-.lite-mister .lite-primary, .lite-mister .lite-secondary { width: 100%; margin: 0; }
-.lite-segment { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--stroke); border-radius: 4px; overflow: hidden; }
-.lite-segment button { padding: 9px; border: 0; background: none; color: var(--muted); font-weight: 600; }
-.lite-segment button[aria-pressed="true"] { background: var(--tint-strong); color: var(--cyan); }
-.lite-modes { display: flex; flex-direction: column; gap: 8px; }
 .lite-mode { padding: 12px; border: 1px solid var(--cyan-line); border-radius: 4px; background: var(--tint); color: var(--cyan); font-weight: 700; text-align: left; }
-.lite-mister-status { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; }
 .lite-stop { padding: 14px; border: 0; border-radius: 4px; background: var(--live); color: #fff; font-weight: 700; letter-spacing: .06em; }
 .lite-stop:disabled { opacity: .7; }
-.lite-mister .lite-error { margin: 0; padding: 0; text-align: left; }
 
 /* Etiquetas de plataforma na lista de salas */
 .lite-tags { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -345,3 +334,7 @@ img { max-width: 100%; }
 .lite-auth .text-action { padding: 6px 0; border: 0; background: transparent; color: var(--cyan); font-size: 14px; }
 .lite-auth .auth-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
 .lite-auth .auth-divider::before, .lite-auth .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--stroke); }
+
+@media (prefers-reduced-motion: reduce) {
+  .lite-playing-dot, .presence-dot.is-live, .lite-session .presence-dot.is-live, .lite-sheet, .lite-sheet-backdrop { animation: none; }
+}

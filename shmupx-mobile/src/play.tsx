@@ -3,13 +3,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "@client/i18n";
 import { GAME_MODES, misterEntryMatches, modesFor, playableMode, playModesFor } from "@client/data/gameModes";
 import { romsFor } from "@client/data/emulatorLibrary";
+import { slug } from "@client/data/gameArt";
 import { misterMatches, useMisterLibrary } from "@client/data/misterLibrary";
 import { misterAuth, readMisterPlayer, type MisterMenuGame } from "@client/data/misterPlayer";
 import { desktopOnline, sendRemoteCommand, useRemoteLaunch, type RemotePlatform } from "@client/data/remoteLaunch";
-import { blocksLaunch, clearPlaying, playingActive, playingWhere, publishPlaying, RANKED_MISTER_OFF, type PlayingNow } from "@client/data/playing";
+import { blocksLaunch, clearPlaying, playingActive, playingWhere, publishPlaying, RANKED_MISTER_OFF, releasePlaying, type PlayingNow } from "@client/data/playing";
 import type { GameMode, GameRoom } from "@client/types/room";
 import type { Kind, Platform, PlayPreset } from "./prefs";
 import { useBackLayer } from "./back";
+import { errorMessage } from "@client/data/errorMessage";
 
 export const PLATFORM_LABEL: Record<Platform, string> = { steam: "Steam", emulator: "Emulador", mister: "MiSTer" };
 export const PLATFORM_MARK: Record<Platform, string> = { steam: "S", emulator: "E", mister: "M" };
@@ -17,8 +19,6 @@ export const ALL_PLATFORMS: Platform[] = ["steam", "emulator", "mister"];
 /** Sem resposta do PC nesse tempo: provavelmente o Client está fechado. */
 const PC_TIMEOUT_MS = 25_000;
 
-const slug = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** O jogo roda no MiSTer? (Lab marcou MiSTer ou a biblioteca lida do MiSTer tem o jogo.) */
 export function useMisterCompatible(room: GameRoom) {
@@ -96,9 +96,11 @@ export function PlayProvider({ uid, onSettings, children }: { uid: string; onSet
   // Jogo aberto no MiSTer por aqui: marca a conta uma vez; o agente do MiSTer assume (renova a cada
   // minuto e libera na volta ao menu, com o celular no bolso ou o app fechado).
   const misterRoomId = session?.where === "mister" ? session.room.id : null;
+  const misterStartedAt = useRef(0);
   useEffect(() => {
     if (session?.where !== "mister") return;
     const now = Date.now();
+    misterStartedAt.current = now;
     publishPlaying(uid, { gameId: session.room.id, title: session.room.title, platform: "mister", kind: session.kind, device: "lite", startedAt: now, beatAt: now })
       .catch((failure) => console.warn("jogo aberto: falha ao avisar a conta:", failure));
     // Só ao abrir: o agente renova dali em diante.
@@ -140,11 +142,15 @@ export function PlayProvider({ uid, onSettings, children }: { uid: string; onSet
 
   // PC sem resposta.
   useEffect(() => {
-    if (session?.where !== "pc" || session.status !== "waiting") return;
+    if (session?.where !== "pc" || (session.status !== "waiting" && session.status !== "stopping")) return;
     const timer = window.setTimeout(() => {
-      setSession((current) => current?.where === "pc" && current.status === "waiting"
-        ? { ...current, status: "failed", message: t("O PC não respondeu. Confira se o ShmupX está aberto no PC, com a mesma conta.") }
-        : current);
+      setSession((current) => {
+        if (current?.where !== "pc") return current;
+        if (current.status === "stopping") return null;
+        return current.status === "waiting"
+          ? { ...current, status: "failed", message: t("O PC não respondeu. Confira se o ShmupX está aberto no PC, com a mesma conta.") }
+          : current;
+      });
     }, PC_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
   }, [session, t]);
@@ -174,7 +180,7 @@ export function PlayProvider({ uid, onSettings, children }: { uid: string; onSet
       setSession({ where: "mister", room, host: player.host, password: player.password, kind, label: target.modo });
       return true;
     } catch (failure) {
-      setError({ roomId: room.id, message: describe(failure) });
+      setError({ roomId: room.id, message: errorMessage(failure) });
       return false;
     } finally {
       setBusy(false);
@@ -199,7 +205,7 @@ export function PlayProvider({ uid, onSettings, children }: { uid: string; onSet
       setSession({ where: "pc", room, commandId, platform, kind, status: "waiting" });
       return true;
     } catch (failure) {
-      setError({ roomId: room.id, message: describe(failure) });
+      setError({ roomId: room.id, message: errorMessage(failure) });
       return false;
     } finally {
       setBusy(false);
@@ -221,6 +227,7 @@ export function PlayProvider({ uid, onSettings, children }: { uid: string; onSet
     try {
       if (session.where === "mister") {
         await invoke("mister_parar", { host: session.host, ...misterAuth(session.password) });
+        await releasePlaying(uid, session.room.id, "lite", misterStartedAt.current).catch(() => undefined);
         setSession(null);
       } else if (session.status === "failed") {
         setSession(null);
@@ -229,7 +236,7 @@ export function PlayProvider({ uid, onSettings, children }: { uid: string; onSet
         setSession({ ...session, commandId, status: "stopping" });
       }
     } catch (failure) {
-      setError({ roomId: session.room.id, message: describe(failure) });
+      setError({ roomId: session.room.id, message: errorMessage(failure) });
     } finally {
       setBusy(false);
     }
@@ -250,7 +257,7 @@ export function PlayProvider({ uid, onSettings, children }: { uid: string; onSet
         await sendRemoteCommand(uid, { action: "stop", gameId: external.gameId });
       }
     } catch (failure) {
-      setError({ roomId: null, message: describe(failure) });
+      setError({ roomId: null, message: errorMessage(failure) });
     } finally {
       setBusy(false);
     }

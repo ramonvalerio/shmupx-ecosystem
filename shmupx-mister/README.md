@@ -31,8 +31,6 @@ O resultado é um binário estático, sem dependência da imagem do MiSTer, link
 
 ```powershell
 .\scripts\implantar.ps1 -Mister 192.168.0.50
-# ou, se a ROM não estiver em /media/fat/games:
-.\scripts\implantar.ps1 -Mister 192.168.0.50 -Rom /media/fat/games/Genesis/Earthion.md
 ```
 
 O script compila, copia tudo para `/media/fat/shmupx` (pede a senha do root, que por padrão é `1`) e roda o [`instalar.sh`](mister/shmupx/instalar.sh) no MiSTer. O instalador:
@@ -54,7 +52,7 @@ Pode rodar de novo à vontade: o instalador não duplica nada e não sobrescreve
 
 Caravan: o serviço só conta o placar feito em 2 min (Sprint) ou 5 min (Classic), medidos em quadros do core a partir do primeiro ponto, porque ele não distingue a tela-título do início da partida. 1CC ainda não verifica continues: por enquanto registra como Hi-Score do modo. Jogos de arcade (Darius Gaiden, core Rayforce) abrem pelo menu e sobem o jogador ao topo, mas ainda não têm leitura de placar: o espelho de RAM só existe no core MegaDrive modificado.
 
-Fluxo do jogador: **ShmupX > RAMONVALERIO > Hi-Score > Earthion**. O `setname` do `.mgl` faz o MiSTer gravar `MegaDrive_ramonvalerio` em `/tmp/CORENAME` (conferido no aparelho); assim o serviço sabe quem joga. O jogo abre e o serviço percebe sozinho, lê o placar durante a partida e grava o resultado quando ele volta ao menu.
+Fluxo do jogador: **ShmupX > RAMONVALERIO > Hi-Score > Earthion**. O `setname` do `.mgl` faz o MiSTer gravar `SX_ramonvalerio_hs` em `/tmp/CORENAME` (conferido no aparelho); assim o serviço sabe quem joga. O jogo abre e o serviço percebe sozinho, lê o placar durante a partida e grava o resultado quando ele volta ao menu.
 
 Um `.mgl` só abre cores, não programas, e a janela do menu Scripts não repassa botões ao script: no código do Main_MiSTer, o script roda por `popen` sem entrada, o A/B/Y aciona o Cancel e o controle fica preso ao Main com o menu aberto. Por isso a navegação (modo > jogo) usa as pastas do menu principal. O ranking e o estado ficam em telas de leitura no menu Scripts, com no máximo ~28 colunas e ~14 linhas, porque a janela não rola.
 
@@ -110,8 +108,6 @@ O protocolo foi reimplementado a partir da descrição do fork, que é GPL-3. Ne
 
 ## Próximos passos
 
-- Validar no hardware: `status`, `dump` e um placar real do Earthion.
-- Identificar o jogo carregado. Hoje o perfil é escolhido à mão; o `/tmp/CORENAME` só diz o core.
-- Cronômetro de 45 min, login do jogador e envio das partidas ao backend.
+- Cronômetro de 45 min.
 - Uma tela própria na CRT, além do texto do menu Scripts.
 - Outros cores com espelho (SNES, PC Engine e arcade, se o fork os suportar).

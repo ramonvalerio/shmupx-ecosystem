@@ -14,6 +14,7 @@ use crate::firestore::valor::{
     booleano, data, inteiro, ler_booleano, ler_data, ler_inteiro, ler_lista_de_textos, ler_texto, lista_de_textos, texto,
 };
 use crate::firestore::{Campos, DocumentoComDatas, Firestore};
+use crate::services::catalogo::MODOS;
 use crate::services::gameplays::{criar, debito_na_carteira, id_valido};
 
 const TITULO_MAXIMO: usize = 80;
@@ -21,8 +22,6 @@ const DESCRICAO_MAXIMA: usize = 600;
 const JOGOS_MAXIMOS: usize = 10;
 const ITENS_MAXIMOS: usize = 20;
 const ITEM_MAXIMO: usize = 200;
-/// Modo que vale no evento (as tabelas do ranking).
-const MODOS: [&str; 3] = ["highscore", "1cc", "caravan"];
 const CAMPOS: [&str; 12] =
     ["title", "description", "gameIds", "mode", "startsAt", "endsAt", "rules", "prizes", "published", "entryFee", "bannerUrl", "pageUrl"];
 /// Inscrição mais cara aceita, em fichas.
@@ -162,7 +161,8 @@ fn validar(id: &str, e: &mut EventoEntrada) -> Result<(), AppError> {
     e.rules = limpar(&e.rules);
     e.prizes = limpar(&e.prizes);
     e.game_ids = limpar(&e.game_ids);
-    e.game_ids.dedup();
+    let mut vistos = std::collections::HashSet::new();
+    e.game_ids.retain(|g| vistos.insert(g.clone()));
     if e.title.is_empty() || e.title.chars().count() > TITULO_MAXIMO {
         return Err(AppError::bad_request(format!("o título precisa ter de 1 a {TITULO_MAXIMO} caracteres")));
     }
@@ -262,6 +262,7 @@ pub async fn excluir(fs: &Firestore, id: &str) -> Result<(), AppError> {
     if !id_valido(id) {
         return Err(AppError::not_found("evento não encontrado"));
     }
+    fs.apagar_colecao(&format!("events/{id}/participants")).await?;
     fs.apagar(&format!("events/{id}")).await
 }
 

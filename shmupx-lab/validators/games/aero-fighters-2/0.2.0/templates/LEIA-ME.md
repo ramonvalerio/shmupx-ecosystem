@@ -1,4 +1,4 @@
-# Validação de Aero Fighters 2 (`aero-fighters-2` 0.1.0)
+# Validação de Aero Fighters 2 (`aero-fighters-2` 0.2.0)
 
 O analisador é o genérico por HUD (`engine/analyzers/hud_score.py`, o mesmo do earthion). O que é
 deste jogo é a calibração `config.json` e as imagens desta pasta `templates/`.
@@ -12,12 +12,12 @@ deste jogo é a calibração `config.json` e as imagens desta pasta `templates/`
 3. Recorte os dígitos com a ferramenta:
 
    ```
-   python tools/make_digit_templates.py VIDEO.mp4 --game aero-fighters-2 --version 0.1.0
+   python tools/make_digit_templates.py VIDEO.mp4 --game aero-fighters-2 --version 0.2.0
    ```
 
    Os grupos vão para `templates/raw_digits/`. Olhe cada `cluster_XX_nYYY.png`, renomeie para
    `0.png` … `9.png`, mova para `templates/digits/<nome_do_conjunto>/` e apague o resto.
-4. Rode a análise: `python analyze.py VIDEO.mp4 --game aero-fighters-2 --version 0.1.0 --player teste` — ou,
+4. Rode a análise: `python analyze.py VIDEO.mp4 --game aero-fighters-2 --version 0.2.0 --player teste` — ou,
    no ShmupX Lab, adicione vídeos com gabarito em **Validação** e rode esta versão até o acerto ficar
    bom. Prefira vídeos com continue ou game over para testar essas regras também.
 

@@ -31,6 +31,7 @@ import ApproveVersionDialog from "./ApproveVersionDialog";
 import ScriptViewer from "./ScriptViewer";
 import VideoPanel from "./VideoPanel";
 import VideoTable from "./VideoTable";
+import { errorMessage } from "../../lib/format";
 
 interface ValidationViewProps {
   gameId: string;
@@ -40,10 +41,6 @@ interface ValidationViewProps {
   environment: ValidationEnvironment | null;
   checkingEnvironment: boolean;
   onCheckEnvironment: () => void;
-}
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function Metric({ label, value, detail, hint }: { label: string; value: ReactNode; detail: string; hint: string }) {
@@ -69,7 +66,7 @@ function EnvironmentNotice({ environment, checking, onCheck }: { environment: Va
       await installYtDlp();
       onCheck();
     } catch (e) {
-      setInstallError(describe(e));
+      setInstallError(errorMessage(e));
     } finally {
       setInstalling(false);
     }
@@ -187,7 +184,7 @@ export default function ValidationView({ gameId, gameTitle, scripts, environment
       await action();
       if (success) setNotice(success);
     } catch (e) {
-      setActionError(describe(e));
+      setActionError(errorMessage(e));
     }
   }
 
@@ -203,7 +200,13 @@ export default function ValidationView({ gameId, gameTitle, scripts, environment
   }
 
   async function onAddFiles() {
-    const picked = await open({ multiple: true, title: "Escolha as gameplays", filters: [{ name: "Vídeos", extensions: ["mp4", "mkv", "webm", "mov", "avi"] }] });
+    let picked: Awaited<ReturnType<typeof open>>;
+    try {
+      picked = await open({ multiple: true, title: "Escolha as gameplays", filters: [{ name: "Vídeos", extensions: ["mp4", "mkv", "webm", "mov", "avi"] }] });
+    } catch (e) {
+      setActionError(errorMessage(e));
+      return;
+    }
     const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
     if (paths.length === 0) return;
     await act(() => addLocalVideos(gameId, paths), paths.length === 1 ? "1 vídeo adicionado." : `${paths.length} vídeos adicionados.`);
@@ -230,7 +233,7 @@ export default function ValidationView({ gameId, gameTitle, scripts, environment
     setCreatingVersion(false);
   }
 
-  const saveExpected = (video: ValidationVideo, expected: Expected) => act(() => setExpected(gameId, video.id, expected));
+  const saveExpected = (video: ValidationVideo, expected: Expected) => setExpected(gameId, video.id, expected);
   const cancel = (video: ValidationVideo) => void act(() => cancelProcessing(gameId, video.id), "Cancelado.");
   const retry = (video: ValidationVideo) => void act(() => downloadAgain(gameId, video.id), "Download reiniciado.");
 
@@ -418,7 +421,7 @@ export default function ValidationView({ gameId, gameTitle, scripts, environment
               onRun={(video) => void run([video])}
               onCancel={cancel}
               onDownloadAgain={retry}
-              onSaveExpected={saveExpected}
+              onSaveExpected={(video, expected) => act(() => saveExpected(video, expected))}
             />
           )}
         </div>
@@ -437,8 +440,10 @@ export default function ValidationView({ gameId, gameTitle, scripts, environment
           onDownloadAgain={() => retry(selected)}
           onSaveExpected={(expected) => saveExpected(selected, expected)}
           onRemove={async () => {
-            await act(() => removeVideo(gameId, selected.id), "Vídeo removido.");
-            setSelectedId(null);
+            await act(async () => {
+              await removeVideo(gameId, selected.id);
+              setSelectedId(null);
+            }, "Vídeo removido.");
           }}
         />
       )}

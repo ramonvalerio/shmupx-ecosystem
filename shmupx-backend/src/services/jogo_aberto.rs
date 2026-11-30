@@ -74,7 +74,7 @@ pub async fn avisar(fs: &Firestore, uid: &str, aviso: AvisoMister) -> Result<Opt
             if titulo.is_none() && jogo_id.is_none() {
                 return Err(AppError::bad_request("informe o jogo (titulo ou jogo_id)"));
             }
-            let jogos = catalogo::listar(fs).await?;
+            let jogos: Vec<Jogo> = catalogo::listar(fs).await?.into_iter().filter(|j| j.published).collect();
             let jogo = achar(&jogos, jogo_id, titulo);
             let aberto = match jogo {
                 Some(j) => JogoAberto { game_id: j.id.clone(), title: j.title.clone(), kind: if j.ranked_mister { "ranked" } else { "training" }.into() },

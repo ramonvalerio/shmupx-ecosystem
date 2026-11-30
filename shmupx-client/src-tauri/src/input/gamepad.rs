@@ -62,15 +62,8 @@ fn run_listener(app: AppHandle) {
                         },
                     );
 
-                    // Dispara a captura de microfone em segundo plano (capture/audio.rs). Usa o
-                    // runtime assíncrono do próprio Tauri: esta thread não é async, então não dá
-                    // para `.await` a função aqui — `async_runtime::spawn` agenda a task sem
-                    // precisar que o chamador já esteja dentro de um contexto Tokio.
-                    let app_for_audio = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let state = app_for_audio.state::<RecordingState>().inner().clone();
-                        audio::iniciar_gravacao_microfone(app_for_audio.clone(), state).await;
-                    });
+                    let state = app.state::<RecordingState>().inner().clone();
+                    audio::iniciar_gravacao_microfone(app.clone(), state);
                 }
                 EventType::ButtonReleased(button, _) if button == DEFAULT_PTT_BUTTON && pressed => {
                     pressed = false;

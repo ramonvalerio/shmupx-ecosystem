@@ -42,6 +42,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::Notify;
 
 use crate::capture::ffmpeg;
+use crate::util::travar;
 
 /// Limite da live: a mesma sessão de 45 min da gravação (spec 033 FR-03316).
 pub const LIMITE: Duration = Duration::from_secs(45 * 60);
@@ -187,6 +188,7 @@ pub struct LiveState {
     estado: Arc<Mutex<Estado>>,
     corrente: Arc<tokio::sync::Mutex<Option<Corrente>>>,
     cancelar: Arc<Notify>,
+    fim_pedido: Arc<AtomicBool>,
     vinculo: Arc<Mutex<Option<Vinculo>>>,
     lives: Arc<Mutex<HashMap<String, LiveDaRun>>>,
 }
@@ -197,14 +199,11 @@ impl Default for LiveState {
             estado: Arc::new(Mutex::new(Estado { status: "idle", ..Default::default() })),
             corrente: Arc::default(),
             cancelar: Arc::default(),
+            fim_pedido: Arc::default(),
             vinculo: Arc::default(),
             lives: Arc::default(),
         }
     }
-}
-
-fn travar<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 impl LiveState {
@@ -215,6 +214,16 @@ impl LiveState {
     /// Live em andamento (de "preparando" até "encerrando").
     pub fn ativa(&self) -> bool {
         !matches!(self.snapshot().status, "idle" | "failed")
+    }
+
+    pub fn reservar(&self) -> bool {
+        let mut estado = travar(&self.estado);
+        if !matches!(estado.status, "idle" | "failed") {
+            return false;
+        }
+        *estado = Estado { status: "preparing", ..Default::default() };
+        self.fim_pedido.store(false, Ordering::SeqCst);
+        true
     }
 
     fn definir(&self, app: &AppHandle, novo: Estado) {
@@ -283,7 +292,18 @@ impl LiveState {
 
     /// END LIVE (também cancela um início em andamento).
     pub fn encerrar(&self) {
+        self.fim_pedido.store(true, Ordering::SeqCst);
         self.cancelar.notify_waiters();
+    }
+
+    async fn cancelado(&self) {
+        let avisado = self.cancelar.notified();
+        tokio::pin!(avisado);
+        avisado.as_mut().enable();
+        if self.fim_pedido.load(Ordering::SeqCst) {
+            return;
+        }
+        avisado.await;
     }
 
     /// Um jogo ranked do ShmupX Emulator pode entrar nesta live agora (no ar, com o jogo na tela).
@@ -363,7 +383,7 @@ fn spawn_ffmpeg_janela(ingest: &str, porta_audio: u16, encoder: ffmpeg::EncoderH
     cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::from(std::fs::File::create(log)?));
     cmd.kill_on_drop(true);
     #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.creation_flags(crate::util::SEM_JANELA);
     cmd.spawn()
 }
 
@@ -455,9 +475,16 @@ fn limpar_copias_antigas(pasta: &Path) {
 #[allow(clippy::too_many_arguments)]
 pub async fn conduzir(app: AppHandle, live: LiveState, token: String, jogo_id: String, titulo: String, modo: Option<String>, publica: bool, abertura: Abertura, log: PathBuf, pasta: PathBuf) {
     limpar_copias_antigas(&pasta);
-    let resultado = tokio::select! {
-        r = colocar_no_ar(&app, &live, &token, &jogo_id, &titulo, modo.as_deref(), publica, &abertura, &log) => r,
-        _ = live.cancelar.notified() => Err(String::new()),
+    let resultado = match criar_live(&app, &live, &token, &jogo_id, &titulo, modo.as_deref(), publica, &abertura).await {
+        Ok((criada, parar_audio)) => tokio::select! {
+            r = colocar_no_ar(&app, &live, &token, &jogo_id, publica, &abertura, &log, criada, parar_audio) => r,
+            _ = live.cancelado() => Err(String::new()),
+        },
+        Err(e) if live.fim_pedido.load(Ordering::SeqCst) => {
+            log::warn!("live: {e}");
+            Err(String::new())
+        }
+        Err(e) => Err(e),
     };
     match resultado {
         Ok(()) => vigiar(app, live, token, log).await,
@@ -473,9 +500,9 @@ pub async fn conduzir(app: AppHandle, live: LiveState, token: String, jogo_id: S
 }
 
 /// PIDs do jogo da sala: pela pasta de instalação da Steam ou, sem Steam, o ShmupX Emulator.
-fn pids_do_jogo(steam_app_id: Option<u32>) -> Vec<u32> {
-    match steam_app_id.filter(|id| *id > 0) {
-        Some(app_id) => crate::steam::biblioteca::pasta_do_jogo(app_id).map(|p| crate::steam::detector::processos_na_pasta(&p)).unwrap_or_default(),
+fn pids_do_jogo(pasta_steam: Option<&Option<PathBuf>>) -> Vec<u32> {
+    match pasta_steam {
+        Some(pasta) => pasta.as_deref().map(crate::steam::detector::processos_na_pasta).unwrap_or_default(),
         None => crate::steam::detector::processos_por_nome("shmupx-engine.exe"),
     }
 }
@@ -504,12 +531,16 @@ async fn abrir_jogo(app: &AppHandle, jogo_id: &str, abertura: &Abertura) -> Resu
 /// Espera a janela do jogo recém-aberto: até 3 min na Steam (ela pode estar abrindo ou
 /// atualizando) e 1 min no ShmupX Emulator, como o `WaitingForGame` do Client antigo.
 async fn esperar_janela(steam_app_id: Option<u32>) -> Result<janela::Window, String> {
-    let procurar = move || janela::janela_dos_processos(&pids_do_jogo(steam_app_id));
+    let pasta_steam = match steam_app_id.filter(|id| *id > 0) {
+        Some(app_id) => Some(tauri::async_runtime::spawn_blocking(move || crate::steam::biblioteca::pasta_do_jogo(app_id)).await.ok().flatten()),
+        None => None,
+    };
+    let procurar = move || janela::janela_dos_processos(&pids_do_jogo(pasta_steam.as_ref()));
     let espera = if steam_app_id.is_some() { Duration::from_secs(180) } else { Duration::from_secs(60) };
     let inicio = tokio::time::Instant::now();
     while inicio.elapsed() < espera {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        if let Some(janela) = tauri::async_runtime::spawn_blocking(procurar).await.ok().flatten() {
+        if let Some(janela) = tauri::async_runtime::spawn_blocking(procurar.clone()).await.ok().flatten() {
             // Dá um instante para o jogo terminar de montar a janela.
             tokio::time::sleep(Duration::from_secs(2)).await;
             return Ok(tauri::async_runtime::spawn_blocking(procurar).await.ok().flatten().unwrap_or(janela));
@@ -525,16 +556,19 @@ async fn esperar_janela(steam_app_id: Option<u32>) -> Result<janela::Window, Str
     Err("a janela do jogo não apareceu; tente de novo".to_string())
 }
 
+fn base_do_estado(jogo_id: &str, publica: bool, abertura: &Abertura) -> Estado {
+    Estado { game_id: Some(jogo_id.to_string()), public: publica, emulator: abertura.steam_app_id().is_none(), ..Default::default() }
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn colocar_no_ar(app: &AppHandle, live: &LiveState, token: &str, jogo_id: &str, titulo: &str, modo: Option<&str>, publica: bool, abertura: &Abertura, log: &PathBuf) -> Result<(), String> {
-    let base = Estado { game_id: Some(jogo_id.to_string()), public: publica, emulator: abertura.steam_app_id().is_none(), ..Default::default() };
+async fn criar_live(app: &AppHandle, live: &LiveState, token: &str, jogo_id: &str, titulo: &str, modo: Option<&str>, publica: bool, abertura: &Abertura) -> Result<(serde_json::Value, Arc<AtomicBool>), String> {
     // Fora do Windows ainda não há captura da janela do jogo.
     if cfg!(not(windows)) {
         return Err("a live ainda não está disponível no Linux".to_string());
     }
     // 1. A live no YouTube, com o jogo ainda fechado. Com o jogo e o modo, o servidor monta o
     // título (`Ketsui · HI-SCORE — jogador | ShmupX`); `title` vale para um servidor antigo.
-    live.definir(app, Estado { status: "preparing", ..base.clone() });
+    live.definir(app, Estado { status: "preparing", ..base_do_estado(jogo_id, publica, abertura) });
     ffmpeg::preparar_encoder_h264();
     let criada = crate::net::backend::chamar_json(
         token,
@@ -543,11 +577,18 @@ async fn colocar_no_ar(app: &AppHandle, live: &LiveState, token: &str, jogo_id: 
         Some(serde_json::json!({ "title": titulo, "public": publica, "game_id": jogo_id, "mode": modo })),
     )
     .await?;
-    let texto = |c: &str| criada[c].as_str().map(str::to_string).ok_or_else(|| "resposta inesperada do servidor".to_string());
-    let (broadcast_id, stream_id, ingest, watch) = (texto("broadcast_id")?, texto("stream_id")?, texto("ingest_url")?, texto("watch_url")?);
+    let broadcast_id = criada["broadcast_id"].as_str().ok_or("resposta inesperada do servidor")?.to_string();
     let parar_audio = Arc::new(AtomicBool::new(false));
     *live.corrente.lock().await = Some(Corrente { broadcast_id: Some(broadcast_id.clone()), child: None, parar_audio: parar_audio.clone(), captura: None });
     *travar(&live.vinculo) = Some(Vinculo::novo(jogo_id, &broadcast_id, abertura.steam_app_id().is_none()));
+    Ok((criada, parar_audio))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn colocar_no_ar(app: &AppHandle, live: &LiveState, token: &str, jogo_id: &str, publica: bool, abertura: &Abertura, log: &PathBuf, criada: serde_json::Value, parar_audio: Arc<AtomicBool>) -> Result<(), String> {
+    let base = base_do_estado(jogo_id, publica, abertura);
+    let texto = |c: &str| criada[c].as_str().map(str::to_string).ok_or_else(|| "resposta inesperada do servidor".to_string());
+    let (broadcast_id, stream_id, ingest, watch) = (texto("broadcast_id")?, texto("stream_id")?, texto("ingest_url")?, texto("watch_url")?);
 
     // 2. A tela de espera indo para o YouTube (e para a cópia), até a live entrar no ar.
     live.definir(app, Estado { status: "connecting", watch_url: Some(watch.clone()), ..base.clone() });
@@ -656,7 +697,7 @@ async fn vigiar(app: AppHandle, live: LiveState, token: String, log: PathBuf) {
     };
     let restante = live.snapshot().ends_at_ms.map_or(LIMITE, |fim| Duration::from_millis(fim.saturating_sub(agora_ms())));
     let (motivo_erro, pelo_tempo) = tokio::select! {
-        _ = live.cancelar.notified() => (None, false),
+        _ = live.cancelado() => (None, false),
         _ = tokio::time::sleep(restante) => (None, true),
         fim_normal = caiu => if fim_normal { (None, false) } else { (Some(format!("a transmissão caiu: {}", motivo_do_log(&log))), false) },
     };

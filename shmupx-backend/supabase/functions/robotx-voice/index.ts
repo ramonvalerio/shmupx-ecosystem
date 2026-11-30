@@ -10,6 +10,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import OpenAI from "npm:openai@4";
+import { createRemoteJWKSet, jwtVerify } from "npm:jose@5.9.6";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -33,6 +34,52 @@ const FALLBACK_TECHNICAL_ERROR =
   "Tive um problema técnico aqui do meu lado. Pode repetir a pergunta?";
 const FALLBACK_EMPTY_TRANSCRIPT =
   "Não consegui entender o que você disse. Pode repetir, bem perto do microfone?";
+
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+
+const FIREBASE_JWKS = createRemoteJWKSet(
+  new URL(
+    "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+  ),
+);
+
+const CLOCK_SKEW_SECONDS = 60;
+
+type FirebaseAuth = { uid: string } | { status: 401 | 403; message: string };
+
+async function verifyFirebaseToken(req: Request, projectId: string): Promise<FirebaseAuth> {
+  const invalid = { status: 401 as const, message: "login necessário (token inválido ou expirado)" };
+  const match = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "");
+  if (!match) {
+    return invalid;
+  }
+  try {
+    const { payload } = await jwtVerify(match[1], FIREBASE_JWKS, {
+      algorithms: ["RS256"],
+      issuer: `https://securetoken.google.com/${projectId}`,
+      audience: projectId,
+      requiredClaims: ["exp", "iat", "sub", "auth_time"],
+      clockTolerance: CLOCK_SKEW_SECONDS,
+    });
+    const now = Math.floor(Date.now() / 1000) + CLOCK_SKEW_SECONDS;
+    const sub = payload.sub ?? "";
+    if (
+      sub.length === 0 || sub.length > 128 ||
+      typeof payload.iat !== "number" || payload.iat > now ||
+      typeof payload.auth_time !== "number" || payload.auth_time > now
+    ) {
+      return invalid;
+    }
+    const firebase = payload.firebase as { sign_in_provider?: unknown } | undefined;
+    if (firebase?.sign_in_provider === "password" && payload.email_verified !== true) {
+      return { status: 403, message: "confirme o seu e-mail pelo link enviado para continuar" };
+    }
+    return { uid: sub };
+  } catch (err) {
+    console.warn("robotx-voice: token Firebase recusado", err instanceof Error ? err.message : err);
+    return invalid;
+  }
+}
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -93,6 +140,17 @@ Deno.serve(async (req: Request) => {
     return jsonError(405, "método não suportado; use POST multipart/form-data");
   }
 
+  const firebaseProjectId = Deno.env.get("FIREBASE_PROJECT_ID");
+  if (!firebaseProjectId) {
+    console.error("robotx-voice: FIREBASE_PROJECT_ID não configurada");
+    return jsonError(503, "login indisponível no servidor");
+  }
+
+  const auth = await verifyFirebaseToken(req, firebaseProjectId);
+  if (!("uid" in auth)) {
+    return jsonError(auth.status, auth.message);
+  }
+
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const openaiApiKey = Deno.env.get("OPENAI_API_KEY");
@@ -108,6 +166,10 @@ Deno.serve(async (req: Request) => {
   const supabase = createClient(supabaseUrl, serviceRoleKey);
   const openai = new OpenAI({ apiKey: openaiApiKey });
 
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_AUDIO_BYTES + 64 * 1024) {
+    return jsonError(413, "arquivo de áudio grande demais");
+  }
+
   let form: FormData;
   try {
     form = await req.formData();
@@ -122,6 +184,12 @@ Deno.serve(async (req: Request) => {
 
   if (!(audio instanceof File) || audio.size === 0) {
     return jsonError(400, "arquivo de áudio (\"audio\") ausente, vazio ou corrompido");
+  }
+  if (audio.size > MAX_AUDIO_BYTES) {
+    return jsonError(413, "arquivo de áudio grande demais");
+  }
+  if (!audio.type.startsWith("audio/")) {
+    return jsonError(415, "o arquivo enviado não é de áudio");
   }
   if (!isUuid(salaId)) {
     return jsonError(400, "\"sala_id\" ausente ou não é um UUID válido");

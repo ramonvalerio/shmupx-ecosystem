@@ -18,6 +18,7 @@ use crate::error::AppError;
 use crate::firestore::valor::{booleano, data, ler_booleano, ler_data, ler_lista_de_textos, ler_texto, lista_de_textos, texto};
 use crate::firestore::{Campos, Firestore};
 use crate::middleware::firebase::FirebaseUser;
+use crate::services::gameplays::id_valido;
 use crate::services::versoes::{ler_versao, Versao};
 
 const LIDAS_MAXIMAS: usize = 50;
@@ -100,8 +101,9 @@ fn resumo_de(id: String, campos: &Campos, lidas: &[String]) -> NotificacaoResumo
 /// contador de não lidos.
 pub async fn listar(fs: &Firestore, uid: &str, jogador: &Campos) -> Result<ListaNotificacoes, AppError> {
     let lidas = ler_lista_de_textos(jogador, "readNotifications");
-    let mut documentos = fs.listar("notifications").await?;
-    documentos.extend(fs.listar(&caixa_do_jogador(uid)).await?);
+    let caixa = caixa_do_jogador(uid);
+    let (mut documentos, do_jogador) = tokio::try_join!(fs.listar("notifications"), fs.listar(&caixa))?;
+    documentos.extend(do_jogador);
     let mut items: Vec<NotificacaoResumo> = documentos
         .into_iter()
         .filter(|(_, campos)| !ler_booleano(campos, "hidden").unwrap_or(false))
@@ -243,7 +245,7 @@ fn novo_token() -> String {
 /// antes do token ganham um agora.
 pub async fn destinatarios(fs: &Firestore) -> Result<Vec<Destinatario>, AppError> {
     let mut lista = Vec::new();
-    for (uid, c) in fs.listar("players").await? {
+    for (uid, c) in fs.listar_tudo("players").await? {
         if !(ler_booleano(&c, "emailVerified").unwrap_or(false) && ler_booleano(&c, "emailUpdates").unwrap_or(true)) {
             continue;
         }
@@ -272,8 +274,7 @@ fn tokens_iguais(a: &str, b: &str) -> bool {
 
 /// Link do rodapé: desliga os avisos por e-mail do jogador. `false` quando o link não confere.
 pub async fn descadastrar(fs: &Firestore, uid: &str, token: &str) -> Result<bool, AppError> {
-    let uid_valido = !uid.is_empty() && uid.len() <= 128 && uid.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
-    if !uid_valido || token.is_empty() {
+    if !id_valido(uid) || token.is_empty() {
         return Ok(false);
     }
     let Some(jogador) = fs.ler_documento(&format!("players/{uid}")).await? else { return Ok(false) };
@@ -366,8 +367,8 @@ mod tests {
         assert!(listar(&fs, &usuario.uid, &jogador).await.unwrap().items.iter().any(|n| n.id == pessoal && n.read));
 
         // Obrigatória liberada: Client antigo não abre run; o atualizado abre.
-        assert!(versoes::exigir_versao_em_dia(&fs, Some("0.1.0")).await.is_err());
-        assert!(versoes::exigir_versao_em_dia(&fs, Some(&versao)).await.is_ok());
+        assert!(versoes::exigir_versao_em_dia(&fs, Some("0.1.0"), versoes::Sistema::Windows).await.is_err());
+        assert!(versoes::exigir_versao_em_dia(&fs, Some(&versao), versoes::Sistema::Windows).await.is_ok());
 
         // Preferência desligada sai da lista de e-mails e não volta ao registrar de novo.
         definir_preferencia_email(&fs, &usuario.uid, false).await.unwrap();

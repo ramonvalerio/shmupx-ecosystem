@@ -11,11 +11,9 @@ pub mod gravacao;
 pub mod janela_nv12;
 pub mod pendentes;
 pub mod ranking_local;
-pub mod run_timer;
 pub mod sincronizar;
 pub mod state;
 
 pub use audio::RecordingState;
 pub use commands::{finalizar_corrida_manual, iniciar_corrida_safe};
-pub use run_timer::{RunTimer, RunTimerState};
 pub use state::{AnalysisQueue, RunState};

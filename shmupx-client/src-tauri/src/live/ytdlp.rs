@@ -56,7 +56,7 @@ async fn tentar(video_id: &str, pasta: &Path) -> Result<PathBuf, String> {
     cmd.args(argumentos(video_id, pasta)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
     // Sem janela de console (tiraria o foco de um jogo em tela cheia) e abaixo do normal.
     #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+    cmd.creation_flags(crate::util::SEM_JANELA | crate::util::ABAIXO_DO_NORMAL);
     let saida = tokio::time::timeout(LIMITE_DO_DOWNLOAD, cmd.output())
         .await
         .map_err(|_| "o download do vídeo da live demorou demais".to_string())?

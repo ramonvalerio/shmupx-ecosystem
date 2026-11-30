@@ -82,6 +82,8 @@ def _load(game_dir, version_dir):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"{manifest_path}: script.json ilegível ({exc})") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{manifest_path}: script.json precisa ser um objeto JSON")
     if manifest.get("game") != game_dir.name or manifest.get("version") != version_dir.name:
         raise ValueError(f"{manifest_path}: 'game' e 'version' precisam ser iguais aos nomes das pastas")
     if manifest.get("analyzer") not in ANALYZERS:

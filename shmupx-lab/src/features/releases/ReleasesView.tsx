@@ -4,7 +4,8 @@ import Button from "../../components/ui/Button";
 import { IconAlert, IconCheck, IconPlus, IconRefresh } from "../../components/ui/Icons";
 import type { ClientRelease } from "../../lib/backend";
 import type { ScriptInfo } from "../../lib/validation";
-import { emailLabel, formatDateTime, STATUS_LABEL, STATUS_TONE } from "./options";
+import { formatDateTime } from "../../lib/format";
+import { emailLabel, STATUS_LABEL, STATUS_TONE } from "./options";
 import ReleaseEditor from "./ReleaseEditor";
 import { suggestNextVersion } from "./useReleases";
 
@@ -32,6 +33,11 @@ export default function ReleasesView({ releases, loading, error, scripts, onRelo
   }, [notice]);
 
   const editingRelease = editing && editing !== "new" ? releases.find((r) => r.version === editing) ?? null : null;
+  const editingMissing = editing !== null && editing !== "new" && editingRelease === null;
+
+  useEffect(() => {
+    if (editingMissing) setEditing(null);
+  }, [editingMissing]);
 
   return (
     <div className="relative flex min-w-0 flex-1 overflow-hidden">

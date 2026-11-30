@@ -143,19 +143,6 @@ impl Ftp {
         Ok(Some(conteudo))
     }
 
-    /// Grava (substitui) um arquivo.
-    fn enviar(&mut self, caminho: &str, conteudo: &[u8]) -> Result<(), String> {
-        self.comando("TYPE I", &[200])?;
-        let dados = self.porta_de_dados()?;
-        let mut canal = TcpStream::connect_timeout(&dados, TEMPO).map_err(|e| format!("falha no canal de dados do FTP: {e}"))?;
-        self.comando(&format!("STOR {caminho}"), &[125, 150])
-            .map_err(|e| format!("o MiSTer não deixou gravar {caminho}: {e}"))?;
-        canal.write_all(conteudo).map_err(|e| format!("falha ao gravar {caminho} no MiSTer: {e}"))?;
-        drop(canal);
-        self.esperar(&[226, 250])?;
-        Ok(())
-    }
-
     /// Nomes dentro de uma pasta (só o nome, sem o caminho). Pasta que não existe: lista vazia.
     fn listar(&mut self, caminho: &str) -> Result<Vec<String>, String> {
         let dados = self.porta_de_dados()?;
@@ -183,7 +170,6 @@ fn pasta_de_jogos(nome: &str) -> bool {
 }
 
 const INI: &str = "/media/fat/shmupx/shmupx.ini";
-const INI_BACKUP: &str = "/media/fat/shmupx/shmupx.ini.bak";
 
 /// Nome de jogador do MiSTer: letras, dígitos, `_` e `-` (vira chave no `shmupx.ini`).
 pub fn username_valido(nome: &str) -> bool {
@@ -200,6 +186,57 @@ pub fn usuarios_do_ini(texto: &str) -> Vec<String> {
         })
         .map(|lista| lista.split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect())
         .unwrap_or_default()
+}
+
+fn nome_normalizado(nome: &str) -> String {
+    let limpo: String = nome
+        .trim()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'Á' | 'À' | 'Â' | 'Ã' | 'Ä' => 'A',
+            'é' | 'ê' | 'è' | 'É' | 'Ê' | 'È' => 'E',
+            'í' | 'Í' => 'I',
+            'ó' | 'ô' | 'õ' | 'ö' | 'Ó' | 'Ô' | 'Õ' | 'Ö' => 'O',
+            'ú' | 'ü' | 'Ú' | 'Ü' => 'U',
+            'ç' | 'Ç' => 'C',
+            c => c,
+        })
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-')
+        .collect();
+    limpo.to_ascii_uppercase().chars().take(12).collect::<String>().trim().to_owned()
+}
+
+fn id_do_nome(nome: &str) -> String {
+    nome.to_ascii_lowercase().replace(' ', "-")
+}
+
+pub fn nome_no_menu(usuarios: &[String], username: &str) -> String {
+    let mut lista: Vec<(&str, String)> = Vec::new();
+    for bruto in usuarios.iter().map(|u| u.trim()) {
+        let nome = nome_normalizado(bruto);
+        if !nome.is_empty() && !lista.iter().any(|(b, _)| b.eq_ignore_ascii_case(bruto)) {
+            lista.push((bruto, nome));
+        }
+    }
+    let naturais: Vec<String> = lista.iter().map(|(_, n)| id_do_nome(n)).collect();
+    let mut usados: Vec<String> = Vec::new();
+    for (_, nome) in lista.iter_mut() {
+        if usados.contains(&id_do_nome(nome)) {
+            *nome = (2..)
+                .filter_map(|n| {
+                    let sufixo = format!("-{n}");
+                    let base: String = nome.chars().take(12 - sufixo.len()).collect();
+                    Some(nome_normalizado(&format!("{}{sufixo}", base.trim_end()))).filter(|n| !n.is_empty())
+                })
+                .find(|n| !usados.contains(&id_do_nome(n)) && !naturais.contains(&id_do_nome(n)))
+                .expect("sempre há um sufixo livre");
+        }
+        usados.push(id_do_nome(nome));
+    }
+    lista
+        .into_iter()
+        .find(|(bruto, _)| bruto.eq_ignore_ascii_case(username.trim()))
+        .map_or_else(|| nome_normalizado(username), |(_, nome)| nome)
 }
 
 /// `shmupx.ini` com o jogador na lista `username`, o endereço do ShmupX (`api`, sem ele o agente
@@ -263,29 +300,6 @@ pub fn usuarios(host: &str, usuario: Option<&str>, senha: Option<&str>) -> Resul
     let texto = ftp.baixar(INI)?.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
     let _ = ftp.comando("QUIT", &[221]);
     Ok(usuarios_do_ini(&texto))
-}
-
-/// Grava o token do jogador no `shmupx.ini` do MiSTer (guarda a versão anterior em `.bak`).
-pub fn gravar_token(host: &str, usuario: Option<&str>, senha: Option<&str>, username: &str, token: &str, api: &str) -> Result<(), String> {
-    let host = host.trim();
-    if !host_valido(host) {
-        return Err("informe o IP do MiSTer (ex.: 192.168.0.23)".into());
-    }
-    if !username_valido(username) {
-        return Err("nome de jogador inválido: use letras, números, _ e -".into());
-    }
-    let mut ftp = Ftp::conectar(host, crate::usuario_ou_padrao(usuario), crate::senha_ou_padrao(senha))?;
-    let atual = ftp.baixar(INI)?;
-    if ftp.listar("/media/fat/shmupx")?.is_empty() && atual.is_none() {
-        return Err("o ShmupX não está instalado neste MiSTer (falta /media/fat/shmupx)".into());
-    }
-    let texto = atual.as_deref().map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
-    if let Some(original) = &atual {
-        ftp.enviar(INI_BACKUP, original)?;
-    }
-    ftp.enviar(INI, ini_com_token(&texto, username, token, api).as_bytes())?;
-    let _ = ftp.comando("QUIT", &[221]);
-    Ok(())
 }
 
 pub fn ler(host: &str, usuario: Option<&str>, senha: Option<&str>) -> Result<BibliotecaMister, String> {
@@ -378,6 +392,17 @@ mod tests {
         assert_eq!(outro.matches("api =").count(), 1);
         assert_eq!(ini_com_token("", "ramon", "sxm_x", api), "username = [ramon, convidado]\napi = https://api.shmupx\ntoken.ramon = sxm_x\n");
         assert!(!username_valido("a b") && !username_valido("") && username_valido("ramon_valerio"));
+    }
+
+    #[test]
+    fn nome_no_menu_segue_a_regra_do_agente() {
+        let lista: Vec<String> = ["shmup_player_01", "kwayd", "shmup_player_02", "shmupplaye-2", "shmup_player_03"].map(String::from).into();
+        assert_eq!(nome_no_menu(&lista, "shmup_player_01"), "SHMUPPLAYER0");
+        assert_eq!(nome_no_menu(&lista, "shmup_player_02"), "SHMUPPLAYE-3");
+        assert_eq!(nome_no_menu(&lista, "shmupplaye-2"), "SHMUPPLAYE-2");
+        assert_eq!(nome_no_menu(&lista, "shmup_player_03"), "SHMUPPLAYE-4");
+        assert_eq!(nome_no_menu(&lista, "Kwayd"), "KWAYD");
+        assert_eq!(nome_no_menu(&[], "ramon_valerio"), "RAMONVALERIO");
     }
 
     #[test]

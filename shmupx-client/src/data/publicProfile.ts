@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { db } from "../auth/firebase";
+import { errorMessage } from "./errorMessage";
 
 /** Perfil público do próprio jogador (backend `GET /api/me/profile`). */
 export interface MyPublicProfile {
@@ -26,7 +27,7 @@ export function readMyPublicProfile(): MyPublicProfile | null {
 
 /** Meu perfil público; `refresh` relê do backend e avisa todas as telas. */
 export function useMyPublicProfile(displayName: string) {
-  const [profile, setProfile] = useState<MyPublicProfile | null>(null);
+  const [profile, setProfile] = useState<MyPublicProfile | null>(latest);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -37,7 +38,7 @@ export function useMyPublicProfile(displayName: string) {
       setError(null);
       return true;
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(errorMessage(failure));
       return false;
     }
   }, [displayName]);
@@ -79,9 +80,12 @@ function subscribe(uid: string) {
         avatar: typeof data.avatar === "string" && data.avatar.startsWith("data:image/") ? data.avatar : undefined,
         handle: typeof data.handle === "string" ? data.handle : undefined,
       });
-      window.dispatchEvent(new Event(CHANGED));
+      window.dispatchEvent(new CustomEvent(CHANGED, { detail: uid }));
     },
-    () => undefined,
+    (error) => {
+      console.warn(`perfil público de ${uid}: falha ao ouvir:`, error);
+      if (subscriptions.get(uid)?.stop === stop) subscriptions.delete(uid);
+    },
   );
   subscriptions.set(uid, { count: 1, stop });
 }
@@ -100,7 +104,8 @@ export function usePublicProfiles(uids: string[]): Map<string, PublicInfo> {
   useEffect(() => {
     const ids = key ? key.split(",") : [];
     ids.forEach(subscribe);
-    const onChange = () => setVersion((v) => v + 1);
+    const watched = new Set(ids);
+    const onChange = (event: Event) => { if (watched.has((event as CustomEvent<string>).detail)) setVersion((v) => v + 1); };
     window.addEventListener(CHANGED, onChange);
     return () => { window.removeEventListener(CHANGED, onChange); ids.forEach(unsubscribe); };
   }, [key]);

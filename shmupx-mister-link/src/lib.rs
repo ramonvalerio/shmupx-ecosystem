@@ -23,3 +23,7 @@ pub fn usuario_ou_padrao(usuario: Option<&str>) -> &str {
 pub fn senha_ou_padrao(senha: Option<&str>) -> &str {
     senha.filter(|s| !s.is_empty()).unwrap_or(SENHA_PADRAO)
 }
+
+pub fn acesso(usuario: &Option<String>, senha: &Option<String>) -> (String, String) {
+    (usuario_ou_padrao(usuario.as_deref()).to_string(), senha_ou_padrao(senha.as_deref()).to_string())
+}

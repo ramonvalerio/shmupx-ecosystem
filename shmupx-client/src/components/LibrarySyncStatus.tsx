@@ -7,11 +7,11 @@ import { useLibrarySync } from "../data/librarySync";
  * e diz como voltar.
  */
 export default function LibrarySyncStatus() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const sync = useLibrarySync();
   if (sync.running) return <span className="library-sync is-running" role="status"><i className="status-dot" />{t("Atualizando seus jogos…")}</span>;
   if (!sync.finishedAt) return null;
-  const time = new Date(sync.finishedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const time = new Date(sync.finishedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   const steamOff = sync.steam === "off";
   const emulatorOff = sync.emulator === "off";
   const detail = [

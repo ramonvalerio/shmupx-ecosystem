@@ -28,7 +28,7 @@ export function selectCollection(rooms: GameRoom[], runs: SessionRun[], preferen
     if (preferences.sort === "favorites") { const delta = Number(favorites.has(b.id)) - Number(favorites.has(a.id)); if (delta) return delta; }
     // Por desenvolvedora (A–Z); sem desenvolvedora no catálogo vai para o fim. Empate: pelo nome.
     if (preferences.sort === "developer") {
-      const da = a.developer?.trim(), db = b.developer?.trim();
+      const da = a.developer?.trim() || "", db = b.developer?.trim() || "";
       if (da !== db) { if (!da) return 1; if (!db) return -1; const delta = da.localeCompare(db, "pt-BR"); if (delta) return delta; }
     }
     return a.title.localeCompare(b.title, "pt-BR") * (preferences.descending ? -1 : 1);

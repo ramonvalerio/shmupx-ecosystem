@@ -27,6 +27,14 @@ pub fn lista_de_textos(valores: &[String]) -> Value {
     json!({ "arrayValue": { "values": valores.iter().map(|v| texto(v)).collect::<Vec<_>>() } })
 }
 
+pub fn filtro(campo: &str, op: &str, valor: Value) -> Value {
+    json!({ "fieldFilter": { "field": { "fieldPath": campo }, "op": op, "value": valor } })
+}
+
+pub fn texto_igual(campo: &str, valor: &str) -> Value {
+    filtro(campo, "EQUAL", texto(valor))
+}
+
 pub fn mapa(campos: Campos) -> Value {
     json!({ "mapValue": { "fields": campos } })
 }

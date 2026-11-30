@@ -87,13 +87,13 @@ export interface ScriptInfo {
   missing: string[];
 }
 
-function versionKey(version: string): number[] {
-  return version.split(".").map(Number);
-}
-
-function compareVersions(a: string, b: string): number {
-  const [x, y] = [versionKey(a), versionKey(b)];
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+/** `1.10.0` > `1.9.0`. */
+export function compareVersions(a: string, b: string): number {
+  const [x, y] = [a.split(".").map(Number), b.split(".").map(Number)];
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const diff = (Number.isFinite(x[i]) ? x[i] : 0) - (Number.isFinite(y[i]) ? y[i] : 0);
+    if (diff !== 0) return diff;
+  }
   return 0;
 }
 

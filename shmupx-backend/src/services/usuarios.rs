@@ -169,12 +169,12 @@ fn situacao(sinais: &Sinais) -> (String, Option<String>) {
 fn consulta_presencas() -> serde_json::Value {
     json!({
         "from": [{ "collectionId": "presence", "allDescendants": true }],
-        "select": { "fields": [{ "fieldPath": "state" }, { "fieldPath": "lastSeen" }, { "fieldPath": "playingTitle" }] },
+        "select": { "fields": [{ "fieldPath": "state" }, { "fieldPath": "lastSeen" }, { "fieldPath": "playingTitle" }, { "fieldPath": "playingKind" }] },
     })
 }
 
 fn consulta_remotos() -> serde_json::Value {
-    selecionar("remoteLaunch", &["desktop.seenAt", "playing.title", "playing.beatAt"])
+    selecionar("remoteLaunch", &["desktop.seenAt", "playing.title", "playing.kind", "playing.beatAt"])
 }
 
 /// Sinais de cada jogador agora (`rooms/*/presence/{uid}` e `remoteLaunch/{uid}`) e o último
@@ -238,7 +238,7 @@ pub async fn listar(fs: &Firestore) -> Result<Vec<UsuarioAdmin>, AppError> {
     let agora = Utc::now();
     let (usuarios, jogadores, perfis, carteiras, moderacoes, presencas, remotos, jogos, denuncias) = tokio::try_join!(
         fs.consultar(selecionar("users", &["displayName", "createdAt", "updatedAt"])),
-        fs.consultar(selecionar("players", &["email", "lastSeenAt", "clientVersion", "connectedSeconds"])),
+        fs.consultar(selecionar("players", &["email", "emailVerified", "lastSeenAt", "clientVersion", "connectedSeconds"])),
         fs.consultar(selecionar("publicProfiles", &["handle", "displayName"])),
         fs.consultar(selecionar("wallets", &["balance"])),
         fs.listar("moderation"),
@@ -272,7 +272,10 @@ pub async fn listar(fs: &Firestore) -> Result<Vec<UsuarioAdmin>, AppError> {
                 uid: uid.clone(),
                 display_name: usuario.and_then(|c| ler_texto(c, "displayName")).or_else(|| perfil.and_then(|c| ler_texto(c, "displayName"))),
                 handle: perfil.and_then(|c| ler_texto(c, "handle")),
-                is_admin: email.as_ref().is_some_and(|e| FirebaseUser { uid: uid.clone(), email: Some(e.clone()), email_verified: true }.e_admin()),
+                is_admin: email.as_ref().is_some_and(|e| {
+                    let email_verified = jogador.and_then(|c| ler_booleano(c, "emailVerified")) != Some(false);
+                    FirebaseUser { uid: uid.clone(), email: Some(e.clone()), email_verified }.e_admin()
+                }),
                 email,
                 created_at: usuario.and_then(|c| ler_data(c, "createdAt")),
                 updated_at: usuario.and_then(|c| ler_data(c, "updatedAt")),
@@ -304,8 +307,9 @@ pub async fn moderar(fs: &Firestore, uid: &str, entrada: ModeracaoEntrada, admin
     if !lidos.contains_key(&format!("users/{uid}")) && !lidos.contains_key(&format!("players/{uid}")) {
         return Err(AppError::not_found("jogador não encontrado"));
     }
-    if let Some(email) = lidos.get(&format!("players/{uid}")).and_then(|c| ler_texto(c, "email"))
-        && (FirebaseUser { uid: uid.to_string(), email: Some(email), email_verified: true }).e_admin()
+    let jogador = lidos.get(&format!("players/{uid}"));
+    if let Some(email) = jogador.and_then(|c| ler_texto(c, "email"))
+        && (FirebaseUser { uid: uid.to_string(), email: Some(email), email_verified: jogador.and_then(|c| ler_booleano(c, "emailVerified")) != Some(false) }).e_admin()
     {
         return Err(AppError::bad_request("não é possível moderar um administrador do Lab"));
     }

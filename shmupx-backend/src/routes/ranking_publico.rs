@@ -11,7 +11,7 @@
 //! lê as gameplays do Firestore.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query};
@@ -19,12 +19,12 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::error::AppError;
-use crate::firestore::valor::{ler_booleano, ler_data, ler_inteiro, ler_mapa, ler_texto};
+use crate::firestore::valor::{filtro, ler_booleano, ler_data, ler_inteiro, ler_mapa, ler_texto, texto, texto_igual};
 use crate::firestore::{Campos, Firestore};
 use crate::services::gameplays::id_valido;
 use crate::services::placar::{self, Partida};
@@ -40,21 +40,50 @@ const LIMITE_PADRAO: usize = 100;
 const LIMITE_MAXIMO: usize = 500;
 const MODOS: [&str; 5] = ["highscore", "1cc", "caravan", "caravan-sprint", "caravan-classic"];
 
-#[derive(Default)]
-struct Cache(Mutex<HashMap<String, (Instant, Value)>>);
+type Publicados = Arc<HashMap<String, String>>;
 
-impl Cache {
-    fn ler(&self, chave: &str) -> Option<Value> {
+struct Leitura {
+    partidas: Vec<Partida>,
+    truncado: bool,
+    lido_em: DateTime<Utc>,
+}
+
+static RESPOSTAS: LazyLock<Cache> = LazyLock::new(Cache::default);
+static LEITURAS: LazyLock<Cache<Arc<Leitura>>> = LazyLock::new(Cache::default);
+static PUBLICADOS: LazyLock<Cache<Publicados>> = LazyLock::new(Cache::default);
+
+struct Cache<T = Value>(Mutex<HashMap<String, (Instant, T)>>);
+
+impl<T> Default for Cache<T> {
+    fn default() -> Self {
+        Self(Mutex::new(HashMap::new()))
+    }
+}
+
+impl<T: Clone> Cache<T> {
+    fn ler(&self, chave: &str) -> Option<T> {
         let mapa = self.0.lock().ok()?;
         mapa.get(chave).filter(|(quando, _)| quando.elapsed() < VALIDADE_CACHE).map(|(_, v)| v.clone())
     }
 
-    fn guardar(&self, chave: String, valor: Value) {
+    fn guardar(&self, chave: String, valor: T) {
         if let Ok(mut mapa) = self.0.lock() {
             mapa.retain(|_, (quando, _)| quando.elapsed() < VALIDADE_CACHE);
             mapa.insert(chave, (Instant::now(), valor));
         }
     }
+
+    fn esquecer(&self, apagar: impl Fn(&str) -> bool) {
+        if let Ok(mut mapa) = self.0.lock() {
+            mapa.retain(|chave, _| !apagar(chave));
+        }
+    }
+}
+
+pub(crate) fn resultado_novo(jogo_id: &str) {
+    LEITURAS.esquecer(|chave| chave.is_empty() || chave == jogo_id);
+    let prefixo = format!("jogo:{jogo_id}:");
+    RESPOSTAS.esquecer(|chave| chave.starts_with("global:") || chave.starts_with(&prefixo));
 }
 
 pub fn router<S>(firestore: Arc<Firestore>) -> Router<S>
@@ -66,7 +95,28 @@ where
         .route("/api/ranking/global", get(global))
         .route("/api/ranking/jogos/{jogo_id}", get(do_jogo))
         .layer(Extension(firestore))
-        .layer(Extension(Arc::new(Cache::default())))
+}
+
+async fn publicados_em_cache(fs: &Firestore) -> Result<Publicados, AppError> {
+    if let Some(publicados) = PUBLICADOS.ler("") {
+        return Ok(publicados);
+    }
+    let publicados = Arc::new(jogos_publicados(fs).await?);
+    PUBLICADOS.guardar(String::new(), publicados.clone());
+    Ok(publicados)
+}
+
+async fn partidas_em_cache(fs: &Firestore, jogo: Option<&str>, publicados: &HashMap<String, String>) -> Result<Arc<Leitura>, AppError> {
+    let chave = jogo.unwrap_or_default().to_string();
+    if let Some(leitura) = LEITURAS.ler(&chave) {
+        return Ok(leitura);
+    }
+    let lido_em = Utc::now();
+    let (mut partidas, truncado) = consultar_partidas(fs, jogo).await?;
+    partidas.retain(|p| publicados.contains_key(&p.jogo));
+    let leitura = Arc::new(Leitura { partidas, truncado, lido_em });
+    LEITURAS.guardar(chave, leitura.clone());
+    Ok(leitura)
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,35 +131,28 @@ fn responder(valor: Value) -> Response {
 }
 
 /// Jogos publicados, em ordem de título: o site não lê o Firestore direto (as Rules exigem login).
-async fn jogos(
-    Extension(firestore): Extension<Arc<Firestore>>,
-    Extension(cache): Extension<Arc<Cache>>,
-) -> Result<Response, AppError> {
-    if let Some(valor) = cache.ler("jogos") {
+async fn jogos(Extension(firestore): Extension<Arc<Firestore>>) -> Result<Response, AppError> {
+    if let Some(valor) = RESPOSTAS.ler("jogos") {
         return Ok(responder(valor));
     }
-    let mut lista: Vec<(String, String)> = jogos_publicados(&firestore).await?.into_iter().collect();
+    let mut lista: Vec<(String, String)> = publicados_em_cache(&firestore).await?.iter().map(|(id, titulo)| (id.clone(), titulo.clone())).collect();
     lista.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()).then(a.0.cmp(&b.0)));
     let valor = json!({
         "jogos": lista.into_iter().map(|(id, titulo)| json!({ "jogo_id": id, "titulo": titulo })).collect::<Vec<_>>(),
     });
-    cache.guardar("jogos".into(), valor.clone());
+    RESPOSTAS.guardar("jogos".into(), valor.clone());
     Ok(responder(valor))
 }
 
-async fn global(
-    Extension(firestore): Extension<Arc<Firestore>>,
-    Extension(cache): Extension<Arc<Cache>>,
-    Query(filtros): Query<Filtros>,
-) -> Result<Response, AppError> {
+async fn global(Extension(firestore): Extension<Arc<Firestore>>, Query(filtros): Query<Filtros>) -> Result<Response, AppError> {
     let limite = filtros.limite.unwrap_or(LIMITE_PADRAO).clamp(1, LIMITE_MAXIMO);
     let chave = format!("global:{limite}");
-    if let Some(valor) = cache.ler(&chave) {
+    if let Some(valor) = RESPOSTAS.ler(&chave) {
         return Ok(responder(valor));
     }
-    let jogos = jogos_publicados(&firestore).await?;
-    let (partidas, truncado) = ler_partidas(&firestore, None, &jogos).await?;
-    let mut entradas = placar::ranking_global(&partidas);
+    let jogos = publicados_em_cache(&firestore).await?;
+    let leitura = partidas_em_cache(&firestore, None, &jogos).await?;
+    let mut entradas = placar::ranking_global(&leitura.partidas);
     let total = entradas.len();
     entradas.truncate(limite);
     let nomes = nomes_dos_jogadores(&firestore, entradas.iter().map(|e| e.jogador_id.as_str())).await?;
@@ -121,17 +164,16 @@ async fn global(
     }
     let valor = json!({
         "total": total,
-        "truncado": truncado,
-        "atualizado_em": Utc::now(),
+        "truncado": leitura.truncado,
+        "atualizado_em": leitura.lido_em,
         "entradas": entradas,
     });
-    cache.guardar(chave, valor.clone());
+    RESPOSTAS.guardar(chave, valor.clone());
     Ok(responder(valor))
 }
 
 async fn do_jogo(
     Extension(firestore): Extension<Arc<Firestore>>,
-    Extension(cache): Extension<Arc<Cache>>,
     Path(jogo_id): Path<String>,
     Query(filtros): Query<Filtros>,
 ) -> Result<Response, AppError> {
@@ -148,24 +190,26 @@ async fn do_jogo(
     }
     let limite = filtros.limite.unwrap_or(LIMITE_PADRAO).clamp(1, LIMITE_MAXIMO);
     let chave = format!("jogo:{jogo_id}:{}:{}:{limite}", modo.as_deref().unwrap_or(""), versao.as_deref().unwrap_or(""));
-    if let Some(valor) = cache.ler(&chave) {
+    if let Some(valor) = RESPOSTAS.ler(&chave) {
         return Ok(responder(valor));
     }
 
-    let jogos = jogos_publicados(&firestore).await?;
+    let jogos = publicados_em_cache(&firestore).await?;
     let titulo = jogos.get(&jogo_id).cloned().ok_or_else(|| AppError::not_found("jogo não encontrado"))?;
-    let (partidas, truncado) = ler_partidas(&firestore, Some(&jogo_id), &jogos).await?;
-    let mut entradas = placar::ranking_do_jogo(&partidas, &jogo_id, modo.as_deref(), versao.as_deref());
+    let leitura = partidas_em_cache(&firestore, Some(&jogo_id), &jogos).await?;
+    let mut entradas = placar::ranking_do_jogo(&leitura.partidas, &jogo_id, modo.as_deref(), versao.as_deref());
     let total = entradas.len();
     entradas.truncate(limite);
-    let nomes = nomes_dos_jogadores(&firestore, entradas.iter().map(|e| e.jogador_id.as_str())).await?;
+    let caminhos: Vec<String> = entradas.iter().map(|e| format!("highlights/{}", e.run_id)).collect();
+    let (nomes, destaques) = tokio::try_join!(
+        nomes_dos_jogadores(&firestore, entradas.iter().map(|e| e.jogador_id.as_str())),
+        firestore.ler_varios(&caminhos),
+    )?;
     for entrada in &mut entradas {
         entrada.nome = nome_ou_padrao(&nomes, &entrada.jogador_id);
     }
     // Vídeo do registro: o destaque da run no canal oficial, quando já publicado; senão a live que o
     // jogador transmitiu (no canal dele).
-    let caminhos: Vec<String> = entradas.iter().map(|e| format!("highlights/{}", e.run_id)).collect();
-    let destaques = firestore.ler_varios(&caminhos).await?;
     for entrada in &mut entradas {
         entrada.youtube_url = destaques
             .get(&format!("highlights/{}", entrada.run_id))
@@ -179,11 +223,11 @@ async fn do_jogo(
         "modo": modo,
         "versao": versao,
         "total": total,
-        "truncado": truncado,
-        "atualizado_em": Utc::now(),
+        "truncado": leitura.truncado,
+        "atualizado_em": leitura.lido_em,
         "entradas": entradas,
     });
-    cache.guardar(chave, valor.clone());
+    RESPOSTAS.guardar(chave, valor.clone());
     Ok(responder(valor))
 }
 
@@ -201,22 +245,24 @@ pub(crate) async fn jogos_publicados(fs: &Firestore) -> Result<HashMap<String, S
         .collect())
 }
 
-fn filtro(campo: &str, op: &str, valor: Value) -> Value {
-    json!({ "fieldFilter": { "field": { "fieldPath": campo }, "op": op, "value": valor } })
-}
-
-/// Gameplays com resultado nos estados do ranking (de um jogo, ou de todos), de jogos publicados.
+/// Jogos publicados e as gameplays com resultado nos estados do ranking (de um jogo, ou de todos),
+/// só desses jogos.
 pub(crate) async fn ler_partidas(
     fs: &Firestore,
     jogo: Option<&str>,
-    publicados: &HashMap<String, String>,
-) -> Result<(Vec<Partida>, bool), AppError> {
-    let valores: Vec<Value> = STATUS_NO_RANKING.iter().map(|s| json!({ "stringValue": s })).collect();
+) -> Result<(HashMap<String, String>, Vec<Partida>, bool), AppError> {
+    let (publicados, (mut partidas, truncado)) = tokio::try_join!(jogos_publicados(fs), consultar_partidas(fs, jogo))?;
+    partidas.retain(|p| publicados.contains_key(&p.jogo));
+    Ok((publicados, partidas, truncado))
+}
+
+async fn consultar_partidas(fs: &Firestore, jogo: Option<&str>) -> Result<(Vec<Partida>, bool), AppError> {
+    let valores: Vec<Value> = STATUS_NO_RANKING.iter().map(|s| texto(s)).collect();
     let status = filtro("status", "IN", json!({ "arrayValue": { "values": valores } }));
     let onde = match jogo {
         Some(jogo) => json!({ "compositeFilter": { "op": "AND", "filters": [
             status,
-            filtro("gameId", "EQUAL", json!({ "stringValue": jogo })),
+            texto_igual("gameId", jogo),
         ] } }),
         None => status,
     };
@@ -235,7 +281,6 @@ pub(crate) async fn ler_partidas(
     let partidas = documentos
         .into_iter()
         .filter_map(|(id, campos)| partida(id, &campos))
-        .filter(|p| publicados.contains_key(&p.jogo))
         .collect();
     Ok((partidas, truncado))
 }
@@ -336,5 +381,19 @@ mod tests {
         assert!(cache.ler("x").is_none());
         cache.guardar("x".into(), json!({ "ok": true }));
         assert_eq!(cache.ler("x"), Some(json!({ "ok": true })));
+    }
+
+    #[test]
+    fn resultado_novo_limpa_o_jogo_e_o_global() {
+        let leitura = || Arc::new(Leitura { partidas: Vec::new(), truncado: false, lido_em: Utc::now() });
+        LEITURAS.guardar("teste-a".into(), leitura());
+        LEITURAS.guardar("teste-b".into(), leitura());
+        RESPOSTAS.guardar("jogo:teste-a::highscore:100".into(), json!({}));
+        RESPOSTAS.guardar("jogo:teste-b::highscore:100".into(), json!({}));
+        resultado_novo("teste-a");
+        assert!(LEITURAS.ler("teste-a").is_none());
+        assert!(LEITURAS.ler("teste-b").is_some());
+        assert!(RESPOSTAS.ler("jogo:teste-a::highscore:100").is_none());
+        assert!(RESPOSTAS.ler("jogo:teste-b::highscore:100").is_some());
     }
 }

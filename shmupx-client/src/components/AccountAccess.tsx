@@ -51,6 +51,8 @@ function SignInForm({ auth, email, onEmail, primaryClass, onMode, disabled }: Fo
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { state } = auth;
+  useEffect(() => { if (state.status === "signed-out" && state.error) setBusy(false); }, [state]);
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!looksLikeEmail(email)) { setError("Esse e-mail não parece válido. Confira e tente de novo."); return; }
@@ -179,6 +181,7 @@ function VerifyEmail({ auth, email, primaryClass, secondaryClass }: { auth: Auth
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [wait, setWait] = useState(RESEND_WAIT);
+  const [resending, setResending] = useState(false);
   const { checkVerified } = auth;
 
   // O jogador confirma no navegador: confere sozinho de tempos em tempos e ao voltar para o app.
@@ -199,8 +202,9 @@ function VerifyEmail({ auth, email, primaryClass, secondaryClass }: { auth: Auth
     if (!(await checkVerified())) { setError("Ainda não recebemos a confirmação. Abra o e-mail do ShmupX, clique no link e tente de novo."); setBusy(false); }
   }
   async function resend() {
-    setError(null); setInfo(null);
+    setError(null); setInfo(null); setResending(true);
     const problem = await auth.resendVerification();
+    setResending(false);
     if (problem) setError(problem); else { setInfo("E-mail reenviado. Confira também a caixa de spam."); setWait(RESEND_WAIT); }
   }
   return (
@@ -209,7 +213,7 @@ function VerifyEmail({ auth, email, primaryClass, secondaryClass }: { auth: Auth
       <p className="auth-note">{t("Enviamos um link de confirmação para {email}. Abra o e-mail, clique no link e volte aqui: o ShmupX continua sozinho.", { email })}</p>
       <Message error={error} info={info} />
       <button type="button" className={primaryClass} disabled={busy} onClick={() => void confirmed()}>{busy ? t("Conferindo…") : t("Já confirmei")}</button>
-      <button type="button" className={secondaryClass} disabled={wait > 0} onClick={() => void resend()}>{wait > 0 ? t("Reenviar e-mail ({seconds}s)", { seconds: wait }) : t("Reenviar e-mail")}</button>
+      <button type="button" className={secondaryClass} disabled={wait > 0 || resending} onClick={() => void resend()}>{wait > 0 ? t("Reenviar e-mail ({seconds}s)", { seconds: wait }) : t("Reenviar e-mail")}</button>
       <div className="auth-links"><button type="button" className="text-action" onClick={() => void auth.signOut()}>{t("Usar outra conta")}</button></div>
     </div>
   );

@@ -16,6 +16,7 @@ pub enum AppError {
     NotFound(String),
     /// Estado válido mas em conflito com a regra de negócio (ex.: janela de envio expirada) — 409.
     Conflict(String),
+    RunExpirada(String),
     /// Identidade válida, mas sem permissão para a operação (ex.: rota de admin) — 403.
     Forbidden(String),
     /// Token ausente, malformado, com assinatura/expiração inválida — 401. O detalhe é seguro
@@ -24,6 +25,7 @@ pub enum AppError {
     /// Recurso do servidor ainda não configurado (ex.: envio de e-mail) — 503. A mensagem é
     /// segura para o cliente: diz o que falta, sem detalhes internos.
     Unavailable(String),
+    TooManyRequests(String),
     /// Erro do nosso lado que não é culpa do cliente (ex.: variável de ambiente obrigatória
     /// ausente) — 500. Mensagem detalhada só no log do servidor, igual a `Database`.
     Internal(String),
@@ -42,6 +44,10 @@ impl AppError {
         Self::Conflict(message.into())
     }
 
+    pub fn run_expirada(message: impl Into<String>) -> Self {
+        Self::RunExpirada(message.into())
+    }
+
     pub fn forbidden(message: impl Into<String>) -> Self {
         Self::Forbidden(message.into())
     }
@@ -52,6 +58,10 @@ impl AppError {
 
     pub fn unavailable(message: impl Into<String>) -> Self {
         Self::Unavailable(message.into())
+    }
+
+    pub fn too_many_requests(message: impl Into<String>) -> Self {
+        Self::TooManyRequests(message.into())
     }
 
     pub fn internal(message: impl Into<String>) -> Self {
@@ -67,6 +77,7 @@ impl From<sqlx::Error> for AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        let codigo = matches!(self, AppError::RunExpirada(_)).then_some("run_expired");
         let (status, message) = match self {
             AppError::Database(err) => {
                 eprintln!("erro de banco de dados: {err}");
@@ -77,10 +88,11 @@ impl IntoResponse for AppError {
             }
             AppError::BadRequest(message) => (StatusCode::BAD_REQUEST, message),
             AppError::NotFound(message) => (StatusCode::NOT_FOUND, message),
-            AppError::Conflict(message) => (StatusCode::CONFLICT, message),
+            AppError::Conflict(message) | AppError::RunExpirada(message) => (StatusCode::CONFLICT, message),
             AppError::Forbidden(message) => (StatusCode::FORBIDDEN, message),
             AppError::Unauthorized(message) => (StatusCode::UNAUTHORIZED, message),
             AppError::Unavailable(message) => (StatusCode::SERVICE_UNAVAILABLE, message),
+            AppError::TooManyRequests(message) => (StatusCode::TOO_MANY_REQUESTS, message),
             AppError::Internal(message) => {
                 eprintln!("erro interno: {message}");
                 (
@@ -90,6 +102,9 @@ impl IntoResponse for AppError {
             }
         };
 
-        (status, Json(json!({ "error": message }))).into_response()
+        match codigo {
+            Some(codigo) => (status, Json(json!({ "error": message, "code": codigo }))).into_response(),
+            None => (status, Json(json!({ "error": message }))).into_response(),
+        }
     }
 }

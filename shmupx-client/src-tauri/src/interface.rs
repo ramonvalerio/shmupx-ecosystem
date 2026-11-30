@@ -17,7 +17,7 @@
 //!   segundos ou em dois inícios seguidos volta para a embutida e não é usada de novo.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
@@ -154,7 +154,7 @@ impl Assets<Wry> for InterfaceAssets {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -186,6 +186,35 @@ fn gravar_registro(nome: &str, registro: &Registro) -> std::io::Result<()> {
 fn apagar_registro(nome: &str) {
     if let Some(pasta) = pasta() {
         let _ = std::fs::remove_file(pasta.join(nome));
+    }
+}
+
+fn limpar_arquivos() {
+    let Some(g) = global() else { return };
+    let Ok(_trava) = g.trabalho.lock() else { return };
+    let Some(pasta) = pasta() else { return };
+    let mut usados: HashSet<String> = HashSet::new();
+    for nome in ["ativa.json", "pendente.json"] {
+        if !pasta.join(nome).exists() {
+            continue;
+        }
+        let Some(m) = ler_registro(nome).and_then(|r| serde_json::from_str::<Manifesto>(&r.manifesto).ok()) else { return };
+        usados.extend(m.files.into_values().map(|a| a.sha256));
+    }
+    if let Some(ativa) = g.ativa.read().ok().and_then(|a| a.clone()) {
+        for fonte in ativa.arquivos.values() {
+            if let Fonte::Cache(caminho) = fonte {
+                if let Some(nome) = caminho.file_name() {
+                    usados.insert(nome.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    let Ok(entradas) = std::fs::read_dir(pasta.join("arquivos")) else { return };
+    for entrada in entradas.flatten() {
+        if !usados.contains(entrada.file_name().to_string_lossy().as_ref()) {
+            let _ = std::fs::remove_file(entrada.path());
+        }
     }
 }
 
@@ -352,6 +381,8 @@ pub fn iniciar(app: &AppHandle) {
         }
     }
 
+    limpar_arquivos();
+
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(PRIMEIRA_CHECAGEM).await;
@@ -423,6 +454,7 @@ async fn checar(app: &AppHandle) -> Result<(), String> {
     }
     montar(&m)?;
     gravar_registro("pendente.json", &Registro { manifesto, assinatura, confirmada: false, tentativas: 0 }).map_err(|e| e.to_string())?;
+    limpar_arquivos();
     let _ = app.emit("interface://pronta", serde_json::json!({ "versao": m.built }));
     Ok(())
 }

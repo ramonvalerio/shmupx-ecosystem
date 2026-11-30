@@ -162,7 +162,8 @@ export function useControlMapping() {
   /** Dá o aperto ao controle no mapeamento do aparelho dele; se outro controle desse aparelho usava o mesmo código, ele volta ao padrão. Devolve o controle que perdeu o código. */
   const assign = useCallback((control: ControlId, item: MappedControl): ControlId | null => {
     const key = profileOf(item);
-    const mapping = profiles[key] ?? {};
+    const latest = profilesSnapshot();
+    const mapping = latest[key] ?? {};
     let moved: ControlId | null = null;
     const next: ControlMapping = {};
     for (const c of CONTROLS) {
@@ -171,15 +172,15 @@ export function useControlMapping() {
       else if (current && current.code === item.code) moved = c.id;
       else if (current) next[c.id] = current;
     }
-    persist({ ...profiles, [key]: next });
+    persist({ ...latest, [key]: next });
     return moved;
-  }, [profiles, persist]);
+  }, [persist]);
   /** Volta ao padrão: os aparelhos indicados (chaves de `profiles`), ou todos. */
   const reset = useCallback((keys?: string[]) => {
     if (!keys) { persist({}); return; }
-    const next = { ...profiles };
+    const next = { ...profilesSnapshot() };
     for (const key of keys) delete next[key];
     persist(next);
-  }, [profiles, persist]);
+  }, [persist]);
   return { profiles, merged, assign, reset, saved };
 }

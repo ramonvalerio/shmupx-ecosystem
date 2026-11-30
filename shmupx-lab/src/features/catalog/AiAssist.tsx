@@ -4,6 +4,7 @@ import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import { IconAlert, IconCheck, IconGlobe, IconSparkles } from "../../components/ui/Icons";
 import { platformLabel } from "./options";
+import { errorMessage } from "../../lib/format";
 
 interface AiAssistProps {
   /** Título digitado no formulário: é o que a IA pesquisa. */
@@ -47,7 +48,7 @@ export default function AiAssist({ title, onApply }: AiAssistProps) {
       // Uma única sugestão já entra no formulário; com várias, o admin escolhe.
       if (result.sugestoes.length === 1) choose(0, result.sugestoes, verified);
     } catch (e) {
-      setState({ status: "error", message: e instanceof Error ? e.message : String(e) });
+      setState({ status: "error", message: errorMessage(e) });
     }
   }
 

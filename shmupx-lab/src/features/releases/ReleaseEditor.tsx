@@ -18,7 +18,8 @@ import {
 import { buildInstaller, formatSize, getClientNotes, getLocalInstaller, onInstallerBuild, publishInstaller, type LocalInstaller } from "../../lib/installer";
 import type { ScriptInfo } from "../../lib/validation";
 import { getAmbiente } from "../../auth/firebase";
-import { emailLabel, formatDateTime, fromLines, LEADS, noticePreview, STATUS_LABEL, STATUS_TONE, toLines } from "./options";
+import { formatDateTime, errorMessage } from "../../lib/format";
+import { emailLabel, fromLines, LEADS, noticePreview, STATUS_LABEL, STATUS_TONE, toLines } from "./options";
 
 interface ReleaseEditorProps {
   /** Versão em edição; `null` cria uma nova (com a versão sugerida). */
@@ -117,39 +118,61 @@ export default function ReleaseEditor({ release, suggestedVersion, scripts, onCl
 
   // Rascunho existente: o texto manual se salva sozinho, sem botão.
   const firstRender = useRef(true);
+  const pendingSave = useRef<(() => void) | null>(null);
+  const saveSeq = useRef(0);
+  const autosaveTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (firstRender.current) {
       firstRender.current = false;
       return;
     }
+    pendingSave.current = null;
     if (isNew || !editable || !title.trim()) return;
     setAutosave("saving");
-    const timer = window.setTimeout(() => {
-      saveRelease(version.trim(), input())
+    const target = version.trim();
+    const data = input();
+    const save = () => {
+      pendingSave.current = null;
+      const seq = ++saveSeq.current;
+      saveRelease(target, data)
         .then((saved) => {
+          if (seq !== saveSeq.current) return;
           onChanged(saved);
           setAutosave("saved");
           setSavedAt(new Date());
         })
-        .catch(() => setAutosave("error"));
-    }, AUTOSAVE_MS);
+        .catch(() => { if (seq === saveSeq.current) setAutosave("error"); });
+    };
+    pendingSave.current = save;
+    const timer = window.setTimeout(save, AUTOSAVE_MS);
+    autosaveTimer.current = timer;
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- salva quando o conteúdo muda
   }, [title, features, fixes, rules, included, mandatory]);
+  useEffect(() => () => pendingSave.current?.(), []);
+  function cancelAutosave() {
+    window.clearTimeout(autosaveTimer.current);
+    pendingSave.current = null;
+    saveSeq.current++;
+    setAutosave("idle");
+  }
 
   // Notas pelos commits do Client: preenche sozinho um rascunho vazio; o botão junta o que faltar.
   const [notesInfo, setNotesInfo] = useState<string | null>(null);
   const [notesBusy, setNotesBusy] = useState(false);
+  const latest = useRef({ title, features, fixes, rules });
+  latest.current = { title, features, fixes, rules };
   async function fillFromCommits(onlyIfEmpty: boolean) {
     if (!editable) return;
     setNotesBusy(true);
     try {
       const notes = await getClientNotes(version.trim());
-      if (onlyIfEmpty && (fromLines(features).length || fromLines(fixes).length || fromLines(rules).length)) return;
+      const current = latest.current;
+      if (onlyIfEmpty && (fromLines(current.features).length || fromLines(current.fixes).length || fromLines(current.rules).length)) return;
       // Gerar de novo substitui novidades e correções (as regras são sempre escritas à mão).
       setFeatures(toLines(notes.features));
       setFixes(toLines(notes.fixes));
-      if (!title.trim()) setTitle(`Versão ${version.trim()}`);
+      if (!current.title.trim()) setTitle(`Versão ${version.trim()}`);
       const total = notes.features.length + notes.fixes.length;
       setNotesInfo(
         !notes.rewritten && total > 0
@@ -159,7 +182,7 @@ export default function ReleaseEditor({ release, suggestedVersion, scripts, onCl
           : `Resumo para o jogador de ${notes.commits} ${notes.commits === 1 ? "alteração" : "alterações"} do Client. Revise e edite à vontade.`,
       );
     } catch (e) {
-      setNotesInfo(`Não foi possível ler os commits do Client: ${e instanceof Error ? e.message : String(e)}`);
+      setNotesInfo(`Não foi possível ler os commits do Client: ${errorMessage(e)}`);
     } finally {
       setNotesBusy(false);
     }
@@ -204,7 +227,7 @@ export default function ReleaseEditor({ release, suggestedVersion, scripts, onCl
     try {
       await buildInstaller(target);
     } catch (e) {
-      setBuild((current) => current && { ...current, running: false, error: e instanceof Error ? e.message : String(e) });
+      setBuild((current) => current && { ...current, running: false, error: errorMessage(e) });
     }
   }
 
@@ -217,7 +240,7 @@ export default function ReleaseEditor({ release, suggestedVersion, scripts, onCl
     if (!release) return;
     void run(async () => {
       const { portable, ...installer } = await publishInstaller(release.version);
-      await setReleaseInstaller(release.version, installer);
+      onChanged(await setReleaseInstaller(release.version, installer));
       const saved = await setReleasePortable(release.version, portable);
       setAutoUpdate(true);
       onSaved(saved, `Instalador (${formatSize(installer.size)}) e ShmupX Portable (${formatSize(portable.size)}) da versão ${saved.version} publicados.`);
@@ -230,7 +253,7 @@ export default function ReleaseEditor({ release, suggestedVersion, scripts, onCl
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -240,6 +263,7 @@ export default function ReleaseEditor({ release, suggestedVersion, scripts, onCl
     event.preventDefault();
     const invalid = problem();
     if (invalid) return setError(invalid);
+    cancelAutosave();
     void run(async () => {
       const saved = await saveRelease(version.trim(), input());
       onSaved(saved, `Rascunho da versão ${saved.version} salvo.`);
@@ -249,6 +273,7 @@ export default function ReleaseEditor({ release, suggestedVersion, scripts, onCl
   function onSchedule() {
     const invalid = problem();
     if (invalid) return setError(invalid);
+    cancelAutosave();
     void run(async () => {
       // Grava o texto atual antes de agendar: o aviso sai exatamente com o que está na tela.
       await saveRelease(version.trim(), input());

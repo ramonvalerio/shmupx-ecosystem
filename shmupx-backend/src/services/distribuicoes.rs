@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::error::AppError;
-use crate::firestore::valor::{data, inteiro, ler_data, ler_inteiro, ler_texto, texto};
+use crate::firestore::valor::{booleano, data, filtro, inteiro, ler_data, ler_inteiro, ler_texto, texto};
 use crate::firestore::{Campos, Firestore};
 use crate::services::gameplays::{id_valido, FICHAS_INICIAIS};
 
@@ -213,14 +213,24 @@ pub async fn listar(fs: &Firestore) -> Result<Vec<Distribuicao>, AppError> {
 
 /// Cancela uma distribuição ainda não creditada.
 pub async fn cancelar(fs: &Firestore, id: &str) -> Result<Distribuicao, AppError> {
-    let atual = obter(fs, id).await?;
-    if atual.status != "scheduled" {
-        return Err(AppError::conflict("só dá para cancelar uma distribuição ainda agendada"));
+    obter(fs, id).await?;
+    let tx = fs.iniciar_transacao().await?;
+    let resultado: Result<(), AppError> = async {
+        let campos = fs.ler(&caminho(id), &tx).await?.ok_or_else(|| AppError::not_found("distribuição não encontrada"))?;
+        if ler_texto(&campos, "status").as_deref().unwrap_or("scheduled") != "scheduled" {
+            return Err(AppError::conflict("só dá para cancelar uma distribuição ainda agendada"));
+        }
+        let escrita = json!({
+            "update": { "name": fs.nome(&caminho(id)), "fields": { "status": texto("cancelled"), "updatedAt": data(Utc::now()) } },
+            "updateMask": { "fieldPaths": ["status", "updatedAt"] },
+        });
+        fs.confirmar(&tx, vec![escrita]).await
     }
-    let mut campos = Campos::new();
-    campos.insert("status".into(), texto("cancelled"));
-    campos.insert("updatedAt".into(), data(Utc::now()));
-    fs.gravar(&caminho(id), campos, &["status", "updatedAt"]).await?;
+    .await;
+    if resultado.is_err() {
+        fs.desfazer(&tx).await;
+    }
+    resultado?;
     obter(fs, id).await
 }
 
@@ -272,7 +282,7 @@ async fn todos_os_jogadores(fs: &Firestore) -> Result<Vec<String>, AppError> {
     let banidos: std::collections::HashSet<String> = fs
         .consultar(json!({
             "from": [{ "collectionId": "moderation" }],
-            "where": { "fieldFilter": { "field": { "fieldPath": "banned" }, "op": "EQUAL", "value": { "booleanValue": true } } },
+            "where": filtro("banned", "EQUAL", booleano(true)),
         }))
         .await?
         .into_iter()
@@ -422,7 +432,7 @@ pub async fn processar_vencidas(fs: &Firestore) -> Result<usize, AppError> {
     let pendentes = fs
         .consultar(json!({
             "from": [{ "collectionId": COLECAO }],
-            "where": { "fieldFilter": { "field": { "fieldPath": "status" }, "op": "IN", "value": { "arrayValue": { "values": [texto("scheduled"), texto("running")] } } } },
+            "where": filtro("status", "IN", json!({ "arrayValue": { "values": [texto("scheduled"), texto("running")] } })),
         }))
         .await?;
     let mut feitas = 0;
@@ -432,8 +442,10 @@ pub async fn processar_vencidas(fs: &Firestore) -> Result<usize, AppError> {
             _ => ler_data(&campos, "claimedAt").is_none_or(|q| q < agora - Duration::minutes(TRAVADA_APOS_MINUTOS)),
         };
         if vencida {
-            executar(fs, &id).await?;
-            feitas += 1;
+            match executar(fs, &id).await {
+                Ok(()) => feitas += 1,
+                Err(e) => eprintln!("fichas: distribuição {id}: {e:?}"),
+            }
         }
     }
     Ok(feitas)

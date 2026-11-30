@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
 use crate::error::AppError;
-use crate::firestore::valor::{ler_booleano, ler_data, ler_inteiro, ler_mapa, ler_texto};
+use crate::firestore::valor::{ler_booleano, ler_data, ler_inteiro, ler_mapa, ler_texto, texto_igual};
 use crate::firestore::{Campos, Firestore};
 use crate::services::placar;
 
@@ -114,11 +114,10 @@ fn registro(id: String, campos: &Campos) -> Option<Registro> {
 /// Deixa no banco só os recordes do jogador `uid` no jogo `jogo` e diz se a run `run_id` ficou
 /// (é recorde de alguma tabela). Uma falha ao apagar só vai para o log: o envio já valeu.
 pub async fn manter_so_os_recordes(fs: &Firestore, uid: &str, jogo: &str, run_id: &str) -> Result<bool, AppError> {
-    let igual = |campo: &str, valor: &str| json!({ "fieldFilter": { "field": { "fieldPath": campo }, "op": "EQUAL", "value": { "stringValue": valor } } });
     let campos_lidos: Vec<Value> = ["status", "mode", "gameVersion", "eventId", "result"].iter().map(|c| json!({ "fieldPath": c })).collect();
     let consulta = json!({
         "from": [{ "collectionId": "gameplays" }],
-        "where": { "compositeFilter": { "op": "AND", "filters": [igual("ownerId", uid), igual("gameId", jogo)] } },
+        "where": { "compositeFilter": { "op": "AND", "filters": [texto_igual("ownerId", uid), texto_igual("gameId", jogo)] } },
         "select": { "fields": campos_lidos },
         "limit": MAX_LIDAS,
     });

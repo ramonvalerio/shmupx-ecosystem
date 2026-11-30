@@ -6,7 +6,8 @@ import { IconAlert, IconCheck, IconClose, IconCoins, IconRefresh, IconSearch, Ic
 import Switch from "../../components/ui/Switch";
 import CopyButton from "../../components/ui/CopyButton";
 import { moderateUser, resolveReport, type AdminUser, type ChatReport, type UserModeration, type UserStatus } from "../../lib/backend";
-import { formatDate, formatDuration, isModerated, matchesUser, REPORT_REASON_LABEL, REPORT_STATUS_LABEL, STATUS_DOT, STATUS_LABEL, timeAgo, userName } from "./options";
+import { formatDateTime, errorMessage } from "../../lib/format";
+import { formatDuration, isModerated, matchesUser, REPORT_REASON_LABEL, REPORT_STATUS_LABEL, STATUS_DOT, STATUS_LABEL, timeAgo, userName } from "./options";
 
 type Filter = "all" | "connected" | "away" | "offline" | "moderated" | "reported";
 
@@ -40,6 +41,7 @@ export default function UsersView({ users, loading, error, updatedAt, onReload, 
   const [filter, setFilter] = useState<Filter>("all");
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -91,7 +93,15 @@ export default function UsersView({ users, loading, error, updatedAt, onReload, 
         </div>
 
         {tab === "reports" ? (
-          <ReportsTable reports={reports} users={users} selectedUid={selectedUid} onOpenUser={setSelectedUid} onChanged={onReportChanged} onError={setNotice} />
+          <>
+            {reportError && (
+              <p role="alert" className="mx-8 mb-4 flex gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                <IconAlert className="mt-0.5 flex-shrink-0" />
+                {reportError}
+              </p>
+            )}
+            <ReportsTable reports={reports} users={users} selectedUid={selectedUid} onOpenUser={setSelectedUid} onChanged={(report) => { setReportError(null); onReportChanged(report); }} onError={setReportError} />
+          </>
         ) : (<>
         <div className="mx-8 mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
           <Stat label="Cadastrados" value={users.length} />
@@ -177,8 +187,8 @@ export default function UsersView({ users, loading, error, updatedAt, onReload, 
                     <td className="px-4 py-2.5 text-xs text-zinc-400" title={user.last_seen_at ? new Date(user.last_seen_at).toLocaleString("pt-BR") : undefined}>
                       {user.status === "offline" ? timeAgo(user.last_seen_at, now) : <span className="text-emerald-300">agora</span>}
                     </td>
-                    <td className="px-4 py-2.5 text-xs whitespace-nowrap text-zinc-400 tabular-nums">{formatDate(user.created_at)}</td>
-                    <td className="px-4 py-2.5 text-xs whitespace-nowrap text-zinc-400 tabular-nums">{formatDate(user.updated_at)}</td>
+                    <td className="px-4 py-2.5 text-xs whitespace-nowrap text-zinc-400 tabular-nums">{formatDateTime(user.created_at)}</td>
+                    <td className="px-4 py-2.5 text-xs whitespace-nowrap text-zinc-400 tabular-nums">{formatDateTime(user.updated_at)}</td>
                     <td className="px-4 py-2.5"><ModerationBadges moderation={user.moderation} reportsOpen={user.reports_open} /></td>
                   </tr>
                 ))}
@@ -272,11 +282,12 @@ function UserPanel({ user, now, reports, onReportChanged, onClose, onSendCoins, 
   onSendCoins: () => void;
   onSaved: (moderation: UserModeration, message: string) => void;
 }) {
-  const [draft, setDraft] = useState(() => ({ ...user.moderation }));
+  const [edits, setEdits] = useState<Partial<Record<"banned" | "muted" | "disabled" | "chat_hidden", boolean>>>({});
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const current = user.moderation;
+  const draft = { ...current, ...edits };
   const changed = (["banned", "muted", "disabled", "chat_hidden"] as const).filter((k) => draft[k] !== current[k]);
   const locked = user.is_admin;
 
@@ -292,7 +303,6 @@ function UserPanel({ user, now, reports, onReportChanged, onClose, onSendCoins, 
     try {
       const input = Object.fromEntries(changed.map((k) => [k, draft[k]]));
       const saved = await moderateUser(user.uid, { ...input, note: note.trim() || undefined });
-      setDraft({ ...saved });
       setNote("");
       // Alguma punição foi aplicada: as denúncias abertas contra ele contam como resolvidas.
       const punished = changed.some((k) => saved[k]);
@@ -300,20 +310,21 @@ function UserPanel({ user, now, reports, onReportChanged, onClose, onSendCoins, 
       const resolved = await Promise.all(open.map((r) => resolveReport(r.id, "actioned").catch(() => null)));
       resolved.forEach((r) => r && onReportChanged(r));
       onSaved(saved, `Moderação de ${userName(user)} salva.${resolved.filter(Boolean).length ? ` ${resolved.filter(Boolean).length} denúncia(s) marcada(s) como resolvida(s).` : ""}`);
+      setEdits({});
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
   }
 
-  const set = (key: "banned" | "muted" | "disabled" | "chat_hidden") => (value: boolean) => setDraft((d) => ({ ...d, [key]: value }));
+  const set = (key: "banned" | "muted" | "disabled" | "chat_hidden") => (value: boolean) => setEdits((e) => ({ ...e, [key]: value }));
   const facts: [string, ReactNode][] = [
     ["E-mail", user.email ?? "—"],
     ["Nick", user.handle ? `@${user.handle}` : "—"],
     ["Fichas", user.balance == null ? "50 (ainda sem carteira)" : user.balance.toLocaleString("pt-BR")],
-    ["Cadastro", formatDate(user.created_at)],
-    ["Atualizado", formatDate(user.updated_at)],
+    ["Cadastro", formatDateTime(user.created_at)],
+    ["Atualizado", formatDateTime(user.updated_at)],
     ["Tempo conectado", formatDuration(user.connected_seconds)],
     ["Último acesso", user.status === "offline" ? timeAgo(user.last_seen_at, now) : "agora"],
     ["Versão do Client", user.client_version ?? "—"],
@@ -384,7 +395,7 @@ function UserPanel({ user, now, reports, onReportChanged, onClose, onSendCoins, 
           ) : (
             <p className="min-w-0 flex-1 text-xs text-zinc-500">{changed.length ? `${changed.length} mudança(s) para salvar` : "Sem mudanças"}</p>
           )}
-          <Button variant="ghost" size="sm" disabled={!changed.length || saving} onClick={() => setDraft({ ...current })}>Desfazer</Button>
+          <Button variant="ghost" size="sm" disabled={!changed.length || saving} onClick={() => setEdits({})}>Desfazer</Button>
           <Button variant={draft.banned && !current.banned ? "danger" : "success"} size="sm" loading={saving} disabled={!changed.length} onClick={() => void save()}>
             {draft.banned && !current.banned ? "Banir jogador" : "Salvar moderação"}
           </Button>
@@ -408,7 +419,7 @@ function ReportCard({ report, now, onChanged }: { report: ChatReport; now: numbe
     try {
       onChanged(await resolveReport(report.id, status));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -463,7 +474,7 @@ function ReportsTable({ reports, users, selectedUid, onOpenUser, onChanged, onEr
     try {
       onChanged(await resolveReport(report.id, status));
     } catch (e) {
-      onError(e instanceof Error ? e.message : String(e));
+      onError(errorMessage(e));
     } finally {
       setBusyId(null);
     }
@@ -505,7 +516,7 @@ function ReportsTable({ reports, users, selectedUid, onOpenUser, onChanged, onEr
               {visible.map((report) => (
                 <tr key={report.id} onClick={() => onOpenUser(report.author_id)}
                   className={`cursor-pointer align-top transition-colors hover:bg-white/[0.03] ${selectedUid === report.author_id ? "bg-white/[0.05]" : ""}`}>
-                  <td className="px-4 py-3 text-xs whitespace-nowrap text-zinc-400 tabular-nums">{report.created_at ? new Date(report.created_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—"}</td>
+                  <td className="px-4 py-3 text-xs whitespace-nowrap text-zinc-400 tabular-nums">{formatDateTime(report.created_at)}</td>
                   <td className="px-4 py-3 text-zinc-100">{nameOf(report)}</td>
                   <td className="max-w-80 px-4 py-3 text-zinc-300">
                     <span className="line-clamp-2 break-words">“{report.text}”</span>

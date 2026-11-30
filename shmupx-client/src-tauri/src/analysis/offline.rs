@@ -166,6 +166,7 @@ fn sem_prefixo_estendido(caminho: PathBuf) -> PathBuf {
 async fn bounded_read(
     mut reader: impl AsyncRead + Unpin,
     limit: usize,
+    truncar: bool,
 ) -> std::io::Result<Vec<u8>> {
     let mut output = Vec::new();
     let mut buffer = [0; 8192];
@@ -179,7 +180,7 @@ async fn bounded_read(
         output.extend_from_slice(&buffer[..keep]);
         exceeded |= keep < count;
     }
-    if exceeded {
+    if exceeded && !truncar {
         return Err(std::io::Error::other("saída do validador excedeu o limite"));
     }
     Ok(output)
@@ -250,7 +251,7 @@ pub async fn analisar_run(
     #[cfg(windows)]
     // Sem janela e com prioridade abaixo do normal: a análise pode rodar enquanto o jogador já
     // está em outra run, e não deve roubar CPU do jogo nem da gravação.
-    command.creation_flags(0x08000000 | 0x00004000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+    command.creation_flags(crate::util::SEM_JANELA | crate::util::ABAIXO_DO_NORMAL);
     let mut child = command
         .spawn()
         .map_err(|e| format!("não foi possível iniciar o motor de validação: {e}"))?;
@@ -259,8 +260,8 @@ pub async fn analisar_run(
     let process = async {
         tokio::try_join!(
             child.wait(),
-            bounded_read(stdout, 1_048_576),
-            bounded_read(stderr, 65_536)
+            bounded_read(stdout, 1_048_576, false),
+            bounded_read(stderr, 65_536, true)
         )
     };
     let (status, stdout, stderr) =
@@ -357,7 +358,8 @@ mod tests {
     }
     #[tokio::test]
     async fn bounds_output() {
-        assert_eq!(bounded_read(&b"abc"[..], 3).await.unwrap(), b"abc");
-        assert!(bounded_read(&b"abcd"[..], 3).await.is_err());
+        assert_eq!(bounded_read(&b"abc"[..], 3, false).await.unwrap(), b"abc");
+        assert!(bounded_read(&b"abcd"[..], 3, false).await.is_err());
+        assert_eq!(bounded_read(&b"abcd"[..], 3, true).await.unwrap(), b"abc");
     }
 }

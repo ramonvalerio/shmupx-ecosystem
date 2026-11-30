@@ -14,7 +14,7 @@ export async function preparePlayerCard(fallbackName: string): Promise<boolean> 
     const mine = readMyPublicProfile();
     const name = (mine?.handle || fallbackName || "").trim();
     if (!name) return false;
-    const avatar = await loadImage(await avatarSource(mine?.avatar || DEFAULT_AVATAR));
+    const avatar = await loadAvatar(mine?.avatar || DEFAULT_AVATAR);
     await document.fonts.load('84px "Share Tech"');
 
     const AVATAR = 176, GAP = 30, FONT = 84;
@@ -55,6 +55,16 @@ export async function preparePlayerCard(fallbackName: string): Promise<boolean> 
 /** Avatar de outro site (Google etc.): o Rust baixa e devolve como data: URL, para o canvas poder exportar. */
 async function avatarSource(url: string): Promise<string> {
   return /^https?:\/\//.test(url) ? invoke<string>("imagem_como_data_url", { url }) : url;
+}
+
+async function loadAvatar(url: string): Promise<HTMLImageElement> {
+  try {
+    return await loadImage(await avatarSource(url));
+  } catch (error) {
+    if (url === DEFAULT_AVATAR) throw error;
+    console.warn("avatar do cartão não carregou, usando o padrão:", error);
+    return loadImage(DEFAULT_AVATAR);
+  }
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {

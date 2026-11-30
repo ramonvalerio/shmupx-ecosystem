@@ -38,6 +38,8 @@ if (-not ($ReusarMotor -and (Test-Path "$motor\shmupx-validator.exe"))) {
 }
 
 if (Test-Path $saida) { Remove-Item -Recurse -Force $saida }
+trap { if ($montando) { Remove-Item -Recurse -Force $saida -ErrorAction SilentlyContinue }; break }
+$montando = $true
 New-Item -ItemType Directory -Force "$saida\games", "$saida\ffmpeg" | Out-Null
 Copy-Item -Recurse $motor "$saida\validator"
 

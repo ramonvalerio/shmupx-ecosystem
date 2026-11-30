@@ -15,9 +15,25 @@ use crate::segredos_aws::{cabecalhos_assinados, regiao_do_ambiente, SessaoAws};
 use crate::services::versoes::Versao;
 use crate::services::notificacoes::{textos_da_versao, Destinatario};
 
+pub mod fila;
+
 const CAMINHO_ENVIO: &str = "/v2/email/outbound-emails";
 /// Tentativas por destinatário quando o SES limita a taxa (HTTP 429) ou falha temporariamente.
 const TENTATIVAS: u32 = 4;
+const FALHAS_SEGUIDAS: usize = 5;
+
+#[derive(Debug)]
+pub struct FalhaNoEnvio {
+    pub erro: String,
+    pub enviados: usize,
+    pub falhas: usize,
+}
+
+impl std::fmt::Display for FalhaNoEnvio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({} enviados, {} falhas)", self.erro, self.enviados, self.falhas)
+    }
+}
 
 pub struct Ses {
     http: reqwest::Client,
@@ -40,33 +56,43 @@ impl Ses {
     }
 
     /// Envia a todos; devolve quantos foram aceitos pelo SES.
-    pub async fn enviar(&self, destinatarios: &[String], assunto: &str, html: &str, texto: &str) -> Result<usize, String> {
-        let mut enviados = 0;
-        for para in destinatarios {
-            let corpo = corpo_do_envio(&self.remetente, para, assunto, html, texto, None);
-            self.enviar_um(&corpo)
-                .await
-                .map_err(|e| format!("{e} ({enviados} enviados antes da falha)"))?;
-            enviados += 1;
-        }
-        Ok(enviados)
+    pub async fn enviar(&self, destinatarios: &[String], assunto: &str, html: &str, texto: &str) -> Result<usize, FalhaNoEnvio> {
+        let corpos = destinatarios.iter().map(|para| corpo_do_envio(&self.remetente, para, assunto, html, texto, None));
+        self.enviar_todos(corpos).await
     }
 
-    /// Aviso de versão: cada jogador recebe o próprio link "parar de receber" no rodapé e nos
-    /// cabeçalhos `List-Unsubscribe` (botão de descadastro do Gmail/Outlook). Devolve quantos
-    /// foram aceitos pelo SES.
-    pub async fn enviar_aviso_de_versao(&self, destinatarios: &[Destinatario], versao: &Versao) -> Result<usize, String> {
-        let mut enviados = 0;
-        for d in destinatarios {
-            let link = link_de_descadastro(&d.uid, &d.token);
-            let (assunto, html, texto) = mensagem_da_versao(versao, &link);
-            let corpo = corpo_do_envio(&self.remetente, &d.email, &assunto, &html, &texto, Some(&link));
-            self.enviar_um(&corpo)
-                .await
-                .map_err(|e| format!("{e} ({enviados} enviados antes da falha)"))?;
-            enviados += 1;
+    /// Aviso de versão a um jogador, com o próprio link "parar de receber" no rodapé e nos
+    /// cabeçalhos `List-Unsubscribe` (botão de descadastro do Gmail/Outlook).
+    pub async fn enviar_aviso_de_versao(&self, d: &Destinatario, versao: &Versao) -> Result<(), String> {
+        let link = link_de_descadastro(&d.uid, &d.token);
+        let (assunto, html, texto) = mensagem_da_versao(versao, &link);
+        self.enviar_um(&corpo_do_envio(&self.remetente, &d.email, &assunto, &html, &texto, Some(&link))).await
+    }
+
+    async fn enviar_todos(&self, corpos: impl Iterator<Item = String>) -> Result<usize, FalhaNoEnvio> {
+        let (mut enviados, mut falhas, mut seguidas) = (0, 0, 0);
+        let mut primeira: Option<String> = None;
+        for corpo in corpos {
+            match self.enviar_um(&corpo).await {
+                Ok(()) => {
+                    enviados += 1;
+                    seguidas = 0;
+                }
+                Err(e) => {
+                    eprintln!("email: falha num destinatário: {e}");
+                    falhas += 1;
+                    seguidas += 1;
+                    primeira.get_or_insert(e);
+                    if seguidas >= FALHAS_SEGUIDAS {
+                        break;
+                    }
+                }
+            }
         }
-        Ok(enviados)
+        match primeira {
+            None => Ok(enviados),
+            Some(erro) => Err(FalhaNoEnvio { erro, enviados, falhas }),
+        }
     }
 
     async fn enviar_um(&self, corpo: &str) -> Result<(), String> {
@@ -90,7 +116,17 @@ impl Ses {
             for (nome, valor) in cabecalhos {
                 req = req.header(nome, valor);
             }
-            let resposta = req.send().await.map_err(|e| format!("falha de rede com o SES: {e}"))?;
+            let resposta = match req.send().await {
+                Ok(r) => r,
+                Err(e) if e.is_connect() && tentativa < TENTATIVAS => {
+                    eprintln!("email: falha de rede com o SES (tentativa {tentativa}): {e}");
+                    tokio::time::sleep(espera).await;
+                    espera *= 2;
+                    tentativa += 1;
+                    continue;
+                }
+                Err(e) => return Err(format!("falha de rede com o SES: {e}")),
+            };
             let status = resposta.status();
             if status.is_success() {
                 return Ok(());

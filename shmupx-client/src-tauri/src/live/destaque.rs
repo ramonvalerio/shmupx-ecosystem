@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use super::{ytdlp, LiveState};
+use super::{ytdlp, LiveDaRun, LiveState};
 use crate::capture::ffmpeg;
 use crate::session::SessionState;
 
@@ -24,7 +24,7 @@ pub const EVENTO: &str = "run://destaque";
 const PARTE: u64 = 32 * 256 * 1024;
 const TENTATIVAS: u32 = 6;
 /// Quanto esperar a live terminar antes de desistir.
-const ESPERA_DA_LIVE: Duration = Duration::from_secs(10 * 60);
+const ESPERA_DA_LIVE: Duration = Duration::from_secs(super::LIMITE.as_secs() + 5 * 60);
 
 /// Destaque aberto pelo backend no envio do resultado (`POST /api/runs`).
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -46,10 +46,16 @@ struct Andamento {
 }
 
 /// A live da run já terminou e o vídeo dela está guardado (ou não houve live).
-async fn esperar_a_live(app: &AppHandle) {
+async fn esperar_a_live(app: &AppHandle, run_id: &str) -> Option<LiveDaRun> {
     let live = app.state::<LiveState>().inner().clone();
     let inicio = tokio::time::Instant::now();
-    while live.ativa() && inicio.elapsed() < ESPERA_DA_LIVE {
+    loop {
+        if let Some(guardada) = live.tomar_live(run_id) {
+            return Some(guardada);
+        }
+        if !live.ativa() || inicio.elapsed() >= ESPERA_DA_LIVE {
+            return live.tomar_live(run_id);
+        }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
@@ -58,8 +64,7 @@ async fn esperar_a_live(app: &AppHandle) {
 pub fn descartar(app: &AppHandle, run_id: &str) {
     let (app, run_id) = (app.clone(), run_id.to_string());
     tauri::async_runtime::spawn(async move {
-        esperar_a_live(&app).await;
-        let _ = app.state::<LiveState>().tomar_live(&run_id);
+        let _ = esperar_a_live(&app, &run_id).await;
     });
 }
 
@@ -78,8 +83,7 @@ pub fn enviar(app: &AppHandle, jogo_id: &str, run_id: &str, destaque: Destaque) 
         let avisar = |status, video_url: Option<String>, progresso: Option<f64>| {
             let _ = app.emit(EVENTO, Andamento { jogo_id: jogo_id.clone(), run_id: run_id.clone(), posicao: destaque.posicao, status, video_url, progresso });
         };
-        esperar_a_live(&app).await;
-        let Some(live) = app.state::<LiveState>().tomar_live(&run_id) else {
+        let Some(live) = esperar_a_live(&app, &run_id).await else {
             log::warn!("destaque: run {run_id} sem live registrada neste PC");
             avisar("failed", None, None);
             return;
@@ -133,7 +137,7 @@ async fn cortar_espera(video: &Path, corte_s: f64, fim_s: Option<f64>) -> Option
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
     #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd.creation_flags(crate::util::SEM_JANELA);
     let ok = matches!(tokio::time::timeout(Duration::from_secs(300), cmd.status()).await, Ok(Ok(s)) if s.success());
     if ok && saida.is_file() {
         Some(saida)
@@ -191,12 +195,18 @@ async fn enviar_arquivo(url: &str, arquivo: &Path, progresso: impl Fn(f64)) -> R
             .send()
             .await;
         let erro = match resposta {
-            Ok(r) if r.status().as_u16() == 308 => {
-                enviado = recebido_ate(&r).unwrap_or(enviado + tamanho);
-                falhas = 0;
-                progresso(enviado as f64 / total as f64);
-                continue;
-            }
+            Ok(r) if r.status().as_u16() == 308 => match recebido_ate(&r) {
+                Some(ate) if ate > enviado => {
+                    enviado = ate;
+                    falhas = 0;
+                    progresso(enviado as f64 / total as f64);
+                    continue;
+                }
+                ate => {
+                    enviado = ate.unwrap_or(0);
+                    "o YouTube não guardou a parte enviada".to_string()
+                }
+            },
             Ok(r) if r.status().is_success() => {
                 let video: serde_json::Value = r.json().await.map_err(|e| format!("resposta do YouTube inesperada: {e}"))?;
                 return video["id"].as_str().map(str::to_string).ok_or_else(|| "o YouTube não devolveu o id do vídeo".to_string());

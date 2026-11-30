@@ -48,7 +48,7 @@ fn espaco_do_disco(pasta: &Path) -> (Option<u64>, Option<u64>) {
     discos
         .list()
         .iter()
-        .filter(|d| caminho.starts_with(&d.mount_point().to_string_lossy().to_lowercase()))
+        .filter(|d| Path::new(&caminho).starts_with(d.mount_point().to_string_lossy().to_lowercase()))
         .max_by_key(|d| d.mount_point().as_os_str().len())
         .map(|d| (Some(d.available_space()), Some(d.total_space())))
         .unwrap_or((None, None))
@@ -123,22 +123,27 @@ fn pasta_padrao(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Destino atual (a escolha do jogador, se disponível; senão a pasta padrão).
 pub fn atual(app: &AppHandle) -> Result<Destino, String> {
+    let (gravar, pasta, padrao, indisponivel) = resolver(app)?;
+    Ok(destino(gravar, pasta, padrao, indisponivel))
+}
+
+fn resolver(app: &AppHandle) -> Result<(bool, String, bool, Option<String>), String> {
     let padrao = pasta_padrao(app)?;
     std::fs::create_dir_all(&padrao).map_err(|e| e.to_string())?;
     let config = ler_config(app);
     if let Some(escolhida) = config.pasta {
         let caminho = PathBuf::from(&escolhida);
         if caminho.is_absolute() && gravavel(&caminho) {
-            return Ok(destino(config.gravar, escolhida, false, None));
+            return Ok((config.gravar, escolhida, false, None));
         }
-        return Ok(destino(config.gravar, padrao.to_string_lossy().into_owned(), true, Some(escolhida)));
+        return Ok((config.gravar, padrao.to_string_lossy().into_owned(), true, Some(escolhida)));
     }
-    Ok(destino(config.gravar, padrao.to_string_lossy().into_owned(), true, None))
+    Ok((config.gravar, padrao.to_string_lossy().into_owned(), true, None))
 }
 
 /// Pasta onde a próxima run grava o vídeo.
 pub fn pasta_das_gravacoes(app: &AppHandle) -> Result<PathBuf, String> {
-    let pasta = PathBuf::from(atual(app)?.pasta);
+    let pasta = PathBuf::from(resolver(app)?.1);
     std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
     Ok(pasta)
 }

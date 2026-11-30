@@ -25,6 +25,7 @@ export function useGameStats(uid: string | undefined, gameId: string): GameStats
   const [fromGameplays, setFromGameplays] = useState<GameStats | null>(null);
   useEffect(() => {
     if (!uid) { setTotals(null); return; }
+    setTotals(undefined);
     return onSnapshot(
       doc(db, "playerStats", `${uid}_${gameId}`),
       (snapshot) => {

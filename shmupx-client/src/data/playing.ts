@@ -1,5 +1,6 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { deleteField, getDoc, setDoc } from "firebase/firestore";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { deleteField, runTransaction, setDoc } from "firebase/firestore";
+import { db } from "../auth/firebase";
 import { remoteRef, type RemoteState } from "./remoteLaunch";
 
 /**
@@ -32,9 +33,12 @@ const MISTER_HANDOFF_MS = 5 * 60_000;
 
 /** O registro ainda vale (quem abriu não sumiu). */
 export function playingActive(playing: PlayingNow | undefined | null, now = Date.now()): playing is PlayingNow {
-  if (!playing?.gameId) return false;
+  return Boolean(playing?.gameId) && now < playingExpiresAt(playing!);
+}
+
+function playingExpiresAt(playing: PlayingNow): number {
   const limit = playing.platform === "mister" && playing.device !== "mister" ? MISTER_HANDOFF_MS : PC_STALE_MS;
-  return now - Math.max(playing.beatAt, playing.startedAt) < limit;
+  return Math.max(playing.beatAt, playing.startedAt) + limit;
 }
 
 /**
@@ -53,10 +57,15 @@ export async function publishPlaying(uid: string, playing: PlayingNow | null) {
   await setDoc(remoteRef(uid), { playing: playing ?? deleteField() }, { mergeFields: ["playing"] });
 }
 
-/** Apaga o registro só se ele ainda for o deste jogo e deste aparelho (outro pode ter aberto depois). */
-export async function releasePlaying(uid: string, gameId: string, device: PlayingNow["device"]) {
-  const current = ((await getDoc(remoteRef(uid))).data() as RemoteState | undefined)?.playing;
-  if (current && current.gameId === gameId && current.device === device) await publishPlaying(uid, null);
+/** Apaga o registro só se ele ainda for o deste jogo, deste aparelho e desta abertura (outro pode ter aberto depois). */
+export async function releasePlaying(uid: string, gameId: string, device: PlayingNow["device"], startedAt: number) {
+  const ref = remoteRef(uid);
+  await runTransaction(db, async (transaction) => {
+    const current = ((await transaction.get(ref)).data() as RemoteState | undefined)?.playing;
+    if (current && current.gameId === gameId && current.device === device && current.startedAt === startedAt) {
+      transaction.set(ref, { playing: deleteField() }, { mergeFields: ["playing"] });
+    }
+  });
 }
 
 /** Libera a conta de qualquer jogo (PARAR JOGO de um jogo aberto em outro aparelho, ou registro velho). */
@@ -79,7 +88,7 @@ export function usePlayingClaim(uid: string | null, entry: Omit<PlayingNow, "sta
     const timer = window.setInterval(beat, PLAYING_BEAT_MS);
     return () => {
       window.clearInterval(timer);
-      releasePlaying(uid, claim.gameId, claim.device).catch((error) => console.warn("jogo aberto: falha ao liberar a conta:", error));
+      releasePlaying(uid, claim.gameId, claim.device, startedAt).catch((error) => console.warn("jogo aberto: falha ao liberar a conta:", error));
     };
   }, [uid, key]);
 }
@@ -87,6 +96,7 @@ export function usePlayingClaim(uid: string | null, entry: Omit<PlayingNow, "sta
 // Último `playing` lido da conta, para quem abre jogos sem ter o uid à mão (ex.: useGameLauncher).
 let current: PlayingNow | null = null;
 const listeners = new Set<() => void>();
+const subscribeListeners = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 export function setAccountPlaying(playing: PlayingNow | undefined | null) {
   const next = playing ?? null;
   if (JSON.stringify(next) === JSON.stringify(current)) return;
@@ -97,8 +107,15 @@ export function getAccountPlaying(now = Date.now()): PlayingNow | null {
   return playingActive(current, now) ? current : null;
 }
 export function useAccountPlaying(): PlayingNow | null {
-  const value = useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener); }, () => current);
-  return playingActive(value) ? value : null;
+  const value = useSyncExternalStore(subscribeListeners, () => current);
+  const [, setExpired] = useState(0);
+  const active = playingActive(value);
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(() => setExpired((n) => n + 1), Math.max(0, playingExpiresAt(value) - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [value, active]);
+  return active ? value : null;
 }
 
 /** Onde está o jogo aberto, para as mensagens (ex.: "Ketsui · MiSTer · pelo celular"). */
@@ -112,11 +129,12 @@ export function playingWhere(playing: PlayingNow): { platform: string; device: s
 /** Jogo aberto pelo próprio Client no MiSTer (o launcher avisa o App, que declara na conta). */
 let misterFromClient: { gameId: string; title: string; kind: "training" | "ranked" } | null = null;
 const misterListeners = new Set<() => void>();
+const subscribeMisterListeners = (listener: () => void) => { misterListeners.add(listener); return () => { misterListeners.delete(listener); }; };
 export function setClientMisterGame(game: typeof misterFromClient) {
   misterFromClient = game;
   misterListeners.forEach((listener) => listener());
 }
 export const getClientMisterGame = () => misterFromClient;
 export function useClientMisterGame() {
-  return useSyncExternalStore((listener) => { misterListeners.add(listener); return () => misterListeners.delete(listener); }, () => misterFromClient);
+  return useSyncExternalStore(subscribeMisterListeners, () => misterFromClient);
 }

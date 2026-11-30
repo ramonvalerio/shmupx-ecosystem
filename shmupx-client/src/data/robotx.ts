@@ -47,7 +47,7 @@ function similarity(asked: Set<string>, candidate: string[]): number {
     else if ([...asked].some((a) => a.length >= 5 && word.length >= 5 && a.slice(0, 5) === word.slice(0, 5))) hits += 0.7;
   }
   // Média entre cobrir a pergunta cadastrada e cobrir o que o jogador perguntou.
-  return (hits / unique.size + hits / asked.size) / 2;
+  return (hits / unique.size + Math.min(1, hits / asked.size)) / 2;
 }
 
 const THRESHOLD = 0.34;

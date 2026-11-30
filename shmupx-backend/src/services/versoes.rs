@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::error::AppError;
 use crate::firestore::valor::{
@@ -350,12 +351,7 @@ const MASCARA_RASCUNHO: [&str; 9] = ["title", "features", "fixes", "rules", "scr
 /// Cria ou atualiza o rascunho. Versões já agendadas não mudam (o aviso já saiu com aquele texto).
 pub async fn salvar_rascunho(fs: &Firestore, versao: &str, entrada: VersaoEntrada) -> Result<Versao, AppError> {
     let entrada = validar(versao, entrada)?;
-    if let Some(campos) = fs.ler_documento(&format!("releases/{versao}")).await? {
-        let atual = ler_texto(&campos, "status").unwrap_or_else(|| "draft".into());
-        if atual != "draft" {
-            return Err(AppError::conflict("só rascunhos podem ser editados; crie uma nova versão"));
-        }
-    }
+    let caminho = format!("releases/{versao}");
     let mut campos = Campos::new();
     campos.insert("version".into(), texto(versao));
     campos.insert("title".into(), texto(&entrada.title));
@@ -366,7 +362,24 @@ pub async fn salvar_rascunho(fs: &Firestore, versao: &str, entrada: VersaoEntrad
     campos.insert("mandatory".into(), booleano(entrada.mandatory));
     campos.insert("status".into(), texto("draft"));
     campos.insert("updatedAt".into(), data(Utc::now()));
-    fs.gravar(&format!("releases/{versao}"), campos, &MASCARA_RASCUNHO).await?;
+    let tx = fs.iniciar_transacao().await?;
+    let resultado: Result<(), AppError> = async {
+        if let Some(atual) = fs.ler(&caminho, &tx).await? {
+            if ler_texto(&atual, "status").as_deref().unwrap_or("draft") != "draft" {
+                return Err(AppError::conflict("só rascunhos podem ser editados; crie uma nova versão"));
+            }
+        }
+        let escrita = json!({
+            "update": { "name": fs.nome(&caminho), "fields": campos },
+            "updateMask": { "fieldPaths": MASCARA_RASCUNHO },
+        });
+        fs.confirmar(&tx, vec![escrita]).await
+    }
+    .await;
+    if resultado.is_err() {
+        fs.desfazer(&tx).await;
+    }
+    resultado?;
     obter(fs, versao).await
 }
 
@@ -433,7 +446,16 @@ fn proximo_patch((maior, menor, patch): (u32, u32, u32)) -> String {
 /// maior já usada, para as alterações do Lab terem onde entrar.
 pub async fn rascunho_aberto(fs: &Firestore) -> Result<Versao, AppError> {
     let versoes = listar(fs).await?;
-    if let Some(rascunho) = versoes.iter().filter(|v| v.status == "draft").max_by_key(|v| ler_versao(&v.version)) {
+    let maior_ativa = versoes
+        .iter()
+        .filter(|v| v.status == "scheduled" || v.status == "released")
+        .filter_map(|v| ler_versao(&v.version))
+        .max();
+    if let Some(rascunho) = versoes
+        .iter()
+        .filter(|v| v.status == "draft" && ler_versao(&v.version) > maior_ativa)
+        .max_by_key(|v| ler_versao(&v.version))
+    {
         return Ok(rascunho.clone());
     }
     let base = versoes.iter().filter_map(|v| ler_versao(&v.version)).max().unwrap_or((0, 1, 0));
@@ -474,36 +496,57 @@ fn validar_mudanca(mudanca: &Mudanca) -> Result<(), AppError> {
 /// Registra no rascunho aberto o item de uma alteração do Lab (substitui o da mesma chave).
 pub async fn registrar_mudanca(fs: &Firestore, mudanca: Mudanca) -> Result<Versao, AppError> {
     validar_mudanca(&mudanca)?;
-    let rascunho = rascunho_aberto(fs).await?;
-    let mut itens: BTreeMap<String, ItemAuto> = rascunho.auto.into_iter().map(|i| (i.key.clone(), i)).collect();
-    match mudanca.text {
-        Some(texto) => {
-            itens.insert(mudanca.key.clone(), ItemAuto { key: mudanca.key, section: mudanca.section, text: texto.trim().to_string() });
-        }
-        None => {
-            itens.remove(&mudanca.key);
+    let mut tentativa = 0;
+    loop {
+        let rascunho = rascunho_aberto(fs).await?;
+        let aplicar = |atuais: Vec<ItemAuto>| {
+            let mut itens: BTreeMap<String, ItemAuto> = atuais.into_iter().map(|i| (i.key.clone(), i)).collect();
+            match &mudanca.text {
+                Some(texto) => {
+                    let item = ItemAuto { key: mudanca.key.clone(), section: mudanca.section.clone(), text: texto.trim().to_string() };
+                    itens.insert(mudanca.key.clone(), item);
+                }
+                None => {
+                    itens.remove(&mudanca.key);
+                }
+            }
+            itens.into_values().collect()
+        };
+        match alterar_itens_auto(fs, &rascunho.version, aplicar).await {
+            Ok(()) => return obter(fs, &rascunho.version).await,
+            Err(AppError::Conflict(_)) if tentativa < 3 => tentativa += 1,
+            Err(e) => return Err(e),
         }
     }
-    gravar_itens_auto(fs, &rascunho.version, &itens.into_values().collect::<Vec<_>>()).await?;
-    obter(fs, &rascunho.version).await
 }
 
 /// Retira um item automático do rascunho (o admin não quer aquela linha na versão).
 pub async fn remover_auto(fs: &Firestore, versao: &str, chave: &str) -> Result<Versao, AppError> {
-    let atual = obter(fs, versao).await?;
-    if atual.status != "draft" {
-        return Err(AppError::conflict("só rascunhos podem ser editados"));
-    }
-    let itens: Vec<ItemAuto> = atual.auto.into_iter().filter(|i| i.key != chave).collect();
-    gravar_itens_auto(fs, versao, &itens).await?;
+    obter(fs, versao).await?;
+    alterar_itens_auto(fs, versao, |itens| itens.into_iter().filter(|i| i.key != chave).collect()).await?;
     obter(fs, versao).await
 }
 
-async fn gravar_itens_auto(fs: &Firestore, versao: &str, itens: &[ItemAuto]) -> Result<(), AppError> {
-    let mut campos = Campos::new();
-    campos.insert("auto".into(), gravar_auto(itens));
-    campos.insert("updatedAt".into(), data(Utc::now()));
-    fs.gravar(&format!("releases/{versao}"), campos, &["auto", "updatedAt"]).await
+async fn alterar_itens_auto(fs: &Firestore, versao: &str, alterar: impl FnOnce(Vec<ItemAuto>) -> Vec<ItemAuto>) -> Result<(), AppError> {
+    let caminho = format!("releases/{versao}");
+    let tx = fs.iniciar_transacao().await?;
+    let resultado: Result<(), AppError> = async {
+        let campos = fs.ler(&caminho, &tx).await?.ok_or_else(|| AppError::not_found("versão não encontrada"))?;
+        if ler_texto(&campos, "status").as_deref().unwrap_or("draft") != "draft" {
+            return Err(AppError::conflict("só rascunhos podem ser editados"));
+        }
+        let itens = alterar(ler_auto(&campos));
+        let escrita = json!({
+            "update": { "name": fs.nome(&caminho), "fields": { "auto": gravar_auto(&itens), "updatedAt": data(Utc::now()) } },
+            "updateMask": { "fieldPaths": ["auto", "updatedAt"] },
+        });
+        fs.confirmar(&tx, vec![escrita]).await
+    }
+    .await;
+    if resultado.is_err() {
+        fs.desfazer(&tx).await;
+    }
+    resultado
 }
 
 /// Onde os instaladores ficam publicados (mesmo bucket e CloudFront do site).
@@ -710,13 +753,39 @@ pub struct SituacaoClient {
     pub next_release_at: Option<DateTime<Utc>>,
 }
 
-pub fn situacao(versoes: &[Versao], atual: Option<&str>) -> SituacaoClient {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Sistema {
+    Windows,
+    Linux,
+    Macos,
+}
+
+impl Sistema {
+    pub fn do_cabecalho(valor: Option<&str>) -> Self {
+        match valor.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("linux") => Sistema::Linux,
+            Some("macos") => Sistema::Macos,
+            _ => Sistema::Windows,
+        }
+    }
+
+    fn tem_pacote(self, versao: &Versao) -> bool {
+        match self {
+            Sistema::Windows => versao.installer.is_some(),
+            Sistema::Linux => !versao.linux_installers.is_empty(),
+            Sistema::Macos => false,
+        }
+    }
+}
+
+pub fn situacao(versoes: &[Versao], atual: Option<&str>, sistema: Sistema) -> SituacaoClient {
     // Client sem versão informada (anterior aos avisos) conta como 0.0.0.
     let atual = atual.and_then(ler_versao).unwrap_or((0, 0, 0));
     // Versões só de notas (sem instalador) não pedem atualização do Client.
     let liberadas: Vec<&Versao> = versoes.iter().filter(|v| v.status == "released" && !v.notes_only).collect();
     let latest = liberadas.iter().filter_map(|v| ler_versao(&v.version).map(|n| (n, *v))).max_by_key(|(n, _)| *n);
-    let update_required = liberadas.iter().any(|v| v.mandatory && ler_versao(&v.version).is_some_and(|n| n > atual));
+    let update_required =
+        liberadas.iter().any(|v| v.mandatory && sistema.tem_pacote(v) && ler_versao(&v.version).is_some_and(|n| n > atual));
     let proxima = versoes
         .iter()
         .filter(|v| v.status == "scheduled")
@@ -732,8 +801,8 @@ pub fn situacao(versoes: &[Versao], atual: Option<&str>) -> SituacaoClient {
 }
 
 /// Recusa a run se o Client está abaixo de uma versão obrigatória já liberada.
-pub async fn exigir_versao_em_dia(fs: &Firestore, atual: Option<&str>) -> Result<(), AppError> {
-    let situacao = situacao(&listar(fs).await?, atual);
+pub async fn exigir_versao_em_dia(fs: &Firestore, atual: Option<&str>, sistema: Sistema) -> Result<(), AppError> {
+    let situacao = situacao(&listar(fs).await?, atual, sistema);
     if situacao.update_required {
         return Err(AppError::conflict(format!(
             "atualize o ShmupX Client para a versão {} antes de jogar",
@@ -928,7 +997,7 @@ mod tests {
     #[test]
     fn versao_so_de_notas_nao_pede_atualizacao() {
         let notas = Versao { notes_only: true, ..versao("0.2.0", "released", true) };
-        let s = situacao(&[notas], Some("0.1.0"));
+        let s = situacao(&[notas], Some("0.1.0"), Sistema::Windows);
         assert!(!s.update_available && !s.update_required);
     }
 
@@ -936,20 +1005,43 @@ mod tests {
     fn situacao_do_client() {
         let versoes = vec![
             versao("0.2.0", "released", false),
-            versao("0.3.0", "released", true),
+            Versao { installer: Some(instalador()), ..versao("0.3.0", "released", true) },
             versao("0.4.0", "scheduled", true),
             versao("0.5.0", "draft", true),
             versao("0.9.0", "cancelled", true),
         ];
-        let antigo = situacao(&versoes, Some("0.1.0"));
+        let antigo = situacao(&versoes, Some("0.1.0"), Sistema::Windows);
         assert_eq!(antigo.latest.as_deref(), Some("0.3.0"));
         assert!(antigo.update_available && antigo.update_required);
         assert_eq!(antigo.next.as_deref(), Some("0.4.0"));
 
-        let em_dia = situacao(&versoes, Some("0.3.0"));
+        let em_dia = situacao(&versoes, Some("0.3.0"), Sistema::Windows);
         assert!(!em_dia.update_available && !em_dia.update_required, "agendada ainda não obriga");
 
-        assert!(situacao(&versoes, None).update_required, "Client sem versão conta como 0.0.0");
-        assert!(!situacao(&[versao("0.2.0", "released", false)], Some("0.1.0")).update_required);
+        assert!(situacao(&versoes, None, Sistema::Windows).update_required, "Client sem versão conta como 0.0.0");
+        assert!(!situacao(&[versao("0.2.0", "released", false)], Some("0.1.0"), Sistema::Windows).update_required);
+    }
+
+    #[test]
+    fn obrigatoria_so_vale_para_o_sistema_com_pacote() {
+        let so_windows = vec![Versao { installer: Some(instalador()), ..versao("0.3.0", "released", true) }];
+        assert!(situacao(&so_windows, Some("0.1.0"), Sistema::Windows).update_required);
+        assert!(!situacao(&so_windows, Some("0.1.0"), Sistema::Linux).update_required);
+        assert!(!situacao(&so_windows, Some("0.1.0"), Sistema::Macos).update_required);
+
+        let com_linux = vec![Versao {
+            installer: Some(instalador()),
+            linux_installers: [("deb".to_string(), instalador())].into_iter().collect(),
+            ..versao("0.3.0", "released", true)
+        }];
+        assert!(situacao(&com_linux, Some("0.1.0"), Sistema::Linux).update_required);
+    }
+
+    #[test]
+    fn sistema_sem_cabecalho_e_windows() {
+        assert_eq!(Sistema::do_cabecalho(None), Sistema::Windows);
+        assert_eq!(Sistema::do_cabecalho(Some("Linux ")), Sistema::Linux);
+        assert_eq!(Sistema::do_cabecalho(Some("macos")), Sistema::Macos);
+        assert_eq!(Sistema::do_cabecalho(Some("android")), Sistema::Windows);
     }
 }

@@ -17,7 +17,8 @@ Push-Location $raiz
 try {
     $venv = Join-Path $raiz ".venv-build"
     if (-not (Test-Path "$venv\Scripts\python.exe")) {
-        Invoke-Expression "$Python -m venv `"$venv`""
+        $partes = -split $Python
+        & $partes[0] @($partes | Select-Object -Skip 1) -m venv $venv
         if ($LASTEXITCODE) { throw "falha ao criar $venv" }
     }
     $py = "$venv\Scripts\python.exe"

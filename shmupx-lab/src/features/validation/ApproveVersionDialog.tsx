@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Button from "../../components/ui/Button";
 import { IconAlert, IconCheck, IconClose } from "../../components/ui/Icons";
 import { approveScriptVersion, type ApprovedScript } from "../../lib/validation";
+import { errorMessage } from "../../lib/format";
 
 interface ApproveVersionDialogProps {
   gameId: string;
@@ -23,6 +24,9 @@ export default function ApproveVersionDialog({ gameId, gameTitle, version, summa
 
   useEffect(() => {
     dialogRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !approving) onClose();
     };
@@ -37,7 +41,7 @@ export default function ApproveVersionDialog({ gameId, gameTitle, version, summa
       setResult(await approveScriptVersion(gameId, version));
       onApproved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setApproving(false);
     }

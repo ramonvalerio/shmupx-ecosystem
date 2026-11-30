@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch, type Timestamp } from "firebase/firestore";
+import { collection, doc, getDocs, onSnapshot, query, runTransaction, serverTimestamp, updateDoc, where, type Timestamp } from "firebase/firestore";
 import { invoke } from "@tauri-apps/api/core";
 import { db } from "../auth/firebase";
 import type { GameRoom } from "../types/room";
@@ -93,22 +93,26 @@ function randomKey(): string {
  */
 export async function createInvite(hostUid: string, guestUid: string, room: GameRoom): Promise<string> {
   const pending = await getDocs(query(collection(db, COLLECTION), where("hostUid", "==", hostUid), where("active", "==", true)));
-  const batch = writeBatch(db);
-  for (const d of pending.docs.filter((d) => d.data().status === "invited")) {
-    batch.update(d.ref, { status: "canceled", active: false, reason: "replaced", updatedAt: serverTimestamp() });
-  }
   const ref = doc(collection(db, COLLECTION));
-  batch.set(ref, {
-    hostUid,
-    guestUid,
-    gameId: room.id,
-    title: room.title.slice(0, 128),
-    key: randomKey(),
-    status: "invited",
-    active: true,
-    createdAt: serverTimestamp(),
+  await runTransaction(db, async (transaction) => {
+    const invited = pending.docs.filter((d) => d.data().status === "invited");
+    const current = await Promise.all(invited.map((d) => transaction.get(d.ref)));
+    for (const snapshot of current) {
+      if (snapshot.exists() && snapshot.data().status === "invited") {
+        transaction.update(snapshot.ref, { status: "canceled", active: false, reason: "replaced", updatedAt: serverTimestamp() });
+      }
+    }
+    transaction.set(ref, {
+      hostUid,
+      guestUid,
+      gameId: room.id,
+      title: room.title.slice(0, 128),
+      key: randomKey(),
+      status: "invited",
+      active: true,
+      createdAt: serverTimestamp(),
+    });
   });
-  await batch.commit();
   return ref.id;
 }
 
@@ -119,10 +123,6 @@ export async function updateSession(id: string, change: Partial<Pick<NetplaySess
 /** Encerra a sessão (sem erro se ela já tiver acabado ou sumido). */
 export async function finishSession(id: string, status: Extract<NetplayStatus, "declined" | "canceled" | "ended" | "failed">, reason?: string) {
   await updateSession(id, { status, active: false, ...(reason ? { reason: reason.slice(0, 64) } : {}) }).catch((error) => console.warn("dupla: falha ao encerrar a sessão:", error));
-}
-
-export async function deleteSession(id: string) {
-  await deleteDoc(doc(db, COLLECTION, id)).catch(() => {});
 }
 
 /** Sessões ativas em que o jogador é anfitrião ou convidado (tempo real). */
@@ -176,13 +176,14 @@ export interface NetplayPartner {
 }
 let partner: NetplayPartner | null = null;
 const partnerListeners = new Set<() => void>();
+const subscribePartnerListeners = (listener: () => void) => { partnerListeners.add(listener); return () => { partnerListeners.delete(listener); }; };
 export function setNetplayPartner(next: NetplayPartner | null) {
   if (partner?.gameId === next?.gameId && partner?.uid === next?.uid && partner?.name === next?.name) return;
   partner = next;
   partnerListeners.forEach((listener) => listener());
 }
 export function useNetplayPartner(): NetplayPartner | null {
-  return useSyncExternalStore((listener) => { partnerListeners.add(listener); return () => partnerListeners.delete(listener); }, () => partner);
+  return useSyncExternalStore(subscribePartnerListeners, () => partner);
 }
 
 /**
@@ -201,10 +202,11 @@ export interface NetplayInvites {
 export const noInvites: NetplayInvites = { invites: [], outgoing: null, busy: false, accept: () => {}, decline: () => {}, cancelOutgoing: () => {} };
 let invites: NetplayInvites = noInvites;
 const inviteListeners = new Set<() => void>();
+const subscribeInviteListeners = (listener: () => void) => { inviteListeners.add(listener); return () => { inviteListeners.delete(listener); }; };
 export function publishNetplayInvites(next: NetplayInvites) {
   invites = next;
   inviteListeners.forEach((listener) => listener());
 }
 export function useNetplayInvites(): NetplayInvites {
-  return useSyncExternalStore((listener) => { inviteListeners.add(listener); return () => inviteListeners.delete(listener); }, () => invites);
+  return useSyncExternalStore(subscribeInviteListeners, () => invites);
 }

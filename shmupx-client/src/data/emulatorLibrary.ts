@@ -118,11 +118,11 @@ export async function downloadMissingRoms(): Promise<RomDownload> {
 }
 
 /** Baixa os ROMs que faltam (`roms.json`), lê de novo os ROMs (na pasta já conhecida) e guarda o resultado. */
-export async function refreshEmulatorLibrary(): Promise<EmulatorScan> {
+export async function refreshEmulatorLibrary(reconnect = false): Promise<EmulatorScan> {
   await loadRomList().catch((error) => console.warn("ROMs: falha ao ler o roms.json:", error));
   await downloadMissingRoms().catch((error) => console.warn("ROMs: falha no download automático:", error));
   const result = await scanEmulator(readEmulatorLibrary()?.root || undefined);
-  if (result.found) publish({ root: result.root ?? "", roms: result.roms, importedAt: Date.now() });
+  if (result.found && (reconnect || !emulatorOff())) publish({ root: result.root ?? "", roms: result.roms, importedAt: Date.now() });
   return result;
 }
 
@@ -185,19 +185,6 @@ async function downloadWhenFree(): Promise<RomDownload> {
   return { baixados: [], falhas: [], em_andamento: true };
 }
 
-/** Esquece a pasta escolhida e volta à pasta padrão dos ROMs (atualiza a biblioteca importada). */
-export async function resetEmulatorFolder(): Promise<EmulatorScan> {
-  if (!isTauri()) return { found: false, roms: [] };
-  const result = await invoke<EmulatorScan>("emulador_definir_pasta", { pasta: null });
-  if (readEmulatorLibrary()) publish(result.found ? { root: result.root ?? "", roms: result.roms, importedAt: Date.now() } : null);
-  return result;
-}
-
-/** Pasta a mostrar ao jogador: a escolhida (se está em uso) ou a encontrada. */
-export function emulatorFolderLabel(scan: Pick<EmulatorScan, "root" | "manual" | "pasta_escolhida">): string {
-  return (scan.manual && scan.pasta_escolhida) || scan.root || "";
-}
-
 /** Biblioteca do emulador importada, atualizada em todas as telas quando muda. */
 export function useEmulatorLibrary() {
   const [library, setLibrary] = useState<EmulatorLibrary | null>(readEmulatorLibrary);
@@ -207,7 +194,7 @@ export function useEmulatorLibrary() {
     return () => window.removeEventListener(EVENT, onChange);
   }, []);
   /** Baixa os ROMs que faltam, lê de novo os ROMs (na pasta já conhecida) e guarda o resultado. */
-  const refresh = useCallback(() => refreshEmulatorLibrary(), []);
+  const refresh = useCallback(() => refreshEmulatorLibrary(true), []);
   /** Escolhe outra pasta de ROMs (janela do sistema); `null` = cancelou. */
   const chooseFolder = useCallback((title: string) => chooseEmulatorFolder(title), []);
   const disconnect = useCallback(() => disconnectEmulator(), []);

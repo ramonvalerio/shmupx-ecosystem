@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { moveTab } from "./tabOrder";
 
 /** Distância (px) para um clique virar arrasto. */
@@ -29,6 +29,8 @@ export function useDragReorder({ ids, onReorder, axis }: Options) {
   const suppressClick = useRef(false);
   const latest = useRef({ ids, onReorder });
   latest.current = { ids, onReorder };
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
 
   const coord = (e: { clientX: number; clientY: number }) => (axis === "x" ? e.clientX : e.clientY);
   const size = (el: HTMLElement) => (axis === "x" ? el.offsetWidth : el.offsetHeight);
@@ -53,6 +55,7 @@ export function useDragReorder({ ids, onReorder, axis }: Options) {
 
   function onPointerDown(event: ReactPointerEvent<HTMLElement>, id: string, ignore?: string) {
     if (event.button !== 0 || (ignore && (event.target as HTMLElement).closest(ignore))) return;
+    stopDrag.current?.();
     const pos = coord(event);
     drag.current = { id, start: pos, grab: pos - slotStart(event.currentTarget), last: pos, moved: false, pointerId: event.pointerId };
 
@@ -86,6 +89,7 @@ export function useDragReorder({ ids, onReorder, axis }: Options) {
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
       window.removeEventListener("blur", finish);
+      stopDrag.current = null;
       const current = drag.current;
       drag.current = null;
       setOffset(0);
@@ -100,6 +104,7 @@ export function useDragReorder({ ids, onReorder, axis }: Options) {
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
     window.addEventListener("blur", finish);
+    stopDrag.current = finish;
   }
 
   return {

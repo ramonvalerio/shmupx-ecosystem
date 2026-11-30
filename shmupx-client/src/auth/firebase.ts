@@ -4,13 +4,16 @@ import { FirebaseError } from "firebase/app";
 import { connectFirestoreEmulator, doc, getFirestore, runTransaction, serverTimestamp, updateDoc } from "firebase/firestore";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { Language } from "../i18nMessages";
+import { errorMessage } from "../data/errorMessage";
 
 /**
  * Ambiente: `dev` usa os emuladores do Firebase em Docker (shmupx-infra/firebase, projeto
  * demo-shmupx; nada toca produção); `prd` usa o projeto real. Padrão: `dev` em `npm run dev` /
  * `tauri dev`, `prd` nos builds. `VITE_SHMUPX_ENV` força um dos dois.
  */
-export const AMBIENTE: "dev" | "prd" = (import.meta.env.VITE_SHMUPX_ENV ?? (import.meta.env.DEV ? "dev" : "prd")) === "prd" ? "prd" : "dev";
+const ambienteEscolhido: unknown = import.meta.env.VITE_SHMUPX_ENV ?? (import.meta.env.DEV ? "dev" : "prd");
+if (ambienteEscolhido !== "dev" && ambienteEscolhido !== "prd") throw new Error(`VITE_SHMUPX_ENV inválido: "${String(ambienteEscolhido)}" (use "dev" ou "prd").`);
+export const AMBIENTE: "dev" | "prd" = ambienteEscolhido;
 
 /**
  * Configuração pública do app Web "ShmupX Client" (shmupx-infra/firebase/apps/shmupx-client.json).
@@ -152,7 +155,7 @@ export async function refreshEmailVerified(): Promise<boolean> {
 
 /** Texto leigo para os erros do Firebase Authentication; o código técnico fica no console. */
 export function describeAuthError(error: unknown): string {
-  if (!(error instanceof FirebaseError)) return error instanceof Error ? error.message : String(error);
+  if (!(error instanceof FirebaseError)) return errorMessage(error);
   const code = error.code;
   console.error("falha de autenticação:", error);
   switch (code) {
@@ -194,7 +197,7 @@ export async function ensurePlayerProfile(user: User, locale: Language): Promise
     const snapshot = await transaction.get(ref);
     if (snapshot.exists()) {
       const data = snapshot.data();
-      return { uid: user.uid, displayName: String(data.displayName), locale: data.locale === "en" ? "en" : "pt-BR" };
+      return { uid: user.uid, displayName: normalizeDisplayName(typeof data.displayName === "string" ? data.displayName : null), locale: data.locale === "en" ? "en" : "pt-BR" };
     }
     const profile: PlayerProfile = { uid: user.uid, displayName: normalizeDisplayName(user.displayName), locale };
     transaction.set(ref, { displayName: profile.displayName, locale: profile.locale, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });

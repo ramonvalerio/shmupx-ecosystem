@@ -48,7 +48,7 @@ fn pasta_steam() -> Option<PathBuf> {
         use std::os::windows::process::CommandExt;
         if let Ok(saida) = std::process::Command::new("reg")
             .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
-            .creation_flags(0x0800_0000)
+            .creation_flags(crate::util::SEM_JANELA)
             .output()
         {
             let texto = String::from_utf8_lossy(&saida.stdout);
@@ -151,7 +151,33 @@ pub fn lancamento_direto(app_id: u32) -> Option<LancamentoDireto> {
         "" => pasta_do_jogo,
         relativa => dentro_da_pasta(&pasta_do_jogo, &relativa.replace('\\', "/")).filter(|p| p.is_dir()).unwrap_or(pasta_do_jogo),
     };
-    Some(LancamentoDireto { exe, argumentos: padrao.argumentos.split_whitespace().map(str::to_string).collect(), pasta })
+    Some(LancamentoDireto { exe, argumentos: dividir_argumentos(&padrao.argumentos), pasta })
+}
+
+fn dividir_argumentos(linha: &str) -> Vec<String> {
+    let (mut saida, mut atual, mut aspas, mut tem) = (Vec::new(), String::new(), false, false);
+    for c in linha.chars() {
+        match c {
+            '"' => {
+                aspas = !aspas;
+                tem = true;
+            }
+            c if c.is_whitespace() && !aspas => {
+                if tem {
+                    saida.push(std::mem::take(&mut atual));
+                    tem = false;
+                }
+            }
+            c => {
+                atual.push(c);
+                tem = true;
+            }
+        }
+    }
+    if tem {
+        saida.push(atual);
+    }
+    saida
 }
 
 /// Jogos instalados na Steam deste PC (ferramentas como o Steamworks Redistributable incluídas;

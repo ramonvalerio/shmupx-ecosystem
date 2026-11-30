@@ -1,16 +1,11 @@
 import { createPortal } from "react-dom";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { openYouTube } from "../data/useLive";
 import { useI18n } from "../i18n";
 import { useDialogFocus } from "./useDialogFocus";
 import DialogClose from "./DialogClose";
 
 const CREATE_CHANNEL = "https://www.youtube.com/create_channel";
 const LIVE_FEATURES = "https://www.youtube.com/features";
-
-function openYouTube(url: string) {
-  if (isTauri()) void invoke("live_abrir", { url });
-  else window.open(url, "_blank", "noopener");
-}
 
 /**
  * A conta Google escolhida ao conectar o YouTube não tem canal: passo a passo para criar o canal

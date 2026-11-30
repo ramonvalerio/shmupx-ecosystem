@@ -59,7 +59,7 @@ Write-Host "Tudo o que você fizer (chat, runs, perfil) vale para os jogadores r
 # 2. Recursos do instalador.
 if ($Emulador) { $Preparar = $true }
 if ($Preparar -or -not (Test-Path "$bundle\engine\shmupx-engine.exe") -or -not (Test-Path "$bundle\runtime\vcruntime140.dll") -or -not (Test-Path "$bundle\ytdlp\yt-dlp.exe")) {
-    $opcoes = @{ ReusarMotor = $true }
+    $opcoes = @{ ReusarMotor = -not $Preparar }
     if ($Emulador) { $opcoes.Emulador = $Emulador }
     & (Join-Path $PSScriptRoot "prepare-bundle.ps1") @opcoes
     if (-not $?) { throw "falha ao preparar os recursos do instalador" }

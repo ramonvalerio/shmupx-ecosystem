@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { GameMode, GameRoom } from "../types/room";
+import { errorMessage } from "./errorMessage";
 
 /**
  * Eventos do Lab no Client (backend `GET /api/events`): os publicados que ainda não terminaram, com
@@ -33,6 +34,7 @@ interface EventsState { events: ClientEvent[]; loading: boolean; error: string |
 const REFRESH_MS = 5 * 60_000;
 let state: EventsState = { events: [], loading: false, error: null, loadedAt: 0 };
 const listeners = new Set<() => void>();
+const subscribeListeners = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 let inFlight: Promise<void> | null = null;
 
 function set(next: Partial<EventsState>) {
@@ -40,7 +42,6 @@ function set(next: Partial<EventsState>) {
   listeners.forEach((listener) => listener());
 }
 
-const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Lê de novo os eventos (uma leitura de cada vez). */
 export function reloadEvents(): Promise<void> {
@@ -49,7 +50,7 @@ export function reloadEvents(): Promise<void> {
   set({ loading: true });
   inFlight = invoke<ClientEvent[]>("eventos_listar")
     .then((events) => set({ events, error: null, loadedAt: Date.now() }))
-    .catch((error) => { console.warn("Eventos: falha ao carregar:", error); set({ error: describe(error) }); })
+    .catch((error) => { console.warn("Eventos: falha ao carregar:", error); set({ error: errorMessage(error) }); })
     .finally(() => { set({ loading: false }); inFlight = null; });
   return inFlight;
 }
@@ -68,7 +69,7 @@ export function openEventPage(url: string): Promise<void> {
 
 /** Lista de eventos, compartilhada por todas as telas; carrega no primeiro uso e a cada 5 min. */
 export function useEvents(enabled: boolean) {
-  const current = useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener); }, () => state);
+  const current = useSyncExternalStore(subscribeListeners, () => state);
   useEffect(() => {
     if (!enabled) return;
     if (Date.now() - state.loadedAt > REFRESH_MS) void reloadEvents();

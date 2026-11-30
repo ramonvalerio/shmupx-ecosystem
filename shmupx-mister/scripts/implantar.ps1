@@ -4,13 +4,11 @@
 
 .EXAMPLE
   .\scripts\implantar.ps1 -Mister 192.168.0.50
-  .\scripts\implantar.ps1 -Mister 192.168.0.50 -Rom /media/fat/games/Genesis/Earthion.md
 
   Pede a senha do root do MiSTer (padrão: 1) a cada conexão.
 #>
 param(
-    [Parameter(Mandatory)] [string] $Mister,
-    [string] $Rom = ''
+    [Parameter(Mandatory)] [string] $Mister
 )
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path $PSScriptRoot -Parent
@@ -36,7 +34,7 @@ try {
     ssh $destino 'mkdir -p /media/fat/shmupx'
     scp -r "$pacote\*" "${destino}:/media/fat/shmupx/"
     if ($LASTEXITCODE -ne 0) { throw 'falha ao copiar para o MiSTer' }
-    $comando = 'cd /media/fat/shmupx && sed -i "s/\r$//" *.sh Scripts/*.sh && mkdir -p perfis && cp -n perfis-novos/*.json perfis/ && ./instalar.sh ' + $Rom
+    $comando = 'cd /media/fat/shmupx && sed -i "s/\r$//" *.sh Scripts/*.sh && mkdir -p perfis && cp -n perfis-novos/*.json perfis/ && ./instalar.sh'
     ssh $destino $comando
     if ($LASTEXITCODE -ne 0) { throw 'o instalador falhou no MiSTer' }
 }

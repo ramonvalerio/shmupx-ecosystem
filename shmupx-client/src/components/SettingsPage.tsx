@@ -11,12 +11,14 @@ import type { PlayerProfile } from "../auth/firebase";
 import { useYouTube } from "../data/useLive";
 import YouTubeNoChannelDialog from "./YouTubeNoChannelDialog";
 import { clearSteamLibrary, useSteamLibrary } from "../data/steamLibrary";
-import { publish as saveEmulatorLibrary, romsFor, useEmulatorLibrary } from "../data/emulatorLibrary";
+import { romsFor, useEmulatorLibrary } from "../data/emulatorLibrary";
 import type { GameRoom } from "../types/room";
 import { defaultEmulatorSettings, useEmulatorSettings } from "../data/emulatorSettings";
 import GameVideoPanel from "./GameVideoPanel";
 import { ArcadeCabinet } from "./ArcadeCabinet";
 import { useGameArt } from "../data/gameArt";
+import { runDate } from "./AccountPages";
+import { errorMessage } from "../data/errorMessage";
 
 const GROUPS = [
   { id: "profile", title: "Perfil", detail: "Avatar, nome, nick e assinatura", icon: "◉" },
@@ -25,7 +27,6 @@ const GROUPS = [
   { id: "emulator", title: "Emulador", detail: "Vídeo do jogo", icon: "▶" },
   { id: "controller", title: "Controle", detail: "Dispositivo e comandos", icon: "✥" },
   { id: "storage", title: "Armazenamento", detail: "Gravação de gameplays", icon: "▣" },
-  // Gravação e Captura fora do menu por enquanto (hidden); as telas continuam abaixo para voltar depois.
   { id: "interface", title: "Interface", detail: "Visual e abertura do cliente", icon: "◐" },
 ] as const;
 
@@ -89,7 +90,7 @@ function LibraryRow({ icon, name, connected, soon, games, installed, installedLa
   onChooseFolder?: () => void;
 }) {
   const { t, locale } = useI18n();
-  const date = syncedAt ? new Date(syncedAt).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : null;
+  const date = syncedAt ? runDate(syncedAt, locale) : null;
   return <div className="library-row">
     <div className="library-row-head">
       <span className="library-row-icon" aria-hidden="true">{icon}</span>
@@ -129,7 +130,7 @@ function ConnectedLibraries({ rooms, onImport }: { rooms: GameRoom[]; onImport: 
       const result = await emulator.refresh();
       if (!result.found) setError(t("Não encontramos ROMs neste computador. Se eles estão em outra pasta, clique em “Selecionar pasta” e indique onde."));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setEmuBusy(false);
     }
@@ -140,9 +141,9 @@ function ConnectedLibraries({ rooms, onImport }: { rooms: GameRoom[]; onImport: 
     setError(null);
     try {
       const result = await emulator.chooseFolder(t("Pasta de ROMs"));
-      if (result?.found) saveEmulatorLibrary({ root: result.root ?? "", roms: result.roms, importedAt: Date.now() });
+      if (result && !result.found) setError(t("Não encontramos ROMs (arquivos .zip) nessa pasta. Escolha a pasta onde estão os ROMs dos seus jogos."));
     } catch (e) {
-      setError(t(e instanceof Error ? e.message : String(e)));
+      setError(t(errorMessage(e)));
     } finally {
       setEmuBusy(false);
     }
@@ -156,7 +157,7 @@ function ConnectedLibraries({ rooms, onImport }: { rooms: GameRoom[]; onImport: 
       const result = await steam.refresh();
       if (!result.found) setError(t("Não encontramos a Steam neste computador. Instale a Steam e tente de novo."));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -188,7 +189,7 @@ export default function SettingsPage({ rooms = [], preferences, onPreferences, s
     {importOpen && <ImportGamesDialog rooms={rooms} onClose={()=>setImportOpen(false)} onViewCollection={()=>onNavigate("collection")} />}
     <PageHeading title={t("Configurações")} detail={t("Biblioteca, captura e preferências do cliente.")} />
     <div className="settings-layout">
-      <nav className="settings-menu" aria-label={t("Grupos de configurações")}>{GROUPS.filter((item) => !("hidden" in item && item.hidden)).map((item) => <button key={item.id} data-tutorial={`settings-group-${item.id}`} aria-current={group === item.id ? "page" : undefined} onClick={() => setGroup(item.id)}><span aria-hidden="true">{item.icon}</span><span><strong>{t(item.title)}</strong><small>{t(item.detail)}</small></span></button>)}</nav>
+      <nav className="settings-menu" aria-label={t("Grupos de configurações")}>{GROUPS.map((item) => <button key={item.id} data-tutorial={`settings-group-${item.id}`} aria-current={group === item.id ? "page" : undefined} onClick={() => setGroup(item.id)}><span aria-hidden="true">{item.icon}</span><span><strong>{t(item.title)}</strong><small>{t(item.detail)}</small></span></button>)}</nav>
       <div className="settings-panels">
         {group === "profile" && <SettingsCard title={t("Perfil")}><ProfileSettings profile={profile} onProfile={onProfile} /></SettingsCard>}
         {group === "interface" && <>

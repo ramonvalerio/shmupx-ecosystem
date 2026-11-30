@@ -5,6 +5,7 @@ import { carouselOrder, eventRunning, openEventPage, useEvents, type ClientEvent
 import { useWallet } from "../data/useWallet";
 import { useDialogFocus } from "./useDialogFocus";
 import DialogClose from "./DialogClose";
+import { errorMessage } from "../data/errorMessage";
 
 const MODE_LABEL: Record<GameMode, string> = { highscore: "Hi-Score", "1cc": "1CC", caravan: "Caravan" };
 /** Tempo de cada banner antes de passar para o próximo. */
@@ -110,7 +111,7 @@ function JoinEventDialog({ event, room, uid, onClose }: { event: ClientEvent; ro
       await join(event.id);
       setJustJoined(true);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(errorMessage(failure));
     } finally {
       setBusy(false);
     }
@@ -134,7 +135,7 @@ function JoinEventDialog({ event, room, uid, onClose }: { event: ClientEvent; ro
             {event.prizes.length > 0 && <><dt>{t("Premiação")}</dt><dd>{event.prizes.slice(0, 3).join(" · ")}{event.prizes.length > 3 ? " …" : ""}</dd></>}
             <dt>{t("Inscrição")}</dt><dd className="join-event-fee">{fee > 0 ? t("{count} fichas", { count: fee }) : t("Grátis")}{balance !== null && fee > 0 && <small> · {t("seu saldo: {count} fichas", { count: balance })}</small>}</dd>
           </dl>
-          {event.page_url && <button type="button" className="text-action" onClick={() => void openEventPage(event.page_url).catch(() => setError(t("Não foi possível abrir a página do evento.")))}>{t("Ver a página do evento com todas as informações ↗")}</button>}
+          {event.page_url && <button type="button" className="text-action" onClick={() => void openEventPage(event.page_url).catch(() => setError("Não foi possível abrir a página do evento."))}>{t("Ver a página do evento com todas as informações ↗")}</button>}
           {(event.joined || justJoined)
             ? <p className="success-text" role="status">{thisGame
                 ? t("Você está participando. Para jogar valendo, clique na ficha e escolha o evento.")

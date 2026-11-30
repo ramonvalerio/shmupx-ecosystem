@@ -18,7 +18,7 @@ const WORDS = [
   "merda", "merdas", "bosta", "bostas", "cacete", "kct", "cu", "cus", "cuzao", "cuzinho", "arrombado", "arrombada",
   "viado", "viados", "viadinho", "corno", "cornos", "vadia", "vadias", "vagabunda", "vagabundo", "otario", "otaria",
   "babaca", "punheta", "punheteiro", "siririca", "desgracado", "desgracada", "retardado", "retardada", "fdp", "pqp",
-  "vsf", "vtnc", "tnc", "prr", "poha", "cusao", "pau no cu",
+  "vsf", "vtnc", "tnc", "prr", "poha", "cusao",
   // Inglês
   "ass", "asses", "dick", "dicks", "cock", "cocks", "pussy", "pussies", "fag", "fags", "twat", "cum", "nigga", "niggas",
   "jackass", "douche", "douchebag", "bollocks", "wtf", "stfu", "fck", "fk", "fuk", "retard", "retards", "retarded",
@@ -30,6 +30,8 @@ const STEMS = [
   "fuck", "motherfuck", "shit", "bitch", "asshole", "bastard", "cunt", "dickhead", "faggot", "nigger", "whore",
   "slut", "wank", "caralh", "putari", "merdinh", "punhet", "vagabund", "otari",
 ];
+
+const SAFE_WORDS = new Set(["shiitake", "shitake", "wankel"]);
 
 /** Japonês: procurados dentro do texto. */
 const JAPANESE = [
@@ -51,13 +53,14 @@ function normalize(word: string): string {
 /** Letras repetidas viram uma só (`porraaa` -> `pora`); compara com a lista também colapsada. */
 const collapse = (word: string) => word.replace(/(.)\1+/g, "$1");
 
-const WORD_SET = new Set(WORDS.filter((w) => !w.includes(" ")).map(normalize));
+const WORD_SET = new Set(WORDS.map(normalize));
 const WORD_SET_COLLAPSED = new Set([...WORD_SET].map(collapse));
 const STEMS_N = STEMS.map(normalize);
 const STEMS_COLLAPSED = STEMS_N.map(collapse);
 
 function isBadWord(token: string): boolean {
   const word = normalize(token);
+  if (SAFE_WORDS.has(word) || SAFE_WORDS.has(collapse(word))) return false;
   if (WORD_SET.has(word) || STEMS_N.some((stem) => word.startsWith(stem))) return true;
   // Só quem tinha letras repetidas compara pela forma colapsada: "as" não vira "ass".
   const collapsed = collapse(word);

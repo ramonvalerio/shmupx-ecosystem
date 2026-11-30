@@ -3,6 +3,7 @@ import Button from "../../components/ui/Button";
 import { TextInput } from "../../components/ui/Field";
 import { IconAlert, IconClose } from "../../components/ui/Icons";
 import { deleteGame, type CatalogGame } from "../../lib/backend";
+import { errorMessage } from "../../lib/format";
 
 interface DeleteGameDialogProps {
   game: CatalogGame;
@@ -34,7 +35,7 @@ export default function DeleteGameDialog({ game, onClose, onDeleted }: DeleteGam
       await deleteGame(game.id);
       onDeleted();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
       setDeleting(false);
     }
   }

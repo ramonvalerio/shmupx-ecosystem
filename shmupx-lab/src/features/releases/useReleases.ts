@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listReleases, recordReleaseChange, type ClientRelease } from "../../lib/backend";
-import type { ScriptInfo } from "../../lib/validation";
+import { compareVersions, type ScriptInfo } from "../../lib/validation";
+import { errorMessage } from "../../lib/format";
 
 /** Enquanto a tela de Versões está aberta, o rascunho acompanha as alterações feitas no Lab. */
 const ATUALIZAR_A_CADA_MS = 15_000;
@@ -27,14 +28,17 @@ export function useReleases(enabled: boolean, scripts: ScriptInfo[] = []) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const syncing = useRef(false);
+  const requestId = useRef(0);
 
   const reload = useCallback(async (quiet = false) => {
+    const id = ++requestId.current;
     if (!quiet) setLoading(true);
     setError(null);
     try {
-      setReleases(await listReleases());
+      const list = await listReleases();
+      if (id === requestId.current) setReleases(list);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (id === requestId.current) setError(errorMessage(e));
     } finally {
       if (!quiet) setLoading(false);
     }
@@ -42,6 +46,7 @@ export function useReleases(enabled: boolean, scripts: ScriptInfo[] = []) {
 
   useEffect(() => {
     if (!enabled) {
+      requestId.current++;
       setReleases([]);
       return;
     }
@@ -64,7 +69,7 @@ export function useReleases(enabled: boolean, scripts: ScriptInfo[] = []) {
         }
         await reload(true);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorMessage(e));
       } finally {
         syncing.current = false;
       }
@@ -73,17 +78,11 @@ export function useReleases(enabled: boolean, scripts: ScriptInfo[] = []) {
 
   /** Aplica na lista a versão que o backend acabou de confirmar. */
   const upsert = useCallback((saved: ClientRelease) => {
+    requestId.current++;
     setReleases((current) => [...current.filter((r) => r.version !== saved.version), saved].sort((a, b) => compareVersions(b.version, a.version)));
   }, []);
 
   return { releases, loading, error, reload, upsert };
-}
-
-/** `1.10.0` > `1.9.0`. */
-export function compareVersions(a: string, b: string): number {
-  const [x, y] = [a.split(".").map(Number), b.split(".").map(Number)];
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return (x[i] ?? 0) - (y[i] ?? 0);
-  return 0;
 }
 
 /** Próxima versão sugerida: o minor seguinte ao maior já criado. */

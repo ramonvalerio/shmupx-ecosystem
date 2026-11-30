@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AMBIENTE } from "../auth/firebase";
 import type { GameRanking, GlobalRanking } from "../types/ranking";
+import { errorMessage } from "./errorMessage";
 
 /**
  * Endereço do shmupx-backend para as rotas públicas de ranking. `VITE_SHMUPX_BACKEND_URL` força
@@ -40,7 +41,7 @@ function useRemote<T>(path: string | null): RankingState<T> & { reload: () => vo
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
         console.error(`falha ao carregar ${path}:`, error);
-        setState({ status: "error", error: error instanceof Error ? error.message : String(error) });
+        setState((previous) => ({ status: "error", error: errorMessage(error), data: previous.data }));
       });
     return () => controller.abort();
   }, [path, attempt]);

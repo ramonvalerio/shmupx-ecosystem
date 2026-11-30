@@ -1,4 +1,4 @@
-import { clearSteamLibrary, saveSteamLibrary, scanSteam, steamDisconnected, useSteamLibrary } from "./steamLibrary";
+import { clearSteamLibrary, readSteamLibrary, saveSteamScan, scanSteam, steamDisconnected, useSteamLibrary } from "./steamLibrary";
 import { emulatorOff, publish as saveEmulatorLibrary, readEmulatorLibrary, romsFor, scanEmulator, useEmulatorLibrary } from "./emulatorLibrary";
 import { useMisterLibrary } from "./misterLibrary";
 import type { GameRoom, PlayOn } from "../types/room";
@@ -73,7 +73,7 @@ export async function installCheck(room: GameRoom, platform: PlayOn): Promise<"o
     if (!result.found) return "no-app";
     const installed = result.games.filter((g) => g.installed).map((g) => g.app_id);
     // Só regrava se a Steam já estava importada (iniciar não conecta a biblioteca sozinho).
-    if (localStorageHas("shmupx.client.steamLibrary.v1")) saveSteamLibrary(installed, result.games.length);
+    if (readSteamLibrary()) saveSteamScan(result);
     return installed.includes(room.steamAppId) ? "ok" : "missing";
   }
   if (platform === "emulator") {
@@ -86,8 +86,4 @@ export async function installCheck(room: GameRoom, platform: PlayOn): Promise<"o
     return romsFor(room).some((rom) => result.roms.includes(rom)) ? "ok" : "missing";
   }
   return "ok";
-}
-
-function localStorageHas(key: string) {
-  try { return localStorage.getItem(key) !== null; } catch { return false; }
 }

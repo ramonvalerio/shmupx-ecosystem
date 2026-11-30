@@ -11,6 +11,9 @@ on:
         description: "Versão publicada, por exemplo 0.1.27"
         required: true
 
+permissions:
+  contents: read
+
 jobs:
   smoke:
     runs-on: windows-2022
@@ -26,8 +29,11 @@ jobs:
           Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue | Select-Object pv
 
       - name: Baixar o instalador publicado
+        env:
+          VERSAO: ${{ inputs.versao }}
         run: |
-          $v = "${{ inputs.versao }}"
+          $v = $env:VERSAO
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "versão inválida: $v" }
           Invoke-WebRequest "https://www.shmupx.com/downloads/ShmupX-Setup-$v.exe" -OutFile setup.exe -UseBasicParsing
           (Get-Item setup.exe).Length
 

@@ -30,8 +30,8 @@ $distribuicao = "E30ZYCLQBY4WFS"
 $versao = (Get-Content -Raw "$client\src-tauri\tauri.conf.json" | ConvertFrom-Json).version
 $release = git -C $repo log -1 --format=%H --grep="^ShmupX Client $([regex]::Escape($versao))$"
 if (-not $release) { throw "Não achei o commit 'ShmupX Client $versao' (a versão instalada pelos jogadores)." }
-$mudouPrograma = @(git -C $repo diff --name-only $release HEAD -- shmupx-client/src-tauri)
-$naoCommitado = @(git -C $repo status --porcelain -- shmupx-client/src shmupx-client/public shmupx-client/src-tauri shmupx-client/index.html shmupx-client/package.json)
+$mudouPrograma = @(git -C $repo diff --name-only $release HEAD -- shmupx-client/src-tauri shmupx-mister-link Cargo.toml Cargo.lock)
+$naoCommitado = @(git -C $repo status --porcelain -- shmupx-client/src shmupx-client/public shmupx-client/src-tauri shmupx-mister-link Cargo.toml Cargo.lock shmupx-client/index.html shmupx-client/package.json)
 if (($mudouPrograma.Count -gt 0 -or $naoCommitado.Count -gt 0) -and -not $Forcar) {
     if ($mudouPrograma.Count -gt 0) { Write-Host "O programa mudou desde a $versao (precisa de instalador):"; $mudouPrograma | ForEach-Object { Write-Host "  $_" } }
     if ($naoCommitado.Count -gt 0) { Write-Host "Há mudanças não commitadas:"; $naoCommitado | ForEach-Object { Write-Host "  $_" } }
@@ -100,4 +100,5 @@ if ($LASTEXITCODE) { throw "falha ao enviar a assinatura" }
 aws s3 cp $caminhoManifesto "s3://$bucket/downloads/ui/$versao/manifest.json" --content-type "application/json" --cache-control "no-cache" --only-show-errors
 if ($LASTEXITCODE) { throw "falha ao enviar o manifesto" }
 aws cloudfront create-invalidation --distribution-id $distribuicao --paths "/downloads/ui/$versao/*" --query "Invalidation.Id" --output text
+if ($LASTEXITCODE) { throw "falha ao invalidar o cache do CloudFront" }
 Write-Host "Publicada: os Clients ${versao} recebem a interface $built nos próximos minutos."

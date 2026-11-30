@@ -26,8 +26,9 @@ export function useAuth() {
 
   const loadProfile = useCallback((user: User) => {
     ensurePlayerProfile(user, languageRef.current)
-      .then((profile) => setState({ status: "signed-in", profile }))
+      .then((profile) => { if (auth.currentUser?.uid === user.uid) setState({ status: "signed-in", profile }); })
       .catch((error) => {
+        if (auth.currentUser?.uid !== user.uid) return;
         // Sem perfil não há sessão utilizável: desfaz o login em vez de deixar meio conectado.
         console.error("falha ao carregar o perfil:", error);
         void signOutPlayer();
@@ -49,7 +50,7 @@ export function useAuth() {
     if (!isTauri()) return;
     return onIdTokenChanged(auth, (user) => {
       const sync = user
-        ? user.getIdToken().then((token) => invoke("definir_token_autenticacao", { token }))
+        ? user.getIdToken().then(async (token) => { if (auth.currentUser?.uid === user.uid) await invoke("definir_token_autenticacao", { token }); })
         : invoke("limpar_token_autenticacao");
       sync.catch((error) => console.error("falha ao sincronizar a sessão com o Rust:", error));
     });

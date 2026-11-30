@@ -22,13 +22,15 @@ const REGION_KEYS = Object.keys(REGIONS) as NetRegion[];
 
 /** Medir de novo de tempos em tempos (a rede muda: Wi-Fi, 4G, VPN). */
 const MEDIR_A_CADA_MS = 15 * 60_000;
+const TENTAR_DE_NOVO_MS = 60_000;
 const TIMEOUT_MS = 3_000;
 const MAX_PING = 3_000;
 
 let profile: NetProfile | null = null;
-let measuredAt = 0;
+let nextMeasureAt = 0;
 let measuring = false;
 const listeners = new Set<() => void>();
+const subscribeListeners = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
 async function pingRegion(region: string): Promise<number | null> {
   const url = `https://dynamodb.${region}.amazonaws.com/ping`;
@@ -56,14 +58,14 @@ async function pingRegion(region: string): Promise<number | null> {
 
 /** Mede de novo se a última medição for antiga (não mede com jogo, gravação ou live: `busy`). */
 export function refreshNetProfile(busy: boolean) {
-  if (busy || measuring || Date.now() - measuredAt < MEDIR_A_CADA_MS) return;
+  if (busy || measuring || Date.now() < nextMeasureAt) return;
   measuring = true;
   void Promise.all(REGION_KEYS.map(async (key) => [key, await pingRegion(REGIONS[key])] as const))
     .then((results) => {
       const next: NetProfile = {};
       for (const [key, ms] of results) if (ms !== null) next[key] = ms;
       profile = Object.keys(next).length > 0 ? next : null;
-      measuredAt = Date.now();
+      nextMeasureAt = Date.now() + (profile ? MEDIR_A_CADA_MS : TENTAR_DE_NOVO_MS);
       listeners.forEach((listener) => listener());
     })
     .finally(() => { measuring = false; });
@@ -75,7 +77,7 @@ export function currentNetProfile(): NetProfile | null {
 }
 
 export function useNetProfile(): NetProfile | null {
-  return useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener); }, () => profile);
+  return useSyncExternalStore(subscribeListeners, () => profile);
 }
 
 /** Lê o perfil publicado na presença (ignora o que não for um ping válido). */

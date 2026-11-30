@@ -5,9 +5,15 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
  * jogador vê só uma explicação simples, com o que ele pode fazer (`LaunchProblemDialog`).
  */
 export function logFailure(origin: string, failure: unknown) {
-  const detail = typeof failure === "string" ? failure : failure instanceof Error ? failure.message : JSON.stringify(failure);
+  const detail = describeFailure(failure);
   console.warn(`${origin}: ${detail}`);
   if (isTauri()) void invoke("registrar_falha", { origem: origin, detalhe: detail }).catch(() => undefined);
+}
+
+function describeFailure(failure: unknown): string {
+  if (typeof failure === "string") return failure;
+  if (failure instanceof Error) return failure.message;
+  try { return JSON.stringify(failure) ?? String(failure); } catch { return String(failure); }
 }
 
 /** Por que o MiSTer não respondeu: este PC sem rede, em outra rede, ou o MiSTer calado. */

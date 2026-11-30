@@ -178,12 +178,11 @@ pub struct InicioDaRun {
 }
 
 /// Fecha a gravação da run (se houver) com o vídeo completo.
-async fn parar_gravacao(app: &AppHandle, handle: &mut RunHandle) -> Result<(), String> {
-    let Some(gravacao) = handle.gravacao.take() else { return Ok(()) };
-    gravacao.parar().await.map_err(|error| {
-        emit_analysis(app, &handle.jogo_id, handle.pid, "failed", Some(format!("falha ao encerrar a gravação: {error}")));
-        error.to_string()
-    })
+async fn parar_gravacao(handle: &mut RunHandle) {
+    let Some(gravacao) = handle.gravacao.take() else { return };
+    if let Err(error) = gravacao.parar().await {
+        log::warn!("capture: falha ao encerrar a gravação da run {}: {error}", handle.run_id);
+    }
 }
 
 /// Fecha o jogo da run como o X da janela (o ShmupX Engine sai normalmente e a telemetria registra
@@ -220,9 +219,7 @@ fn spawn_caravan_timer(app: AppHandle, run_state: std::sync::Arc<tokio::sync::Mu
         let Some(mut handle) = guard.take() else { return };
         log::info!("Caravan: o tempo da run {run_id} acabou, fechando o jogo");
         fechar_o_jogo(handle.jogo_pid, handle.steam_app_id).await;
-        if parar_gravacao(&app, &mut handle).await.is_err() {
-            return;
-        }
+        parar_gravacao(&mut handle).await;
         drop(guard);
         let _ = app.emit("run://caravan-fim", GameClosedPayload { jogo_id: handle.jogo_id.clone(), pid: handle.pid });
         encerrar_e_enfileirar(&app, handle).await;
@@ -241,7 +238,7 @@ pub async fn encerrar_run_pelo_resultado(app: &AppHandle, jogo_pid: u32) -> bool
     let Some(mut handle) = guard.take() else { return false };
     drop(guard);
     log::info!("o motor mostrou o resultado: encerrando a run {} sem fechar a janela", handle.run_id);
-    let _ = parar_gravacao(app, &mut handle).await;
+    parar_gravacao(&mut handle).await;
     encerrar_e_enfileirar(app, handle).await;
     true
 }
@@ -258,9 +255,7 @@ pub async fn encerrar_run_do_jogo_trocado(app: &AppHandle, jogo_pid: u32) {
     drop(guard);
     log::info!("o jogo foi trocado no ShmupX Emulator: encerrando a run {}", handle.run_id);
     let _ = app.emit("run://game-closed", GameClosedPayload { jogo_id: handle.jogo_id.clone(), pid: handle.pid });
-    if parar_gravacao(app, &mut handle).await.is_err() {
-        return;
-    }
+    parar_gravacao(&mut handle).await;
     encerrar_e_enfileirar(app, handle).await;
 }
 
@@ -285,7 +280,7 @@ pub async fn finalizar_corrida_manual(
         .take()
         .ok_or("nenhuma corrida em andamento".to_string())?;
     fechar_o_jogo(handle.jogo_pid, handle.steam_app_id).await;
-    parar_gravacao(&app, &mut handle).await?;
+    parar_gravacao(&mut handle).await;
     // Com a gravação fechada, a próxima run já pode começar.
     drop(guard);
     encerrar_e_enfileirar(&app, handle).await;
@@ -306,6 +301,7 @@ struct RunAnalysisPayload {
     position: Option<usize>,
     /// Pódio (top 3 do Hi-Score) do jogo já com esta run (`submitted`): a sala reordena se mudou.
     podium: Option<Vec<backend::LugarNoPodio>>,
+    podium_at: Option<String>,
     /// `submitted`: a run ficou no ranking online (é o recorde do jogador); senão, só no local.
     online: Option<bool>,
 }
@@ -329,6 +325,7 @@ fn emit_run(app: &AppHandle, jogo_id: &str, pid: u32, run_id: Option<&str>, stat
             score,
             position: None,
             podium: None,
+            podium_at: None,
             online: None,
         },
     );
@@ -421,6 +418,7 @@ fn run_enviada(app: &AppHandle, job: &AnaliseJob, placar: Placar, resposta: back
             score: Some(placar.score),
             position: resposta.posicao,
             podium: Some(resposta.podio),
+            podium_at: resposta.podio_atualizado_em,
             online: Some(resposta.online),
         },
     );
@@ -476,9 +474,17 @@ async fn encerrar_e_enfileirar(app: &AppHandle, handle: RunHandle) {
     if !job.offline {
         match backend::encerrar_run(&token_atual(app, &job.token), &job.run_id).await {
             Ok(()) => {}
-            Err(backend::FalhaEncerramento::Recusado(erro)) => {
+            Err(backend::FalhaEncerramento::Expirada(erro)) => {
                 log::warn!("capture: run {} recusada no encerramento: {erro}", job.run_id);
-                emit_analysis(app, &job.jogo_id, job.pid, "failed", Some(format!("vídeo preservado; a run foi encerrada pelo servidor: {erro}")));
+                let mensagem = match &job.video_path {
+                    Some(video) if !job.manter_video => {
+                        apagar_video(video);
+                        format!("a run foi encerrada pelo servidor: {erro}")
+                    }
+                    Some(_) => format!("vídeo preservado; a run foi encerrada pelo servidor: {erro}"),
+                    None => format!("a run foi encerrada pelo servidor: {erro}"),
+                };
+                emit_analysis(app, &job.jogo_id, job.pid, "failed", Some(mensagem));
                 return;
             }
             Err(backend::FalhaEncerramento::Outro(erro)) => {
@@ -697,9 +703,7 @@ fn spawn_game_watcher(
         drop(guard);
         log::info!("o jogo fechou: encerrando a run {run_id}");
         let _ = app.emit("run://game-closed", GameClosedPayload { jogo_id, pid: handle.pid });
-        if parar_gravacao(&app, &mut handle).await.is_err() {
-            return;
-        }
+        parar_gravacao(&mut handle).await;
         encerrar_e_enfileirar(&app, handle).await;
     });
 }
@@ -722,14 +726,7 @@ fn spawn_safe_timer(
             drop(guard);
             if let Some(gravacao) = handle.gravacao.take() {
                 if let Err(error) = gravacao.cortar().await {
-                    emit_analysis(
-                        &app,
-                        &handle.jogo_id,
-                        handle.pid,
-                        "failed",
-                        Some(format!("falha ao cortar a gravação: {error}")),
-                    );
-                    return;
+                    log::warn!("capture: falha ao cortar a gravação da run {}: {error}", handle.run_id);
                 }
             }
             let _ = app.emit(

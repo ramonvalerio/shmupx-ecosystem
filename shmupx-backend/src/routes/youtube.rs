@@ -10,9 +10,11 @@ use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
+use crate::firestore::valor::{ler_booleano, ler_texto};
 use crate::firestore::Firestore;
 use crate::middleware::firebase::{exigir_usuario_firebase, FirebaseUser};
 use crate::routes::ranking_publico;
+use crate::services::gameplays::id_valido;
 use crate::services::titulos;
 use crate::services::youtube::{self, Conexao, LiveCriada, Transicao, YouTube};
 
@@ -105,9 +107,11 @@ struct IniciarPayload {
 /// `{jogo} · {MODO} — {jogador} | ShmupX`, com o jogo e o nome lidos no banco. Jogo desconhecido ou
 /// falha de leitura: o título que o Client mandou.
 async fn titulo_da_live(fs: &Firestore, uid: &str, p: &IniciarPayload) -> String {
-    let Some(game_id) = p.game_id.as_deref().filter(|id| !id.is_empty()) else { return p.title.clone() };
-    let jogo = match ranking_publico::jogos_publicados(fs).await {
-        Ok(jogos) => jogos.get(game_id).cloned(),
+    let Some(game_id) = p.game_id.as_deref().filter(|id| id_valido(id)) else { return p.title.clone() };
+    let jogo = match fs.ler_documento(&format!("games/{game_id}")).await {
+        Ok(campos) => campos
+            .filter(|c| ler_booleano(c, "published") == Some(true))
+            .map(|c| ler_texto(&c, "title").unwrap_or_else(|| game_id.to_string())),
         Err(e) => {
             eprintln!("youtube: título da live de {uid}: {e:?}");
             None

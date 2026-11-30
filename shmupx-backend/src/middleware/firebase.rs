@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use axum::extract::Request;
 use axum::http::header::AUTHORIZATION;
@@ -13,6 +13,7 @@ use serde::Deserialize;
 use tokio::sync::RwLock;
 
 use crate::error::AppError;
+use crate::firestore::agora;
 use crate::middleware::auth::extrair_bearer_token;
 
 /// Chaves públicas que assinam os ID tokens do Firebase Authentication, em formato JWK.
@@ -21,6 +22,7 @@ const JWKS_URL: &str =
 
 /// Usado quando o Google não manda `Cache-Control: max-age` (ele costuma mandar ~6 h).
 const CACHE_PADRAO: Duration = Duration::from_secs(3600);
+const INTERVALO_MINIMO_DE_DOWNLOAD: Duration = Duration::from_secs(60);
 
 /// Identidade de um jogador autenticado pelo Firebase. Os handlers a leem via
 /// `Extension<FirebaseUser>`, nunca de um campo do corpo da requisição.
@@ -51,6 +53,7 @@ impl FirebaseUser {
 #[derive(Debug, Deserialize)]
 struct Claims {
     sub: String,
+    iat: u64,
     auth_time: u64,
     email: Option<String>,
     #[serde(default)]
@@ -105,7 +108,7 @@ fn verificador() -> Result<&'static Verificador, AppError> {
 struct Verificador {
     project_id: String,
     http: reqwest::Client,
-    chaves: RwLock<Option<(HashMap<String, DecodingKey>, Instant)>>,
+    chaves: RwLock<Option<(HashMap<String, DecodingKey>, Instant, Instant)>>,
 }
 
 impl Verificador {
@@ -135,7 +138,7 @@ impl Verificador {
     /// Chave do `kid`, renovando o cache quando expira ou quando o `kid` é desconhecido
     /// (o Google rotaciona as chaves; um token novo pode chegar antes do cache vencer).
     async fn chave(&self, kid: &str) -> Result<DecodingKey, AppError> {
-        if let Some((chaves, validade)) = self.chaves.read().await.as_ref() {
+        if let Some((chaves, validade, _)) = self.chaves.read().await.as_ref() {
             if Instant::now() < *validade {
                 if let Some(chave) = chaves.get(kid) {
                     return Ok(chave.clone());
@@ -144,9 +147,21 @@ impl Verificador {
         }
 
         let mut cache = self.chaves.write().await;
+        if let Some((chaves, validade, baixadas_em)) = cache.as_ref() {
+            let agora = Instant::now();
+            if agora < *validade {
+                if let Some(chave) = chaves.get(kid) {
+                    return Ok(chave.clone());
+                }
+                if agora.duration_since(*baixadas_em) < INTERVALO_MINIMO_DE_DOWNLOAD {
+                    return Err(AppError::unauthorized("token inválido ou expirado"));
+                }
+            }
+        }
         let (chaves, max_age) = self.baixar_chaves().await?;
         let chave = chaves.get(kid).cloned();
-        *cache = Some((chaves, Instant::now() + max_age));
+        let agora = Instant::now();
+        *cache = Some((chaves, agora + max_age, agora));
         chave.ok_or_else(|| AppError::unauthorized("token inválido ou expirado"))
     }
 
@@ -243,13 +258,6 @@ fn max_age(header: Option<&reqwest::header::HeaderValue>) -> Option<Duration> {
         .map(Duration::from_secs)
 }
 
-fn agora() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("relógio do sistema antes de 1970")
-        .as_secs()
-}
-
 /// Núcleo puro da validação (chave e relógio recebidos), separado para os testes não
 /// dependerem de rede nem das chaves reais do Google.
 fn validar_com_chave(
@@ -268,7 +276,7 @@ fn validar_com_chave(
         .claims;
 
     // 60 s de folga, a mesma que `Validation` aplica a `exp`, para relógios levemente adiantados.
-    if claims.sub.is_empty() || claims.sub.len() > 128 || claims.auth_time > agora + 60 {
+    if claims.sub.is_empty() || claims.sub.len() > 128 || claims.iat > agora + 60 || claims.auth_time > agora + 60 {
         return Err(AppError::unauthorized("token inválido ou expirado"));
     }
     conferir_email_confirmado(&claims.firebase.sign_in_provider, claims.email_verified)?;
@@ -430,6 +438,13 @@ mod tests {
     fn auth_time_no_futuro_e_rejeitado() {
         let mut c = claims("uid");
         c.auth_time = agora() + 3600;
+        assert!(validar(&assinar(&c)).is_err());
+    }
+
+    #[test]
+    fn iat_no_futuro_e_rejeitado() {
+        let mut c = claims("uid");
+        c.iat = agora() + 3600;
         assert!(validar(&assinar(&c)).is_err());
     }
 

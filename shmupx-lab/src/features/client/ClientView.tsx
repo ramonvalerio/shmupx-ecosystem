@@ -3,6 +3,7 @@ import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import { IconAlert, IconMonitor, IconRefresh } from "../../components/ui/Icons";
 import { getClientOverview, type ClientOverview, type DownloadPlatform } from "../../lib/backend";
+import { errorMessage } from "../../lib/format";
 
 type Period = "week" | "month" | "quarter" | "semester" | "year";
 
@@ -105,7 +106,7 @@ export default function ClientView() {
       setData(await getClientOverview());
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setLoading(false);
     }

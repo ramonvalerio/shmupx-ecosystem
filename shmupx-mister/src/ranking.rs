@@ -57,10 +57,10 @@ pub fn tela_local(titulo: &str, modo: &str, linhas: &[Linha]) -> String {
     tela
 }
 
-/// Tela do ranking online. O MiSTer ainda não fala com o backend.
+/// Tela do ranking online, que o MiSTer ainda não mostra (as partidas já são enviadas ao backend).
 pub fn tela_online(titulo: &str, modo: &str) -> String {
     let mut tela = cabecalho(titulo, modo, " local  [ONLINE]");
-    tela.push_str(" Ranking online ainda nao\n disponivel no MiSTer.\n\n Por enquanto as partidas\n ficam so no ranking local.\n");
+    tela.push_str(" Ranking online ainda nao\n disponivel no MiSTer.\n\n Veja o ranking online\n no app ou no site.\n");
     tela
 }
 

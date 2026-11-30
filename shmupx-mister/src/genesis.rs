@@ -19,7 +19,7 @@ pub fn endereco_ra(deslocamento_68k: u32) -> u32 {
 pub fn deslocamento_wram(endereco: u32) -> Option<u32> {
     match endereco {
         e if e < TAMANHO_WRAM as u32 => Some(e),
-        e if e >= INICIO_WRAM_68K => Some(e - INICIO_WRAM_68K),
+        e if (INICIO_WRAM_68K..INICIO_WRAM_68K + TAMANHO_WRAM as u32).contains(&e) => Some(e - INICIO_WRAM_68K),
         _ => None,
     }
 }

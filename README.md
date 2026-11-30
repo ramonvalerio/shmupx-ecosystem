@@ -5,11 +5,12 @@ Monorepositório do ShmupX. Cada aplicação mantém suas dependências e comand
 | Diretório | Responsabilidade |
 | --- | --- |
 | `shmupx-client/` | Aplicativo do jogador: interface React, sessão, captura e integração nativa Tauri/Rust. |
-| `shmupx_offline/` | Validação local de vídeos, com um script específico por jogo. Earthion é o primeiro. |
+| `shmupx_offline/` | Protótipo antigo da validação local de vídeos (Earthion). O Client usa `shmupx-lab/validators`. |
 | `shmupx-mister/` | Agente para MiSTer FPGA (jogo no hardware, em CRT): lê o placar da RAM do core. Protótipo. |
-| `shmupx-lab/` | Ferramentas administrativas de mapeamento e preparação de recursos de análise. |
+| `shmupx-lab/` | Ferramentas administrativas de mapeamento e preparação de recursos de análise; em `validators/`, os scripts de validação por jogo que o Client roda. |
 | `shmupx-backend/` | API Rust, persistência, regras de submissão e ranking. |
-| `shmupx-frontend/` | Portal web público. |
+| `shmupx-mobile/` | ShmupX Lite, app Android (Tauri): salas, chat, ranking e lives. |
+| `shmupx-mister-link/` | Biblioteca Rust de acesso ao MiSTer pela rede (FTP e SSH), usada pelo Client e pelo Lite. |
 | `shmupx-infra/` | Infraestrutura e configuração de ambientes. |
 | `docs/adr/` | Decisões de arquitetura e sua evolução. |
 | `docs/specs/` | Contratos e regras entre componentes. |
@@ -18,16 +19,17 @@ Monorepositório do ShmupX. Cada aplicação mantém suas dependências e comand
 
 O cliente grava o vídeo; o validador do jogo extrai os dados da gameplay localmente. O backend continua responsável pela decisão de aceitar uma submissão no ranking. Extração de placar não é prova completa de integridade da partida.
 
-O módulo Python já pode ser executado separadamente. O cliente já chama o adaptador Python ao encerrar a captura, sem fallback de pontuação. O fluxo completo ainda depende do catálogo real (UUID do backend associado ao ID do script), autenticação, Python instalado e validação com vídeos reais. O ONNX experimental permanece no código, fora do caminho de submissão. Consulte [a decisão vigente](docs/adr/004-validadores-offline-por-jogo.md), [o contrato](docs/specs/003-validadores-offline.md) e [o guia do validador](shmupx_offline/README.md).
+Os validadores ficam em `shmupx-lab/validators` (motor genérico e um script por versão em `games/<jogo>/<versão>/`). O Client roda essa pasta em desenvolvimento e, instalado, o `shmupx-validator.exe` empacotado com os scripts aceitos, sem fallback de pontuação. Consulte [a decisão vigente](docs/adr/004-validadores-offline-por-jogo.md), [o contrato](docs/specs/003-validadores-offline.md), [a integração com o Client](docs/specs/004-integracao-offline-client.md) e [o guia do validador](shmupx-lab/validators/README.md).
 
 ```powershell
-cd shmupx_offline
+cd shmupx-lab\validators
+.\.venv\Scripts\Activate.ps1
 python analyze.py --list-games
 python analyze.py "D:\videos\earthion.mp4" --game earthion --player "Jogador" --out resultado.json
 python -m unittest discover -s tests -v
 ```
 
-Instale primeiro as dependências do módulo em ambiente virtual conforme seu README. O fluxo padrão não utiliza rede.
+Instale primeiro as dependências em ambiente virtual conforme o README da pasta. O fluxo padrão não utiliza rede.
 
 ## Organização do desenvolvimento
 
@@ -40,4 +42,4 @@ Instale primeiro as dependências do módulo em ambiente virtual conforme seu RE
 
 ## Banco da plataforma: Firebase
 
-O destino definido é Firebase Authentication + Firestore Standard, cobrindo perfis, jogos, eventos, gameplays, análises, fichas e rankings. A configuração local e seus testes ficam em [shmupx-infra/firebase](shmupx-infra/firebase/README.md). O banco já foi criado no console e suas regras e índices foram publicados após nove testes de acesso. A integração do aplicativo e a migração do backend PostgreSQL/Supabase ainda estão pendentes. Os vídeos continuam locais no estágio inicial.
+Firebase Authentication + Firestore Standard, cobrindo perfis, jogos, eventos, gameplays, análises, fichas e rankings. A configuração local e seus testes ficam em [shmupx-infra/firebase](shmupx-infra/firebase/README.md). O Client, o Lab, o Lite e o backend já usam o Firebase; o backend só mantém rotas legadas no PostgreSQL/Supabase quando `DATABASE_URL` existe. Os vídeos continuam locais.

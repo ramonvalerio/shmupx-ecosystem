@@ -61,7 +61,8 @@
 .tut-skip { padding: 4px 0; border: 0; background: transparent; color: var(--tut-dim); font: inherit; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
 .tut-skip:hover { color: var(--tut-text); }
 .tut-next { height: 32px; padding: 0 24px 0 14px; border: 0; background: var(--tut-cyan); color: var(--tut-ink); font: inherit; font-size: 13px; letter-spacing: .1em; text-transform: uppercase; cursor: pointer; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%); }
-.tut-next:hover { background: #8ffdff; }
+.tut-next:hover { background: color-mix(in srgb, var(--tut-cyan) 75%, #fff); }
+.theme-light .tut-next:hover { background: color-mix(in srgb, var(--tut-cyan) 85%, #000); }
 .tut-close { position: absolute; top: 0; right: 0; width: 34px; height: 34px; border: 0; border-left: 1px solid var(--tut-rule); background: transparent; color: var(--tut-dim); font: inherit; font-size: 18px; line-height: 1; cursor: pointer; }
 .tut-close:hover { color: var(--tut-text); background: #ffffff0a; }
 .tut-root button:focus-visible { outline: 2px solid var(--tut-cyan); outline-offset: 2px; }

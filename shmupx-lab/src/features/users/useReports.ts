@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listReports, type ChatReport } from "../../lib/backend";
+import { errorMessage } from "../../lib/format";
 
 const ATUALIZAR_A_CADA_MS = 30_000;
 
@@ -7,18 +8,26 @@ const ATUALIZAR_A_CADA_MS = 30_000;
 export function useReports(enabled: boolean) {
   const [reports, setReports] = useState<ChatReport[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
 
   const reload = useCallback(async () => {
+    const id = ++requestId.current;
     try {
-      setReports(await listReports());
+      const list = await listReports();
+      if (id !== requestId.current) return;
+      setReports(list);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (id === requestId.current) setError(errorMessage(e));
     }
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      requestId.current++;
+      setReports([]);
+      return;
+    }
     void reload();
     const timer = window.setInterval(() => void reload(), ATUALIZAR_A_CADA_MS);
     return () => window.clearInterval(timer);
@@ -26,6 +35,7 @@ export function useReports(enabled: boolean) {
 
   /** Aplica a denúncia que o backend acabou de confirmar. */
   const replace = useCallback((report: ChatReport) => {
+    requestId.current++;
     setReports((current) => current.map((r) => (r.id === report.id ? report : r)));
   }, []);
 

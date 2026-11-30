@@ -7,6 +7,13 @@ pub mod notas;
 pub mod ranked;
 pub mod validacao;
 
+pub(crate) fn sem_janela(comando: &mut tokio::process::Command) {
+    #[cfg(windows)]
+    comando.creation_flags(0x0800_0000);
+    #[cfg(not(windows))]
+    let _ = comando;
+}
+
 pub fn run() {
   tauri::Builder::default()
     .plugin(tauri_plugin_dialog::init())

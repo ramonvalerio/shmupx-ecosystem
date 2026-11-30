@@ -23,15 +23,15 @@ export const STATUS_TONE: Record<ClientRelease["status"], "warning" | "info" | "
   cancelled: "danger",
 };
 
-export function formatDateTime(iso: string | undefined | Date): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+function formatUtc(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${date.getUTCFullYear()} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())} UTC`;
 }
 
 /** Mesmo texto que o backend publica no aviso (services/notificacoes.rs::textos_da_versao). */
 export function noticePreview(version: string, title: string, mandatory: boolean, lead: ReleaseLead, now = new Date()) {
   const releaseAt = new Date(now.getTime() + LEAD_MS[lead]);
-  const when = lead === "urgent" ? "Disponível agora." : `Chega em ${formatDateTime(releaseAt)}.`;
+  const when = lead === "urgent" ? "Disponível agora." : `Chega em ${formatUtc(releaseAt)}.`;
   return {
     title: `ShmupX Client ${version}: ${title || "(sem título)"}`,
     summary: `${when}${mandatory ? " Atualização obrigatória para continuar jogando." : ""}`,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../i18n";
 import { useDialogFocus } from "./useDialogFocus";
+import { errorMessage } from "../data/errorMessage";
 
 const VIEW = 280;
 const OUTPUT = 160;
@@ -58,6 +59,7 @@ export default function AvatarEditor({ current, onClose, onSaved }: { current: s
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const drag = useRef<{ x: number; y: number; start: Placement } | null>(null);
+  const picked = useRef(false);
 
   function load(file: File | undefined) {
     if (!file) return;
@@ -65,17 +67,19 @@ export default function AvatarEditor({ current, onClose, onSaved }: { current: s
     if (file.size > 15 * 1024 * 1024) { setError(t("Imagem grande demais (máximo 15 MB).")); return; }
     const url = URL.createObjectURL(file);
     const next = new Image();
-    next.onload = () => { setImage(next); setPlacement({ zoom: 1, x: 0, y: 0, rotation: 0 }); setError(null); };
-    next.onerror = () => setError(t("Não foi possível abrir essa imagem."));
+    next.onload = () => { URL.revokeObjectURL(url); picked.current = true; setImage(next); setPlacement({ zoom: 1, x: 0, y: 0, rotation: 0 }); setError(null); };
+    next.onerror = () => { URL.revokeObjectURL(url); setError(t("Não foi possível abrir essa imagem.")); };
     next.src = url;
   }
 
   // Imagem atual do perfil como ponto de partida.
   useEffect(() => {
     if (!current) return;
+    let alive = true;
     const start = new Image();
-    start.onload = () => setImage(start);
+    start.onload = () => { if (alive && !picked.current) setImage(start); };
     start.src = current;
+    return () => { alive = false; };
   }, [current]);
 
   useEffect(() => {
@@ -102,7 +106,7 @@ export default function AvatarEditor({ current, onClose, onSaved }: { current: s
       await invoke("perfil_avatar", { avatar: exportAvatar(image, placement) });
       onSaved();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(errorMessage(failure));
     } finally {
       setSaving(false);
     }
@@ -111,7 +115,7 @@ export default function AvatarEditor({ current, onClose, onSaved }: { current: s
   async function remove() {
     setSaving(true);
     try { await invoke("perfil_avatar", { avatar: null }); onSaved(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    catch (failure) { setError(errorMessage(failure)); }
     finally { setSaving(false); }
   }
 
@@ -138,6 +142,8 @@ export default function AvatarEditor({ current, onClose, onSaved }: { current: s
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={() => { drag.current = null; }}
+                onPointerCancel={() => { drag.current = null; }}
+                onLostPointerCapture={() => { drag.current = null; }}
                 onWheel={(event) => zoomBy(event.deltaY < 0 ? 0.1 : -0.1)}
                 aria-label={t("Pré-visualização do avatar")}
               />

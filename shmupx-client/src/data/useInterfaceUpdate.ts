@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { markScreenForRestore } from "./estadoLocal";
+import { useCountdownAction } from "./useAutoUpdate";
 
 /** Aviso antes de recarregar sozinho, com "Recarregar agora" e "Depois". */
 const RECARREGAR_EM_S = 10;
@@ -17,7 +18,6 @@ const RECARREGAR_EM_S = 10;
  */
 export function useInterfaceUpdate(busy: boolean) {
   const [ready, setReady] = useState<string | null>(null);
-  const [countdown, setCountdown] = useState<number | null>(null);
   const [postponed, setPostponed] = useState(false);
   const [applying, setApplying] = useState(false);
 
@@ -44,28 +44,7 @@ export function useInterfaceUpdate(busy: boolean) {
     }
   }, [ready, busy]);
 
-  const apply = useRef(applyNow);
-  apply.current = applyNow;
-  const waiting = ready !== null && !busy && !postponed && !applying;
-  useEffect(() => {
-    if (!waiting) {
-      setCountdown(null);
-      return;
-    }
-    let left = RECARREGAR_EM_S;
-    setCountdown(left);
-    const timer = window.setInterval(() => {
-      left -= 1;
-      if (left > 0) {
-        setCountdown(left);
-        return;
-      }
-      window.clearInterval(timer);
-      setCountdown(null);
-      void apply.current();
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [waiting]);
+  const countdown = useCountdownAction(ready !== null && !busy && !postponed && !applying, RECARREGAR_EM_S, applyNow);
 
   const postpone = useCallback(() => setPostponed(true), []);
 

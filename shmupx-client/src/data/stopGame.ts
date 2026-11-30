@@ -28,7 +28,7 @@ export async function stopGame({ uid, recording, practicePid }: {
     if (getClientMisterGame() || playing?.platform === "mister") {
       const player = readMisterPlayer();
       const host = player?.host || readMisterLibrary()?.host;
-      if (host) await invoke("mister_parar", { host, ...misterAuth(player?.password) }).catch(() => undefined);
+      if (host) await invoke("mister_parar", { host, ...misterAuth(player?.password) }).catch((error) => console.warn("MiSTer: falha ao parar o jogo:", error));
       setClientMisterGame(null);
       if (uid) await clearPlaying(uid);
       return;

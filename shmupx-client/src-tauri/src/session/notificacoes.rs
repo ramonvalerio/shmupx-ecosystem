@@ -22,7 +22,8 @@ fn id_seguro(id: &str) -> Result<&str, String> {
         && id.len() <= 64
         && id
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !id.chars().all(|c| c == '.');
     if ok {
         Ok(id)
     } else {
@@ -92,6 +93,8 @@ mod tests {
     fn id_de_notificacao_nao_vira_caminho() {
         assert!(id_seguro("release-0.2.0").is_ok());
         assert!(id_seguro("../me").is_err());
+        assert!(id_seguro("..").is_err());
+        assert!(id_seguro(".").is_err());
         assert!(id_seguro("a/b").is_err());
         assert!(id_seguro("").is_err());
     }

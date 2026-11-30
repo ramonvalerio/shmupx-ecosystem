@@ -9,7 +9,7 @@ use serde_json::Value;
 use shmupx_mister_link::{rede, ssh};
 use tauri::{AppHandle, Emitter, State};
 
-const BACKEND: &str = match option_env!("SHMUPX_BACKEND_URL") {
+pub(crate) const BACKEND: &str = match option_env!("SHMUPX_BACKEND_URL") {
     Some(url) => url,
     None => "https://shmupx-backend-230979440400.us-central1.run.app",
 };
@@ -18,14 +18,6 @@ const BACKEND: &str = match option_env!("SHMUPX_BACKEND_URL") {
 /// MiSTer ao backend.
 #[derive(Default)]
 pub struct Sessao(pub Mutex<Option<String>>);
-
-/// Acesso ao MiSTer: usuário e senha informados, ou os de fábrica (`root` / `1`).
-fn acesso(usuario: &Option<String>, senha: &Option<String>) -> (String, String) {
-    (
-        shmupx_mister_link::usuario_ou_padrao(usuario.as_deref()).to_string(),
-        shmupx_mister_link::senha_ou_padrao(senha.as_deref()).to_string(),
-    )
-}
 
 async fn backend_post(sessao: &Sessao, caminho: &str) -> Result<Value, String> {
     backend(sessao, reqwest::Method::POST, caminho, "entre na sua conta para conectar o MiSTer").await
@@ -72,10 +64,10 @@ pub fn limpar_token_autenticacao(sessao: State<'_, Sessao>) {
     *sessao.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Procura o MiSTer na rede Wi-Fi do celular (SSH com o usuário e a senha, padrão `root` / `1`).
+/// Procura o MiSTer na rede Wi-Fi do celular (SSH só com o acesso de fábrica `root` / `1`).
 #[tauri::command]
 pub async fn mister_procurar(usuario: Option<String>, senha: Option<String>) -> Result<Vec<String>, String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     shmupx_mister_link::descoberta::procurar(&usuario, &senha).await
 }
 
@@ -99,7 +91,7 @@ pub async fn mister_conectar(app: AppHandle, sessao: State<'_, Sessao>, host: St
     }
     let resposta = backend_post(&sessao, "/api/mister/tokens/direct").await?;
     let token = resposta["token"].as_str().filter(|t| t.starts_with("sxm_")).ok_or("o ShmupX não devolveu o token do MiSTer")?.to_string();
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     ssh::instalar(host.trim(), &usuario, &senha, &username, &token, BACKEND, |etapa| {
         let _ = app.emit("mister://etapa", etapa.to_string());
     })
@@ -115,27 +107,27 @@ pub async fn mister_enviar_token(sessao: State<'_, Sessao>) -> Result<Value, Str
 /// Modos em que o jogador tem cada jogo no menu ShmupX do MiSTer (SSH).
 #[tauri::command]
 pub async fn mister_jogos_do_jogador(host: String, usuario: Option<String>, senha: Option<String>, username: String) -> Result<Vec<ssh::JogoNoMenu>, String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     ssh::jogos_no_menu(host.trim(), &usuario, &senha, &username).await
 }
 
 /// Abre o jogo na TV (como escolher no menu do MiSTer).
 #[tauri::command]
 pub async fn mister_iniciar(host: String, usuario: Option<String>, senha: Option<String>, caminho: String) -> Result<(), String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     ssh::abrir(host.trim(), &usuario, &senha, &caminho).await
 }
 
 /// Para o jogo: o MiSTer volta ao menu e o agente grava a partida.
 #[tauri::command]
 pub async fn mister_parar(host: String, usuario: Option<String>, senha: Option<String>) -> Result<(), String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     ssh::voltar_ao_menu(host.trim(), &usuario, &senha).await
 }
 
 /// Jogos do Lab marcados com MiSTer que o MiSTer tem: entram no menu ShmupX dele (só acrescenta).
 #[tauri::command]
 pub async fn mister_sincronizar_menu(host: String, usuario: Option<String>, senha: Option<String>, jogos: Vec<shmupx_mister_link::menu::JogoParaMenu>) -> Result<Vec<String>, String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     shmupx_mister_link::menu::sincronizar(host.trim(), &usuario, &senha, &jogos).await
 }

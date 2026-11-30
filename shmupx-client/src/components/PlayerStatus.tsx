@@ -3,6 +3,7 @@ import { useI18n } from "../i18n";
 import { playingWhere, useAccountPlaying, type PlayingNow } from "../data/playing";
 import { stopGame, useStoppingGame } from "../data/stopGame";
 import { useRecordGameplay } from "../data/recordGameplay";
+import { errorMessage } from "../data/errorMessage";
 
 const KIND_LABEL: Record<PlayingNow["kind"], string> = { training: "Treino", ranked: "Ranked", live: "Live" };
 
@@ -32,7 +33,7 @@ export default function PlayerStatus({ uid, recording, practiceGames }: {
       const practicePid = playing?.device === "pc" ? practiceGames[playing.gameId] : undefined;
       await stopGame({ uid, recording: Boolean(recording), practicePid });
     } catch (failure) {
-      setError(typeof failure === "string" ? failure : failure instanceof Error ? failure.message : String(failure));
+      setError(errorMessage(failure));
     }
   }
 

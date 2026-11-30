@@ -270,8 +270,17 @@ pub fn roms_dos_jogos(pasta_roms: &Path, catalogo: Option<&Path>) -> BTreeMap<St
 /// Só os jogos publicados (`permitidos`: ids do catálogo, da interface) e as entradas que eles exigem.
 fn so_publicados(mut lista: BTreeMap<String, Entrada>, permitidos: &[String]) -> BTreeMap<String, Entrada> {
     let mut ficam: Vec<String> = lista.keys().filter(|n| permitidos.contains(n)).cloned().collect();
-    let exigidos: Vec<String> = ficam.iter().flat_map(|n| lista[n].require.clone()).collect();
-    ficam.extend(exigidos);
+    let mut i = 0;
+    while i < ficam.len() {
+        if let Some(entrada) = lista.get(&ficam[i]) {
+            for exigido in &entrada.require {
+                if !ficam.contains(exigido) {
+                    ficam.push(exigido.clone());
+                }
+            }
+        }
+        i += 1;
+    }
     let fora: Vec<&String> = lista.keys().filter(|n| !ficam.contains(n)).collect();
     if !fora.is_empty() {
         // Aviso (o log do Client instalado só guarda avisos e erros): o jogador vê por que não baixou.
@@ -292,6 +301,8 @@ fn faltando(lista: &BTreeMap<String, Entrada>, tem: &[String]) -> Vec<(String, S
     }
     let mut nomes: Vec<(String, String)> = roms_da_lista(lista).into_iter().map(|(id, r)| (id, r.rom)).filter(|(_, rom)| !tem.contains(rom)).collect();
     nomes.sort_by_key(|(id, _)| !exigidos.contains(&id));
+    let mut vistos = std::collections::HashSet::new();
+    nomes.retain(|(_, rom)| vistos.insert(rom.clone()));
     nomes
 }
 

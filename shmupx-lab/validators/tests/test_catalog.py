@@ -51,7 +51,15 @@ class CatalogTests(unittest.TestCase):
                 get_script("earthion", version, games_dir=self.games)
 
     def test_manifest_must_match_its_folder_and_name_a_known_analyzer(self):
-        write_script(self.games, "ketsui", "1.0.0", version_override=None)
+        ketsui = write_script(self.games, "ketsui", "1.0.0")
+        (ketsui / "script.json").write_text(json.dumps(dict(game="ketsui", version="1.0.1", status="approved",
+                                                            analyzer="hud_score")), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            scripts(self.games)
+        (ketsui / "script.json").write_text("[]", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            scripts(self.games)
+        (ketsui / "script.json").unlink()
         bad = write_script(self.games, "ibara", "1.0.0", analyzer="os.path")
         with self.assertRaises(ValueError):
             scripts(self.games)

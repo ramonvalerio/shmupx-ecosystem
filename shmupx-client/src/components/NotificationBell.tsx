@@ -3,6 +3,7 @@ import { useI18n } from "../i18n";
 import type { NotificationSummary } from "../data/useNotifications";
 import { useNetplayInvites } from "../data/netplay";
 import { NetplayInviteCards } from "./NetplayCenter";
+import { runDate } from "./AccountPages";
 
 interface NotificationBellProps {
   items: NotificationSummary[];
@@ -12,10 +13,6 @@ interface NotificationBellProps {
   onOpen: (id: string | null) => void;
   /** Painel aberto: devolve as não lidas e as marca como lidas no servidor. */
   onSeen: () => Promise<NotificationSummary[]>;
-}
-
-export function formatDate(iso: string, locale: string): string {
-  return new Date(iso).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 }
 
 /**
@@ -97,7 +94,7 @@ export default function NotificationBell({ items, unread, error, onOpen, onSeen 
                     <span className="notification-text">
                       <strong>{item.title}</strong>
                       <span>{item.summary}</span>
-                      <time dateTime={item.created_at}>{formatDate(item.created_at, locale)}</time>
+                      <time dateTime={item.created_at}>{runDate(item.created_at, locale)}</time>
                     </span>
                   </button>
                 </li>

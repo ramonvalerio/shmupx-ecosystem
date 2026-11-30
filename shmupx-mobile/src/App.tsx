@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@client/auth/useAuth";
-import { useCatalog } from "@client/data/useCatalog";
+import { useCatalogState } from "@client/data/useCatalog";
 import { useI18n } from "@client/i18n";
 import LoginScreen from "./LoginScreen";
 import RoomList from "./RoomList";
@@ -19,9 +19,12 @@ import { useBackLayer } from "./back";
 export default function App() {
   const { t } = useI18n();
   const auth = useAuth();
-  const rooms = useCatalog(auth.state.status === "signed-in");
+  const catalog = useCatalogState(auth.state.status === "signed-in");
+  const rooms = catalog.rooms;
   const [roomId, setRoomId] = useState<string | null>(null);
   const [settings, setSettings] = useState(false);
+  const uid = auth.state.status === "signed-in" ? auth.state.profile.uid : null;
+  useEffect(() => { setRoomId(null); setSettings(false); }, [uid]);
   const [preset, setPreset] = usePreset();
   const [theme, setTheme] = useTheme();
   // Voltar do Android: fecha os ajustes sem fechar o app (a sala cuida da própria saída).
@@ -38,6 +41,8 @@ export default function App() {
   else screen = (
     <RoomList
       rooms={rooms}
+      catalogStatus={catalog.status}
+      onRetryCatalog={catalog.retry}
       uid={profile.uid}
       profileName={profile.displayName}
       preset={preset}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useState } from "react";
 import type { GameMode } from "@client/types/room";
 import { PREFERENCES_KEY } from "@client/components/settingsState";
 import type { Language } from "@client/i18nMessages";
@@ -57,7 +57,7 @@ export function applyTheme(theme: Theme) {
 
 export function useTheme(): [Theme, (next: Theme) => void] {
   const [theme, setTheme] = useState(readTheme);
-  useEffect(() => applyTheme(theme), [theme]);
+  useLayoutEffect(() => applyTheme(theme), [theme]);
   const save = useCallback((next: Theme) => { setTheme(next); writeJson(THEME_KEY, next); }, []);
   return [theme, save];
 }

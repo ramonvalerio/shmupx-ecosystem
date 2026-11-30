@@ -11,7 +11,7 @@ use crate::firestore::valor::{ler_mapa, ler_texto};
 use crate::firestore::Firestore;
 use crate::middleware::firebase::FirebaseUser;
 use crate::middleware::jogador::{exigir_jogador, Origem};
-use crate::routes::notificacoes::versao_do_client;
+use crate::routes::notificacoes::{sistema_do_client, versao_do_client};
 use crate::routes::ranking_publico;
 use crate::services::destaques::{self, DepoisDoEnvio};
 use crate::services::gameplays::{self, Detalhes, Resultado, RunEncerrada, RunIniciada, RunSubmetida};
@@ -64,14 +64,16 @@ async fn iniciar_run(
     headers: HeaderMap,
     Json(payload): Json<IniciarRunPayload>,
 ) -> Result<(StatusCode, Json<RunIniciada>), AppError> {
+    let versao_do_pc = versao_do_client(&headers);
+    let (bloqueio, versao_em_dia) = tokio::join!(usuarios::bloqueio(&firestore, &usuario.uid), async {
+        // A versão obrigatória vale para o Client de PC; o MiSTer não manda versão de Client.
+        if origem == "pc" { versoes::exigir_versao_em_dia(&firestore, versao_do_pc.as_deref(), sistema_do_client(&headers)).await } else { Ok(()) }
+    });
     // Conta banida ou desativada no Users Manager do Lab não gasta ficha nem grava run.
-    if let Some(motivo) = usuarios::bloqueio(&firestore, &usuario.uid).await? {
+    if let Some(motivo) = bloqueio? {
         return Err(AppError::forbidden(motivo));
     }
-    // A versão obrigatória vale para o Client de PC; o MiSTer não manda versão de Client.
-    if origem == "pc" {
-        versoes::exigir_versao_em_dia(&firestore, versao_do_client(&headers).as_deref()).await?;
-    }
+    versao_em_dia?;
     let live_broadcast_id = payload.live_broadcast_id.filter(|id| !id.is_empty());
     let evento_id = payload.evento_id.filter(|id| !id.is_empty());
     let detalhes = Detalhes { modo: payload.modo, versao: payload.versao, origem, live_broadcast_id, evento_id };
@@ -207,6 +209,7 @@ async fn depois_do_resultado(
         eprintln!("recordes: run {}: {e:?}", run.run_id);
         true
     });
+    ranking_publico::resultado_novo(jogo_id);
     let mut depois = destaques::depois_do_envio(fs, youtube, uid, &run.run_id, jogo_id).await;
     if depois.posicao.is_none() && !online {
         depois.posicao = destaques::posicao_fora_do_recorde(fs, uid, jogo_id, modo, marca).await;
@@ -222,6 +225,9 @@ async fn submeter_run(
     Extension(usuario): Extension<FirebaseUser>,
     Json(payload): Json<SubmeterRunPayload>,
 ) -> Result<Json<RespostaEnvio>, AppError> {
+    if let Some(motivo) = usuarios::bloqueio(&firestore, &usuario.uid).await? {
+        return Err(AppError::forbidden(motivo));
+    }
     let resultado = Resultado::from(payload.resultado);
     let run = gameplays::submeter(&firestore, &usuario.uid, &payload.run_id, &payload.jogo_id, resultado.clone()).await?;
     // O modo e a live da run, lidos antes da poda: uma run abaixo do recorde sai do banco.

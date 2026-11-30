@@ -18,6 +18,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 use tokio::io::AsyncWriteExt;
 
+use crate::util::travar;
+
 /// Taxa usada quando não há loopback (só silêncio).
 pub const TAXA_PADRAO: u32 = 48_000;
 /// Acima disto (em segundos) de áudio acumulado, o mais antigo é descartado para não atrasar.
@@ -33,10 +35,6 @@ impl Drop for Loopback {
     fn drop(&mut self) {
         self.parar.store(true, Ordering::SeqCst);
     }
-}
-
-fn travar<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// Som do processo `pid` (e dos filhos); sem ele, o da saída padrão.
@@ -112,7 +110,9 @@ fn iniciar_saida() -> Result<Loopback, String> {
             };
             match abrir() {
                 Ok((stream, taxa)) => {
-                    let _ = pronto_tx.send(Ok(taxa));
+                    if pronto_tx.send(Ok(taxa)).is_err() {
+                        return;
+                    }
                     while !sinal.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(50));
                     }
@@ -352,9 +352,10 @@ mod processo {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 match abrir(pid) {
                     Ok(c) => {
-                        let _ = pronto_tx.send(Ok(()));
-                        if let Err(e) = ler(&c, &destino, &sinal) {
-                            log::warn!("live: o som do jogo parou: {e}");
+                        if pronto_tx.send(Ok(())).is_ok() {
+                            if let Err(e) = ler(&c, &destino, &sinal) {
+                                log::warn!("live: o som do jogo parou: {e}");
+                            }
                         }
                         let _ = c.cliente.Stop();
                         let _ = CloseHandle(c.evento);

@@ -18,7 +18,7 @@ import NotificationPage from "./NotificationPage";
 import { useNotifications } from "../data/useNotifications";
 import { useAutoUpdate } from "../data/useAutoUpdate";
 import { useInterfaceUpdate } from "../data/useInterfaceUpdate";
-import { useCountdown, useLive } from "../data/useLive";
+import { liveActive, useCountdown, useLive } from "../data/useLive";
 import { AMBIENTE, type PlayerProfile } from "../auth/firebase";
 import { leaveRoomPresence, usePresenceHeartbeat, videoIdFromUrl } from "../data/useRoomPresence";
 import { useAccountPlaying } from "../data/playing";
@@ -123,7 +123,7 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
   const liveCountdown = useCountdown(live.state.status === "live" ? live.state.ends_at_ms : null);
   const liveRoom = rooms.find((room) => room.id === live.state.game_id);
   // Instalar fecha o app (e troca o motor): nunca com uma gravação, um jogo aberto ou uma live.
-  const updateBusy = Boolean(recordingRoom) || Object.keys(practiceGames).length > 0 || (live.state.status !== "idle" && live.state.status !== "failed");
+  const updateBusy = Boolean(recordingRoom) || Object.keys(practiceGames).length > 0 || liveActive(live.state);
   const autoUpdate = useAutoUpdate(updateBusy);
   // Interface nova sem instalador: um recarregar rápido (a atualização do programa, se houver, vem antes).
   const interfaceUpdate = useInterfaceUpdate(updateBusy || autoUpdate.state.status !== "idle");
@@ -181,11 +181,11 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
   }, [rooms]);
 
   // Com 5 salas abertas, abrir outra pergunta qual sair (a nova entra no lugar dela).
-  const [pendingOpen, setPendingOpen] = useState<{ id: string; ranking: boolean } | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<{ id: string; tab?: "ranking" | "events" } | null>(null);
   const pendingRoom = rooms.find((room) => room.id === pendingOpen?.id) ?? null;
   const limitDialogRef = useDialogFocus(pendingRoom !== null, () => setPendingOpen(null));
 
-  function enterRoom(id: string, ranking: boolean, replacing?: string) {
+  function enterRoom(id: string, tab: "ranking" | "events" | undefined, replacing?: string) {
     if (replacing) {
       void leaveRoomPresence(replacing, profile.uid);
       clearRoomSession(profile.uid, replacing);
@@ -200,11 +200,12 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
     setActiveRoomId(id);
     onSelectRoom(id);
     setSection("collection");
-    if (ranking) setRanking(id, true);
+    if (tab === "ranking") setRanking(id, true);
+    if (tab === "events") setEvents(id, true);
   }
-  function openGame(id: string, ranking = false) {
-    if (!openRoomIds.includes(id) && openRoomIds.length >= MAX_OPEN_ROOMS) { setPendingOpen({ id, ranking }); return; }
-    enterRoom(id, ranking);
+  function openGame(id: string, tab?: "ranking" | "events") {
+    if (!openRoomIds.includes(id) && openRoomIds.length >= MAX_OPEN_ROOMS) { setPendingOpen({ id, tab }); return; }
+    enterRoom(id, tab);
   }
   function activateRoom(id: string) { setActiveRoomId(id); onSelectRoom(id); }
   function closeRoom(id: string) {
@@ -286,9 +287,9 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
     crumbs.push({ label: crumbRoom.title, onClick: () => (inRoom ? showRoom(crumbRoom.id) : openGame(crumbRoom.id)), current: inRoom && !inRanking && !inEvents });
     // Ranking e Eventos só nos jogos com ranking (Ranked Mode disponível).
     if (isSupported(crumbRoom)) {
-      crumbs.push({ label: t("Ranking"), onClick: () => (inRoom ? setRanking(crumbRoom.id, true) : openGame(crumbRoom.id, true)), current: inRanking });
+      crumbs.push({ label: t("Ranking"), onClick: () => (inRoom ? setRanking(crumbRoom.id, true) : openGame(crumbRoom.id, "ranking")), current: inRanking });
       // Eventos: depois do Ranking. Fora da sala, abre a sala já nessa aba.
-      crumbs.push({ label: t("Eventos"), onClick: () => { if (!inRoom) openGame(crumbRoom.id); setEvents(crumbRoom.id, true); }, current: inEvents });
+      crumbs.push({ label: t("Eventos"), onClick: () => (inRoom ? setEvents(crumbRoom.id, true) : openGame(crumbRoom.id, "events")), current: inEvents });
     }
   }
 
@@ -504,7 +505,7 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
       {pendingRoom && pendingOpen && (
         <RoomLimitDialog dialogRef={limitDialogRef} max={MAX_OPEN_ROOMS} entering={pendingRoom} recordingRoomId={recordingRoomId} myUid={profile.uid}
           rooms={openRoomIds.map((id) => rooms.find((room) => room.id === id)).filter((room): room is GameRoom => room !== undefined)}
-          onPick={(id) => { enterRoom(pendingOpen.id, pendingOpen.ranking, id); setPendingOpen(null); }} onClose={() => setPendingOpen(null)} />
+          onPick={(id) => { enterRoom(pendingOpen.id, pendingOpen.tab, id); setPendingOpen(null); }} onClose={() => setPendingOpen(null)} />
       )}
       {closingRoom && (
         <div className="controller-dialog-backdrop">

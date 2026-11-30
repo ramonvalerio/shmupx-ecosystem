@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { formatDuration, formatScore, queuePosition, type Expected, type ValidationVideo } from "../../lib/validation";
 import { LinkActions, PrimaryAction } from "./VideoActions";
 import VideoStatus from "./VideoStatus";
@@ -23,9 +23,14 @@ function ExpectedScoreInput({ video, onSave }: { video: ValidationVideo; onSave:
   const stored = video.gabarito.placar === null ? "" : String(video.gabarito.placar);
   const [value, setValue] = useState(stored);
   const [invalid, setInvalid] = useState(false);
+  const cancelled = useRef(false);
   useEffect(() => setValue(stored), [stored]);
 
   async function commit() {
+    if (cancelled.current) {
+      cancelled.current = false;
+      return;
+    }
     const text = value.replace(/[.\s]/g, "").trim();
     if (text === stored) return;
     const placar = text === "" ? null : Number(text);
@@ -40,6 +45,7 @@ function ExpectedScoreInput({ video, onSave }: { video: ValidationVideo; onSave:
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Enter") event.currentTarget.blur();
     if (event.key === "Escape") {
+      cancelled.current = true;
       setValue(stored);
       setInvalid(false);
       event.currentTarget.blur();

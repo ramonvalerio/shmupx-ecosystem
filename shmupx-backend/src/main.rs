@@ -74,8 +74,6 @@ async fn servidor() {
         exit(1);
     }));
 
-    // Permissiva de propósito: ambiente de dev local, liberando o shmupx-frontend (Next.js)
-    // e os apps Tauri. Antes de ir para produção, trocar por uma allowlist de origens real.
     let cors = CorsLayer::permissive();
 
     // Troca do código de login do app desktop: o segredo do cliente OAuth fica só aqui.
@@ -101,11 +99,14 @@ async fn servidor() {
     // Distribuições de fichas agendadas (Coins Manager): conferidas junto com as requisições, já que o
     // Cloud Run só dá CPU enquanto atende. Ver services/distribuicoes.rs.
     let agenda = firestore.clone();
+    let ses_da_fila = email.clone();
     let conferir_agendadas = axum::middleware::from_fn(move |req: axum::extract::Request, next: axum::middleware::Next| {
         let fs = agenda.clone();
+        let ses = ses_da_fila.clone();
         async move {
-            services::distribuicoes::acordar(fs).await;
-            next.run(req).await
+            services::distribuicoes::acordar(fs.clone()).await;
+            let (_, resposta) = tokio::join!(services::email::fila::acordar(fs, ses), next.run(req));
+            resposta
         }
     });
 

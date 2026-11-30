@@ -7,11 +7,7 @@ use super::SessionState;
 /// este token.
 #[tauri::command]
 pub fn definir_token_autenticacao(state: State<'_, SessionState>, token: String) {
-    state
-        .0
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .token = Some(token);
+    crate::util::travar(&state.0).token = Some(token);
     // Com a conta conectada, as runs pendentes do ranking local já podem ir para o servidor.
     crate::capture::sincronizar::acordar();
 }
@@ -21,19 +17,11 @@ pub fn definir_token_autenticacao(state: State<'_, SessionState>, token: String)
 /// resolver o `jogo_id` no servidor (ADR 003).
 #[tauri::command]
 pub fn definir_sala_ativa(state: State<'_, SessionState>, sala_id: String) {
-    state
-        .0
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .sala_id = Some(sala_id);
+    crate::util::travar(&state.0).sala_id = Some(sala_id);
 }
 
 /// Chamado pelo frontend no logout: o Rust para de agir em nome do jogador.
 #[tauri::command]
 pub fn limpar_token_autenticacao(state: State<'_, SessionState>) {
-    state
-        .0
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .token = None;
+    crate::util::travar(&state.0).token = None;
 }

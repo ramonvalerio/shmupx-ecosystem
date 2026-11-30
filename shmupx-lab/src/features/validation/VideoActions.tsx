@@ -13,7 +13,7 @@ export function runnable(video: ValidationVideo): boolean {
 export function LinkActions({ url }: { url: string }) {
   function open(event: MouseEvent) {
     event.stopPropagation();
-    void openInBrowser(url);
+    openInBrowser(url).catch((e) => console.error("failed to open link", e));
   }
   return (
     <span className="inline-flex flex-shrink-0 items-center">

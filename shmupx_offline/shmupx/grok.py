@@ -26,6 +26,9 @@ class Grok:
     def read_number(self, img_bgr, what="the 8-digit SCORE"):
         import requests  # importado só quando necessário
         ok, png = cv2.imencode(".png", img_bgr)
+        if not ok:
+            print("[grok] falha ao codificar o recorte em PNG")
+            return None
         b64 = base64.b64encode(png.tobytes()).decode()
         body = {
             "model": self.model,
@@ -41,16 +44,20 @@ class Grok:
                 ],
             }],
         }
-        r = requests.post(API_URL, json=body, timeout=self.timeout,
-                          headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
-        r.raise_for_status()
-        data = r.json()
+        try:
+            r = requests.post(API_URL, json=body, timeout=self.timeout,
+                              headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+            r.raise_for_status()
+            data = r.json()
+            txt = data["choices"][0]["message"]["content"] or ""
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
+            print(f"[grok] falha na chamada: {exc}")
+            return None
         u = data.get("usage", {}) or {}
         self.prompt_tokens += int(u.get("prompt_tokens", 0) or 0)
         self.completion_tokens += int(u.get("completion_tokens", 0) or 0)
         self.total_tokens += int(u.get("total_tokens", 0) or 0)
         self.calls += 1
-        txt = data["choices"][0]["message"]["content"] or ""
         m = re.search(r"\d{3,}", txt.replace(",", "").replace(".", ""))
         return int(m.group()) if m else None
 

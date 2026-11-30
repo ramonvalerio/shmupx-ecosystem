@@ -441,15 +441,16 @@ pub async fn validacao_rodar(app: AppHandle, game_id: String, versao: String, vi
     }
     let raiz = script::raiz_validadores()?;
     let enfileirados = alterar(&app, &game_id, |dataset| {
-        let mut ids = Vec::new();
+        let mut ordens = Vec::new();
         for video in dataset.videos.iter_mut().filter(|v| video_ids.contains(&v.id)) {
             let pode = video.caminho.is_some() && matches!(video.estado, Estado::Pronto | Estado::Concluido);
             if pode {
-                video.estado = Estado::NaFila { sessao: sessao(), ordem: proxima_ordem() };
-                ids.push(video.id.clone());
+                let ordem = proxima_ordem();
+                video.estado = Estado::NaFila { sessao: sessao(), ordem };
+                ordens.push(ordem);
             }
         }
-        Ok(ids)
+        Ok(ordens)
     })
     .await?;
 
@@ -457,18 +458,30 @@ pub async fn validacao_rodar(app: AppHandle, game_id: String, versao: String, vi
     let (app_tarefa, jogo) = (app.clone(), game_id.clone());
     tauri::async_runtime::spawn(async move {
         let estado = app_tarefa.state::<ValidacaoState>();
-        // Uma vez por vídeo enfileirado aqui; cada vez roda o primeiro da fila (pode ser de outro
-        // clique em Rodar). Quando a fila esvazia, as tarefas que sobraram não acham nada e saem.
         for _ in 0..enfileirados.len() {
             let _vez = estado.fila.lock().await;
             // Lido agora: vídeos podem ter sido removidos ou tirados da fila enquanto esperavam.
             let proximo = {
                 let _trava = estado.gravacao.lock().await;
-                repositorio(&app_tarefa).and_then(|repo| repo.carregar(&jogo)).ok().and_then(|d| d.proximo_da_fila())
+                repositorio(&app_tarefa).and_then(|repo| repo.carregar(&jogo)).ok().and_then(|d| d.proximo_da_fila(&enfileirados))
             };
             let Some((id, caminho)) = proximo else { break };
             let cancelar = registrar_cancelamento(&app_tarefa, &id).await;
-            let _ = alterar_video(&app_tarefa, &jogo, &id, |v| v.estado = Estado::Analisando { progresso: 0.0, sessao: sessao() }).await;
+            let comecou = alterar(&app_tarefa, &jogo, |d| {
+                Ok(match d.videos.iter_mut().find(|v| v.id == id) {
+                    Some(v) if matches!(v.estado, Estado::NaFila { .. }) => {
+                        v.estado = Estado::Analisando { progresso: 0.0, sessao: sessao() };
+                        true
+                    }
+                    _ => false,
+                })
+            })
+            .await
+            .unwrap_or(false);
+            if !comecou {
+                liberar_cancelamento(&app_tarefa, &id).await;
+                continue;
+            }
             let (tx, rx) = watch::channel(0.0f32);
             let progresso = acompanhar(&app_tarefa, &jogo, &id, rx, progresso_da_analise);
             let resultado = script::analisar(&raiz, &jogo, &versao, &PathBuf::from(caminho), tx, cancelar).await;

@@ -283,7 +283,7 @@ impl GraphicsCaptureApiHandler for Captura {
         if self.sem_gpu {
             self.pela_cpu(frame)?;
         }
-        let mut tela = self.tela.lock().unwrap_or_else(|p| p.into_inner());
+        let mut tela = crate::util::travar(&self.tela);
         std::mem::swap(&mut *tela, &mut self.quadro);
         Ok(())
     }

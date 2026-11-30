@@ -23,12 +23,11 @@ use crate::firestore::valor::{
     booleano, data, inteiro, ler_booleano, ler_data, ler_inteiro, ler_lista_de_textos, ler_mapa, ler_texto, mapa, texto,
 };
 use crate::firestore::{Campos, Firestore};
+use crate::services::catalogo::{DURACAO_MAXIMA_SEGUNDOS, DURACAO_PADRAO_SEGUNDOS};
 
 /// Saldo de uma carteira criada no primeiro início de run.
 pub const FICHAS_INICIAIS: i64 = 50;
 
-/// Duração usada quando o jogo não define `maxDurationSeconds` (Spec 002: 45 a 60 min).
-const DURACAO_PADRAO_SEGUNDOS: i64 = 3600;
 
 /// Margem sobre a duração máxima para a latência entre o fim da gameplay (STOP ou corte da
 /// ficha) e o aviso ao servidor (Spec 002).
@@ -158,7 +157,7 @@ async fn iniciar_na_transacao(
     }
     // Jogo com modos no catálogo só aceita partidas desses modos.
     exigir_modo_do_jogo(&jogo, detalhes.modo.as_deref())?;
-    let mut max_duracao = ler_inteiro(&jogo, "maxDurationSeconds").unwrap_or(DURACAO_PADRAO_SEGUNDOS).clamp(1, 7200);
+    let mut max_duracao = ler_inteiro(&jogo, "maxDurationSeconds").unwrap_or(DURACAO_PADRAO_SEGUNDOS).clamp(1, DURACAO_MAXIMA_SEGUNDOS);
     // Caravan: o jogo fecha no tempo do Caravan do Lab; a ficha cobre esse tempo com folga para
     // fechar o jogo e enviar o resultado.
     let caravan = detalhes.modo.as_deref().filter(|m| m.starts_with("caravan")).map(|_| {
@@ -166,7 +165,7 @@ async fn iniciar_na_transacao(
         ler_inteiro(&jogo, "caravanSeconds").unwrap_or(CARAVAN_PADRAO_SEGUNDOS).clamp(CARAVAN_MINIMO_SEGUNDOS, CARAVAN_MAXIMO_SEGUNDOS)
     });
     if let Some(caravan) = caravan {
-        max_duracao = max_duracao.max(caravan + 60).min(7200);
+        max_duracao = max_duracao.max(caravan + 60).min(DURACAO_MAXIMA_SEGUNDOS);
     }
 
     // Partida de evento: só para quem se inscreveu, durante o evento, num jogo e modo do evento.
@@ -236,8 +235,10 @@ pub(crate) fn debito_na_carteira(
     let saldo_final = saldo - valor;
     let mut escritas = Vec::new();
     let mut campos_carteira = campos(&[("balance", inteiro(saldo_final)), ("version", inteiro(versao + 1)), ("updatedAt", data(agora))]);
+    let mut mascara = vec!["balance", "version", "updatedAt"];
     if carteira.is_none() {
         campos_carteira.insert("createdAt".into(), data(agora));
+        mascara.push("createdAt");
         escritas.push(criar(fs, &format!("{caminho}/entries/{}", Uuid::new_v4()), campos(&[
             ("type", texto("grant")),
             ("amount", inteiro(FICHAS_INICIAIS)),
@@ -246,7 +247,7 @@ pub(crate) fn debito_na_carteira(
             ("createdAt", data(agora)),
         ])));
     }
-    escritas.push(atualizar(fs, &caminho, campos_carteira, None));
+    escritas.push(atualizar(fs, &caminho, campos_carteira, Some(&mascara)));
     escritas.push(criar(fs, &format!("{caminho}/entries/{}", Uuid::new_v4()), campos(&[
         ("type", texto("debit")),
         ("amount", inteiro(-valor)),
@@ -284,7 +285,7 @@ pub async fn encerrar(fs: &Firestore, uid: &str, run_id: &str) -> Result<RunEnce
         Encerramento::JaEncerrada(run) => Ok(run),
         Encerramento::Excedeu(jogo, segundos) => {
             crate::services::estatisticas::run_terminou(fs, uid, &jogo, segundos).await;
-            Err(AppError::conflict("a gameplay passou do tempo da ficha; a run expirou"))
+            Err(AppError::run_expirada("a gameplay passou do tempo da ficha; a run expirou"))
         }
     }
 }
@@ -311,6 +312,7 @@ async fn encerrar_na_transacao(fs: &Firestore, tx: &str, uid: &str, run_id: &str
             let fim = ler_data(&captura, "serverEndedAt").ok_or_else(|| AppError::internal("gameplay sem serverEndedAt"))?;
             return Ok(Encerramento::JaEncerrada(RunEncerrada { run_id: run_id.to_string(), status: "processing", server_ended_at: fim }));
         }
+        Some("expired") => return Err(AppError::run_expirada("a gameplay passou do tempo da ficha; a run expirou")),
         _ => return Err(AppError::conflict("esta run já foi encerrada")),
     }
 
@@ -357,7 +359,7 @@ pub async fn submeter(
     }
     match saida? {
         Saida::Gravado(run) | Saida::JaRegistrado(run) => Ok(run),
-        Saida::Expirada => Err(AppError::conflict("janela de envio expirada para esta run; a ficha não é devolvida")),
+        Saida::Expirada => Err(AppError::run_expirada("janela de envio expirada para esta run; a ficha não é devolvida")),
     }
 }
 

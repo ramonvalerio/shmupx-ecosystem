@@ -32,10 +32,14 @@ foreach ($item in "runtime\vcruntime140.dll", "webview2\MicrosoftEdgeWebview2Set
 }
 
 # 1. Lançador e empacotador (pasta de build própria: as flags do CRT estático não invalidam o build do Client).
+$rustflagsAntes = $env:RUSTFLAGS
 $env:RUSTFLAGS = "-C target-feature=+crt-static"
-cargo build --release -p shmupx-portable --target-dir (Join-Path $raiz "target\portable") --manifest-path (Join-Path $raiz "Cargo.toml")
-if ($LASTEXITCODE) { throw "falha ao compilar o lançador do ShmupX Portable" }
-Remove-Item Env:RUSTFLAGS
+try {
+    cargo build --release -p shmupx-portable --target-dir (Join-Path $raiz "target\portable") --manifest-path (Join-Path $raiz "Cargo.toml")
+    if ($LASTEXITCODE) { throw "falha ao compilar o lançador do ShmupX Portable" }
+} finally {
+    $env:RUSTFLAGS = $rustflagsAntes
+}
 $ferramentas = Join-Path $raiz "target\portable\release"
 
 # 2. A pasta do Client como o jogador vai tê-la.

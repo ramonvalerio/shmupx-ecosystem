@@ -4,6 +4,7 @@ import { chooseEmulatorFolder } from "../data/emulatorLibrary";
 import type { MisterReach } from "../data/launchFailure";
 import { useDialogFocus } from "./useDialogFocus";
 import DialogClose from "./DialogClose";
+import { errorMessage } from "../data/errorMessage";
 
 /** O que impediu o jogo de abrir (ou de parar), do ponto de vista do jogador. */
 export type LaunchProblemKind =
@@ -174,7 +175,7 @@ export function LaunchProblemDialog({ kind, game, onRetry, onClose }: { kind: La
       onClose();
       onRetry?.();
     } catch (error) {
-      setFolderError(t(error instanceof Error ? error.message : String(error)));
+      setFolderError(t(errorMessage(error)));
     } finally {
       setPicking(false);
     }

@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -17,17 +18,34 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// atualização obrigatória já liberada e mostra a situação da versão no sininho.
 pub const VERSAO_CLIENT: &str = env!("CARGO_PKG_VERSION");
 
+fn sistema() -> &'static str {
+    match std::env::consts::OS {
+        "linux" => "linux",
+        "macos" => "macos",
+        _ => "windows",
+    }
+}
+
 fn client() -> Result<reqwest::Client, String> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
     let mut cabecalhos = reqwest::header::HeaderMap::new();
     cabecalhos.insert(
         "x-shmupx-client-version",
         reqwest::header::HeaderValue::from_static(VERSAO_CLIENT),
     );
-    reqwest::Client::builder()
+    cabecalhos.insert(
+        "x-shmupx-platform",
+        reqwest::header::HeaderValue::from_static(sistema()),
+    );
+    let novo = reqwest::Client::builder()
         .timeout(TIMEOUT)
         .default_headers(cabecalhos)
         .build()
-        .map_err(|e| format!("falha ao construir cliente HTTP: {e}"))
+        .map_err(|e| format!("falha ao construir cliente HTTP: {e}"))?;
+    Ok(CLIENT.get_or_init(|| novo).clone())
 }
 
 /// `GET`/`POST`/`PUT` genérico em nome do jogador, devolvendo o JSON do backend como veio (as
@@ -130,7 +148,13 @@ async fn responder_ou_falha<T: for<'de> Deserialize<'de>>(response: reqwest::Res
         let detalhe = format!("backend respondeu HTTP {status}: {corpo}");
         return Err(if servidor_indisponivel(status) { FalhaServidor::Indisponivel(detalhe) } else { FalhaServidor::Recusado(detalhe) });
     }
-    response.json::<T>().await.map_err(|e| FalhaServidor::Recusado(format!("resposta do backend em formato inesperado: {e}")))
+    response.json::<T>().await.map_err(|e| {
+        if e.is_decode() {
+            FalhaServidor::Recusado(format!("resposta do backend em formato inesperado: {e}"))
+        } else {
+            FalhaServidor::Indisponivel(format!("falha de rede ao ler a resposta do backend: {e}"))
+        }
+    })
 }
 
 /// O resultado de uma run, igual no envio normal (`POST /api/runs`) e na sincronização.
@@ -181,6 +205,9 @@ pub async fn sincronizar_run(token: &str, payload: &SincronizarRunPayload<'_>) -
         .send()
         .await
         .map_err(|e| FalhaServidor::Indisponivel(format!("falha de rede ao sincronizar a run: {e}")))?;
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(FalhaServidor::Indisponivel("sessão expirada ao sincronizar a run".into()));
+    }
     responder_ou_falha(response).await
 }
 
@@ -223,6 +250,8 @@ pub struct SubmeterRunResponse {
     #[serde(default)]
     pub podio: Vec<LugarNoPodio>,
     #[serde(default)]
+    pub podio_atualizado_em: Option<String>,
+    #[serde(default)]
     pub destaque: Option<crate::live::destaque::Destaque>,
     /// A run ficou no ranking online (é o recorde do jogador). Backend antigo, sem o campo: sim.
     #[serde(default = "sim")]
@@ -236,8 +265,7 @@ fn sim() -> bool {
 /// Por que o encerramento da run falhou.
 #[derive(Debug)]
 pub enum FalhaEncerramento {
-    /// O servidor recusou (409): a gameplay passou do tempo da ficha, ou a run já foi encerrada.
-    Recusado(String),
+    Expirada(String),
     /// Rede ou outro erro: o resultado ainda pode ser enviado (o backend aplica a janela da gameplay).
     Outro(String),
 }
@@ -264,11 +292,15 @@ pub async fn encerrar_run(token: &str, run_id: &str) -> Result<(), FalhaEncerram
     }
     let corpo = response.text().await.unwrap_or_default();
     let detalhe = format!("backend respondeu HTTP {status}: {corpo}");
-    Err(if status == reqwest::StatusCode::CONFLICT {
-        FalhaEncerramento::Recusado(detalhe)
+    Err(if status == reqwest::StatusCode::CONFLICT && run_expirada(&corpo) {
+        FalhaEncerramento::Expirada(detalhe)
     } else {
         FalhaEncerramento::Outro(detalhe)
     })
+}
+
+fn run_expirada(corpo: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(corpo).is_ok_and(|v| v.get("code").and_then(|c| c.as_str()) == Some("run_expired"))
 }
 
 /// `POST /api/runs`: submete o resultado da run (fim do timer seguro ou parada manual).
@@ -325,4 +357,16 @@ pub async fn trocar_codigo_google(
 
 async fn responder_ou_erro<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T, String> {
     responder_ou_falha(response).await.map_err(|f| f.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_expirada;
+
+    #[test]
+    fn so_o_codigo_de_run_expirada_apaga_o_video() {
+        assert!(run_expirada(r#"{"error":"a run expirou","code":"run_expired"}"#));
+        assert!(!run_expirada(r#"{"error":"operação concorrente; tente novamente"}"#));
+        assert!(!run_expirada("bad gateway"));
+    }
 }

@@ -5,7 +5,7 @@
 //! pela tela. O cache local evita repetir a mesma consulta.
 
 pub(crate) mod anthropic;
-mod assinatura;
+pub(crate) mod assinatura;
 mod motor;
 mod cache;
 pub mod commands;

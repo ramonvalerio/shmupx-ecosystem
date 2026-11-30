@@ -1,7 +1,7 @@
 # ADR 005 — Firebase como base de dados da plataforma
 
 - **Data:** 2026-10-26
-- **Status:** Firestore Standard criado pelo usuário; regras e índices testados e publicados; integração e migração pendentes.
+- **Status:** Aceito e implementado: o backend usa Firebase Authentication e Firestore (fichas, gameplays e ranking público). O PostgreSQL/Supabase ficou só para rotas legadas, montadas quando `DATABASE_URL` existe.
 
 ## Escopo
 
@@ -9,7 +9,7 @@ O usuário ampliou o escopo para usuários, jogos, eventos, gameplays, estado da
 
 Projeto `shmupx-project-id`, banco `(default)`, edição Standard, com modo de produção selecionado. O banco foi recriado em 2026-10-27 na região `us-central1` (a mais barata, Tier 1, e a mesma do Cloud Run do backend); a região anterior, `southamerica-east1`, foi descartada por custo, e a região de um banco Firestore não pode ser alterada. Os metadados consultados pela CLI confirmam a região `us-central1` e a edição `STANDARD`.
 
-A configuração em `shmupx-infra/firebase/` contém protótipo de regras, índices e testes no emulador. A autenticação da CLI foi concluída. Após autorização explícita do usuário, regras e índices foram publicados com sucesso em 2026-10-26; a consulta posterior confirmou os cinco índices compostos e três exclusões de indexação. O backend PostgreSQL/Supabase ainda existe: a mudança de destino não migra registros, identidades ou sessões automaticamente.
+A configuração em `shmupx-infra/firebase/` contém protótipo de regras, índices e testes no emulador. A autenticação da CLI foi concluída. Após autorização explícita do usuário, regras e índices foram publicados com sucesso em 2026-10-26; a consulta posterior confirmou os cinco índices compostos e três exclusões de indexação. A mudança de destino não migrou registros, identidades ou sessões do PostgreSQL/Supabase automaticamente.
 
 ## Responsabilidades
 

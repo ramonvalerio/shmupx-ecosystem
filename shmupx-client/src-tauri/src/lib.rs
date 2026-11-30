@@ -17,6 +17,7 @@ pub mod net;
 pub mod portatil;
 pub mod session;
 pub mod steam;
+mod util;
 
 use tauri::Manager;
 
@@ -120,10 +121,6 @@ pub fn run() {
             chat::chat_abrir_link,
         ])
         .setup(|app| {
-            // Treino em dupla: os eventos do motor (`SHMUPX_NETPLAY`) vão para a interface.
-            steam::dupla::registrar_app(app.handle());
-            // Interface nova publicada para esta versão: entra agora (se já baixada) e é procurada.
-            interface::iniciar(app.handle());
             // Log do sistema (arquivo na pasta de logs do app): os detalhes técnicos das falhas ficam
             // aqui, e a interface mostra ao jogador só o que ele pode fazer. Na versão instalada, só
             // avisos e erros.
@@ -132,6 +129,10 @@ pub fn run() {
                     .level(if cfg!(debug_assertions) { log::LevelFilter::Info } else { log::LevelFilter::Warn })
                     .build(),
             )?;
+            // Treino em dupla: os eventos do motor (`SHMUPX_NETPLAY`) vão para a interface.
+            steam::dupla::registrar_app(app.handle());
+            // Interface nova publicada para esta versão: entra agora (se já baixada) e é procurada.
+            interface::iniciar(app.handle());
 
             capture::ffmpeg::usar_empacotado(app.path().resource_dir().ok());
             live::ytdlp::usar_empacotado(app.path().resource_dir().ok());

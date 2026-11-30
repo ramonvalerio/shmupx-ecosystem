@@ -7,13 +7,9 @@ from collections import Counter
 import cv2
 import numpy as np
 
+from ..formatting import hms
 from ..hud import GameConfig, Hud
 from ..video import Video
-
-
-def hms(t):
-    t = int(round(t))
-    return f"{t // 3600:02d}:{t % 3600 // 60:02d}:{t % 60:02d}"
 
 
 def log(msg, quiet=False):

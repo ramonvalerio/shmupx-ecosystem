@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { errorMessage } from "./errorMessage";
 
 /**
  * Estado da live no YouTube (Rust `live::Estado`), atualizado pelo evento `live://estado`. A live
@@ -38,6 +39,11 @@ export const liveActive = (s: LiveState) => s.status !== "idle" && s.status !== 
 export const liveTakesGame = (s: LiveState, platform: string | null) =>
   s.status === "live" && s.game_open && Boolean(s.emulator) && platform === "emulator";
 
+export function openYouTube(url: string) {
+  if (isTauri()) void invoke("live_abrir", { url }).catch((error) => console.warn("falha ao abrir o YouTube:", error));
+  else window.open(url, "_blank", "noopener");
+}
+
 export function useLive() {
   const [state, setState] = useState<LiveState>(IDLE);
 
@@ -66,6 +72,7 @@ export function useCountdown(endsAt?: number | null) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!endsAt) return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [endsAt]);
@@ -101,7 +108,7 @@ export function useYouTube() {
     try {
       setConnection(await invoke<YouTubeConnection>(command));
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = errorMessage(e);
       if (/não tem canal no YouTube/i.test(message)) setNoChannel(true);
       else setError(message);
     } finally {

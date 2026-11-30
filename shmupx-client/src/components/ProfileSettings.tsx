@@ -4,6 +4,7 @@ import { useI18n } from "../i18n";
 import { hasGoogle, updateDisplayName, type PlayerProfile } from "../auth/firebase";
 import { DEFAULT_AVATAR, useMyPublicProfile, type MyPublicProfile } from "../data/publicProfile";
 import AvatarEditor from "./AvatarEditor";
+import { errorMessage } from "../data/errorMessage";
 
 const NICK = /^[a-z0-9_]{3,20}$/;
 type Check = "idle" | "checking" | "free" | "taken" | "invalid" | "same";
@@ -72,7 +73,7 @@ export default function ProfileSettings({ profile, onProfile }: { profile: Playe
     setBusy(true);
     setNickMessage(null);
     try { mine.apply(await invoke<MyPublicProfile>("perfil_trocar_nick", { nick: value })); setNickMessage("Nick salvo."); }
-    catch (failure) { setNickMessage(failure instanceof Error ? failure.message : String(failure)); }
+    catch (failure) { setNickMessage(errorMessage(failure)); }
     finally { setBusy(false); }
   }
 
@@ -82,7 +83,7 @@ export default function ProfileSettings({ profile, onProfile }: { profile: Playe
     setBusy(true);
     setNickMessage(null);
     try { mine.apply(await invoke<MyPublicProfile>("perfil_pedir_nick", { nick: value })); setNickMessage("Pedido enviado ao suporte."); }
-    catch (failure) { setNickMessage(failure instanceof Error ? failure.message : String(failure)); }
+    catch (failure) { setNickMessage(errorMessage(failure)); }
     finally { setBusy(false); }
   }
 

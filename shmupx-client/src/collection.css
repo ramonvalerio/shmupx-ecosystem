@@ -6,8 +6,6 @@
 .collection-layout.compact { grid-template-columns: minmax(0, 1fr); }
 
 .collection-layout .collection-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 14px 20px 0; overflow-y: auto; }
-.collection-layout .collection-heading { margin: 0 0 18px; }
-.collection-layout .collection-heading h1 { padding-left: 14px; border-left: 3px solid var(--cyan); font-size: 28px; font-weight: 600; line-height: 1.15; color: #f0fcff; }
 
 .collection-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 18px; margin-bottom: 16px; }
 .collection-layout .collection-search { flex: 1 1 320px; min-width: 220px; height: 32px; padding: 0 12px; border-radius: 2px; background: var(--gray-141414); border: 1px solid #ffffff1f; }
@@ -40,8 +38,8 @@
 .collection-layout .supported { color: #3fd98b; white-space: nowrap; }
 .collection-layout .collection-card .game-card-info { padding-right: 12px; }
 .collection-layout .collection-card > .favorite-action { top: auto; bottom: auto; right: 8px; transform: none; margin-top: 0; }
-.collection-layout .collection-card:not(.collection-list *) > .favorite-action { position: absolute; top: calc(100% - 92px); width: 28px; height: 28px; border: 0; background: transparent; font-size: 18px; color: #d7e4e8; }
-.collection-layout .favorite-action.is-favorite, .collection-layout .favorite-action:hover { color: #f2c14e; }
+.collection-layout .collection-card:not(.collection-list *) > .favorite-action { position: absolute; top: 230px; width: 28px; height: 28px; border: 0; background: transparent; font-size: 18px; color: #d7e4e8; }
+.big-picture .collection-layout .collection-card:not(.collection-list *) > .favorite-action { top: 260px; }
 
 /* lista */
 .collection-layout .collection-list .game-art { aspect-ratio: auto; width: 120px; height: 68px; }
@@ -69,7 +67,6 @@
 /* Gabinete compartilhado (cabinetShare): o encaixe ocupa o lugar dele e o portal não conta no layout. */
 .cabinet-slot { display: block; flex-shrink: 0; width: 100%; }
 .cabinet-host { display: contents; }
-.arcade-cabinet-label { fill: #c9d3d8; font-size: 6px; letter-spacing: .1em; }
 /* Minhas coleções e sala: o gabinete testa o controle (botões afundam como em Configurações › Controle);
    a tela abre o monitor dos jogos e o resto do gabinete, os controles do emulador. */
 .arcade-cabinet.is-configurable { cursor: pointer; }
@@ -98,15 +95,6 @@
 .collection-facts.two-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .collection-facts.two-columns > div { flex-direction: column; gap: 4px; }
 .collection-facts.two-columns dd { text-align: left; }
-.collection-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
-.collection-main-action, .collection-secondary-action { height: 44px; border: 1px solid var(--cyan); font-size: 14px; font-weight: 600; letter-spacing: .1em; clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%); }
-.collection-main-action { background: var(--cyan-deep); color: var(--cyan); }
-.collection-main-action:hover { background: #22595f; }
-.collection-secondary-action { background: transparent; color: var(--cyan); }
-.collection-secondary-action:hover { background: color-mix(in srgb, var(--cyan) 7.1%, transparent); }
-.collection-last { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: 1px solid #ffffff14; }
-.collection-last h3 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .06em; color: #f0fcff; }
-.collection-last > p { margin: 0 0 6px; font-size: 12px; line-height: 1.5; color: #a8c1cc; }
 .collection-details-empty { margin: auto; color: #6f8a94; font-size: 13px; text-align: center; }
 
 .big-picture .collection-layout .game-grid { grid-template-columns: repeat(auto-fill, minmax(278px, 1fr)); gap: 22px; }
@@ -171,12 +159,6 @@
 .choose-platform-list { display: flex; flex-direction: column; gap: 10px; padding-top: 18px; }
 
 /* Importar jogos: plataforma conectada com Atualizar e Desconectar ao lado. */
-.import-source-row { display: flex; align-items: stretch; gap: 8px; }
-.import-source-row .import-source-option { flex: 1; min-width: 0; }
-.import-source-row.is-connected .import-source-option { border-color: #3b8bff66; }
-.import-source-row.is-connected .import-source-option small { color: #8fc0ff; }
-.import-source-actions { display: flex; flex-direction: column; justify-content: center; gap: 6px; }
-.import-source-actions .secondary-action { white-space: nowrap; }
 .collection-details .room-banner { margin: 0; font-size: 12px; }
 
 .mister-link-form { display: flex; align-items: flex-end; gap: 10px; }
@@ -188,7 +170,6 @@
 .room-play-setup.is-compact { flex-direction: column; gap: 10px; }
 .room-play-setup.is-compact .room-chips { display: flex; width: 100%; }
 .room-play-setup.is-compact .room-chips button { flex: 1; justify-content: center; padding: 0 8px; }
-.collection-play .collection-actions { margin: 0; }
 .collection-info { margin-top: 8px; }
 
 /* Trailer na tela do gabinete arcade, com o alto-falante no canto. */
@@ -267,6 +248,7 @@
 .import-card-secondary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .import-card-secondary:disabled, .import-card-cta:disabled { opacity: .6; }
 .import-card-path { max-width: 100%; overflow: hidden; color: #9aa5aa; font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
+.import-card-path::before, .import-card-path::after { content: "\200E"; }
 .import-card .import-card-error { min-height: 0; color: #ff8a8a; font-size: 11.5px; line-height: 1.4; }
 .import-cards-note { margin: 2px 0 4px; color: #9aa5aa; font-size: 11.5px; text-align: center; }
 .theme-light .import-card-icon { color: #10233f; }

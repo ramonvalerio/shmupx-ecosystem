@@ -255,6 +255,7 @@ pub fn listar_pendentes(pasta: &Path) -> Vec<(PathBuf, Pendente)> {
     entradas
         .flatten()
         .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .filter_map(|p| Some((p.clone(), serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok()?)))
         .collect()
 }

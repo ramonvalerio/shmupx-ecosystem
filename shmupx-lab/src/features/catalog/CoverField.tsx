@@ -3,8 +3,15 @@ import Cropper, { type Area } from "react-easy-crop";
 import Button from "../../components/ui/Button";
 import { IconClose } from "../../components/ui/Icons";
 import { adjustFilter, COVER_FORMAT, DEFAULT_ADJUST, publishCover, renderCover, type CoverAdjust, type ImageFormat } from "../../lib/cover";
+import { errorMessage } from "../../lib/format";
 
 const MAX_SOURCE_BYTES = 25 * 1024 * 1024;
+
+function ratio(format: ImageFormat): string {
+  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+  const d = gcd(format.width, format.height);
+  return `${format.width / d}:${format.height / d}`;
+}
 
 interface CoverFieldProps {
   gameId: string;
@@ -66,7 +73,7 @@ export default function CoverField({ gameId, title, value, onChange, format = CO
         ) : (
           <button type="button" onClick={() => inputRef.current?.click()} className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-center text-xs text-zinc-500 hover:text-zinc-300 focus-visible:outline-none">
             <span className="text-sm font-medium text-zinc-300">Arraste, cole (Ctrl+V) ou clique</span>
-            <span>Recorte 16:9 · sai em WebP 1280×720</span>
+            <span>Recorte {ratio(format)} · sai em WebP {format.width}×{format.height}</span>
           </button>
         )}
         {value && (
@@ -129,16 +136,19 @@ function CoverEditor({ source, gameId, title, format, onCancel, onDone }: { sour
   // Prévia do card com o resultado real (mesma rotina da exportação), com um pequeno atraso.
   useEffect(() => {
     if (!area) return;
-    let url: string | null = null;
+    let cancelled = false;
     const timer = setTimeout(async () => {
       try {
         const bytes = await renderCover(source, area, adjust, format);
-        url = URL.createObjectURL(new Blob([bytes], { type: "image/webp" }));
+        if (cancelled) return;
+        const url = URL.createObjectURL(new Blob([bytes], { type: "image/webp" }));
         setPreview((old) => { if (old) URL.revokeObjectURL(old); return url; });
       } catch { /* a prévia é só visual */ }
     }, 250);
-    return () => clearTimeout(timer);
-  }, [source, area, adjust]);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [source, area, adjust, format]);
+
+  useEffect(() => () => { setPreview((old) => { if (old) URL.revokeObjectURL(old); return null; }); }, []);
 
   function reset() {
     setCrop({ x: 0, y: 0 });
@@ -155,7 +165,7 @@ function CoverEditor({ source, gameId, title, format, onCancel, onDone }: { sour
       const bytes = await renderCover(source, area, adjust, format);
       onDone(await publishCover(gameId.trim(), bytes, format.folder));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
       setBusy(false);
     }
   }
@@ -166,7 +176,7 @@ function CoverEditor({ source, gameId, title, format, onCancel, onDone }: { sour
         <header className="flex items-center justify-between border-b border-white/5 px-5 py-3">
           <div>
             <p className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">{format.label}</p>
-            <h3 className="text-sm font-semibold text-zinc-100">{title || "Novo jogo"} · recorte 16:9</h3>
+            <h3 className="text-sm font-semibold text-zinc-100">{title || "Novo jogo"} · recorte {ratio(format)}</h3>
           </div>
           <button type="button" onClick={onCancel} disabled={busy} aria-label="Fechar" className="rounded-md p-1.5 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"><IconClose /></button>
         </header>
@@ -217,7 +227,7 @@ function CoverEditor({ source, gameId, title, format, onCancel, onDone }: { sour
                 <div className={`${format.aspectClass} bg-[#1f1f1f]`}>{preview && <img src={preview} alt="" className="h-full w-full object-cover" />}</div>
                 <p className="truncate px-3 py-2 text-xs font-semibold text-zinc-100">{title || "Novo jogo"}</p>
               </div>
-              <p className="text-xs text-zinc-500">Sai em WebP 1280×720.</p>
+              <p className="text-xs text-zinc-500">Sai em WebP {format.width}×{format.height}.</p>
             </Group>
           </aside>
         </div>

@@ -14,7 +14,7 @@ Dois jogadores na mesma sala querem jogar o jogo em dupla (jogador 1 e jogador 2
 2. **Sessão no Firestore** (`netplaySessions/{id}`, só os dois leem): `invited` → `accepted` (o convidado publica os endereços dele) → `ready` (o anfitrião publica os dele e abre o motor; o convidado abre o dele) → `ended`/`declined`/`canceled`/`failed` com `active: false`. Cada ponta só muda a sua parte (Security Rules). A chave da sessão vai para os motores.
 3. **Conexão direta por UDP:** o Client abre uma porta, pergunta o endereço público a um STUN público e a fecha; o motor abre a mesma porta logo depois e manda pacotes para todos os endereços do parceiro (rede local, público e a própria máquina). O primeiro que responde vale (hole punching).
 4. **Rollback no motor** (`-shmupx_netplay host|guest`): estado guardado a cada quadro, previsão da entrada do parceiro, volta de até 8 quadros sem vídeo nem som, sincronia de tempo sem pular quadro, CRC do estado a cada 30 quadros e ressincronia pelo estado do anfitrião. O começo da partida também usa o estado do anfitrião.
-5. **Certificação por jogo:** um jogo só entra em `NETPLAY_ROMS` (`shmupx-client/src/data/netplay.ts`) depois do SyncTest e do teste longo entre dois motores (`shmupx-engine/tools/netplay/certificar.ps1`).
+5. **Certificação por jogo:** um jogo só entra em `NETPLAY_GAMES` (`shmupx-client/src/data/netplay.ts`) depois do SyncTest e do teste longo entre dois motores (`shmupx-engine/tools/netplay/certificar.ps1`).
 
 ## Consequências
 

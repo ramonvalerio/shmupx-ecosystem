@@ -14,6 +14,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libssl3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/target/release/shmupx-backend /usr/local/bin/shmupx-backend
+RUN useradd --system --uid 10001 --no-create-home shmupx
+USER shmupx
 ENV PORT=8080
 EXPOSE 8080
 CMD ["shmupx-backend"]

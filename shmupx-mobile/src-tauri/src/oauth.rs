@@ -15,10 +15,6 @@ use tokio::net::{TcpListener, TcpStream};
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const SCOPES: &str = "openid email profile";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
-const BACKEND_BASE_URL: &str = match option_env!("SHMUPX_BACKEND_URL") {
-    Some(url) => url,
-    None => "https://shmupx-backend-230979440400.us-central1.run.app",
-};
 
 const PAGINA_OK: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>ShmupX</title>\
 <body style=\"font-family:sans-serif;background:#1c1c1c;color:#eee;text-align:center;padding-top:20vh\">\
@@ -71,7 +67,7 @@ pub async fn login(app: &tauri::AppHandle, client_id: &str) -> Result<String, St
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| e.to_string())?
-        .post(format!("{BACKEND_BASE_URL}/api/auth/google/token"))
+        .post(format!("{}/api/auth/google/token", crate::mister::BACKEND))
         .json(&TrocaCodigo { code: &code, code_verifier: &verifier, redirect_uri: &redirect_uri })
         .send()
         .await

@@ -37,6 +37,7 @@ export function useLocalRanking(uid: string | undefined, gameId: string, active:
   const [entries, setEntries] = useState<LocalRankingEntry[]>([]);
   useEffect(() => {
     if (!active || !isTauri()) { setEntries([]); return; }
+    setEntries([]);
     let alive = true;
     const load = () => invoke<LocalRankingEntry[]>("ranking_local", { uid: uid ?? null, jogoId: gameId })
       .then((list) => { if (alive) setEntries(list); })

@@ -11,15 +11,18 @@ export type RoomPlay = { mode?: GameMode; platform?: PlayOn };
 
 const KEY = "shmupx.client.roomPlay.v1";
 const EVENT = "shmupx:room-play";
+let sessionAll: Record<string, RoomPlay> | null = null;
 
-function readAll(): Record<string, RoomPlay> {
+export function readAll(): Record<string, RoomPlay> {
+  if (sessionAll) return sessionAll;
   try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, RoomPlay>; } catch { return {}; }
 }
 function readRoomPlay(roomId: string): RoomPlay {
   return readAll()[roomId] ?? {};
 }
 function saveRoomPlay(roomId: string, play: RoomPlay) {
-  try { localStorage.setItem(KEY, JSON.stringify({ ...readAll(), [roomId]: play })); } catch { /* fica só nesta sessão */ }
+  sessionAll = { ...readAll(), [roomId]: play };
+  try { localStorage.setItem(KEY, JSON.stringify(sessionAll)); } catch { /* fica só nesta sessão */ }
   window.dispatchEvent(new CustomEvent(EVENT, { detail: roomId }));
 }
 

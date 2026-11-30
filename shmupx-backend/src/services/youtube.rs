@@ -235,10 +235,14 @@ impl YouTube {
                 return Err(e);
             }
         };
-        let stream_id = stream["id"].as_str().unwrap_or_default().to_string();
+        let Some(stream_id) = stream["id"].as_str().map(str::to_string) else {
+            self.apagar_live(&acesso, &broadcast_id).await;
+            return Err(AppError::internal("YouTube não devolveu o stream"));
+        };
         let info = &stream["cdn"]["ingestionInfo"];
         let (Some(endereco), Some(chave)) = (info["ingestionAddress"].as_str(), info["streamName"].as_str()) else {
             self.apagar_live(&acesso, &broadcast_id).await;
+            self.apagar_stream(&acesso, &stream_id).await;
             return Err(AppError::internal("YouTube não devolveu o endereço de envio"));
         };
         if let Err(e) = self
@@ -251,6 +255,7 @@ impl YouTube {
             .await
         {
             self.apagar_live(&acesso, &broadcast_id).await;
+            self.apagar_stream(&acesso, &stream_id).await;
             return Err(e);
         }
         Ok(LiveCriada {
@@ -325,6 +330,10 @@ impl YouTube {
         let _ = self.api(acesso, reqwest::Method::DELETE, &format!("liveBroadcasts?id={broadcast_id}"), None).await;
     }
 
+    async fn apagar_stream(&self, acesso: &str, stream_id: &str) {
+        let _ = self.api(acesso, reqwest::Method::DELETE, &format!("liveStreams?id={stream_id}"), None).await;
+    }
+
     /// `active` quando o YouTube já recebe o vídeo; antes disso, `ready`/`inactive`.
     pub async fn situacao_do_stream(&self, fs: &Firestore, uid: &str, stream_id: &str) -> Result<String, AppError> {
         let acesso = self.acesso(fs, uid).await?;
@@ -357,9 +366,17 @@ impl YouTube {
         match (resultado, para) {
             (Ok(_), _) => Ok(()),
             // Nunca entrou no ar: não dá para "completar"; some com ela.
-            (Err(_), Transicao::Complete) => {
-                self.apagar_live(&acesso, broadcast_id).await;
-                Ok(())
+            (Err(e), Transicao::Complete) => {
+                let situacao = self.api(&acesso, reqwest::Method::GET, &format!("liveBroadcasts?part=status&id={broadcast_id}"), None).await;
+                let Ok(situacao) = situacao else { return Err(e) };
+                match situacao["items"][0]["status"]["lifeCycleStatus"].as_str() {
+                    None | Some("complete" | "revoked") => Ok(()),
+                    Some("created" | "ready" | "testStarting" | "testing") => {
+                        self.apagar_live(&acesso, broadcast_id).await;
+                        Ok(())
+                    }
+                    Some(_) => Err(e),
+                }
             }
             (Err(e), Transicao::Live) => Err(e),
         }

@@ -82,7 +82,9 @@ impl Partida {
         std::fs::create_dir_all(pasta)?;
         let caminho = pasta.join(format!("{}-{}.json", self.jogo, self.inicio));
         let json = serde_json::to_string_pretty(self).expect("Partida sempre serializa");
-        std::fs::write(caminho, json)
+        let temporario = caminho.with_extension("json.tmp");
+        std::fs::write(&temporario, json)?;
+        std::fs::rename(temporario, caminho)
     }
 
     /// Todas as partidas gravadas na pasta (arquivos ilegíveis são ignorados).

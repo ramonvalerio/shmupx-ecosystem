@@ -11,13 +11,13 @@
 //!
 //! Nada aqui derruba o envio da run: uma falha vira só log e a resposta sai sem o destaque.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::error::AppError;
 use crate::firestore::valor::{data, inteiro, ler_inteiro, ler_mapa, ler_texto, texto};
 use crate::firestore::{Campos, Firestore};
-use crate::routes::ranking_publico::{jogos_publicados, ler_partidas, nome_ou_padrao, nomes_dos_jogadores};
+use crate::routes::ranking_publico::{ler_partidas, nome_ou_padrao, nomes_dos_jogadores};
 use crate::services::placar;
 use crate::services::youtube::{self, YouTube};
 
@@ -48,6 +48,8 @@ pub struct DepoisDoEnvio {
     pub posicao: Option<usize>,
     /// Top 3 do Hi-Score do jogo (o pódio da sala), já com esta run.
     pub podio: Vec<LugarNoPodio>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub podio_atualizado_em: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub destaque: Option<Destaque>,
 }
@@ -87,8 +89,7 @@ pub(crate) fn posicao_do_resultado(entradas: &[placar::EntradaJogo], uid: &str, 
 /// Posição de uma run que ficou abaixo do recorde do jogador (o servidor a apagou): o RANK que o
 /// placar dela teria. `None` se o jogo ou a tabela não puderem ser lidos.
 pub async fn posicao_fora_do_recorde(fs: &Firestore, uid: &str, game_id: &str, modo: Option<&str>, marca: placar::Marca) -> Option<usize> {
-    let jogos = jogos_publicados(fs).await.ok()?;
-    let (partidas, _) = ler_partidas(fs, Some(game_id), &jogos).await.ok()?;
+    let (_, partidas, _) = ler_partidas(fs, Some(game_id)).await.ok()?;
     let entradas = placar::ranking_do_jogo(&partidas, game_id, Some(tabela_do_modo(modo)), None);
     Some(posicao_do_resultado(&entradas, uid, marca, placar::Tabela::do_modo(modo)))
 }
@@ -140,9 +141,9 @@ pub async fn depois_do_envio(fs: &Firestore, youtube: Option<&YouTube>, uid: &st
 async fn calcular(fs: &Firestore, youtube: Option<&YouTube>, uid: &str, run_id: &str, game_id: &str) -> Result<DepoisDoEnvio, AppError> {
     let gameplay = fs.ler_documento(&format!("gameplays/{run_id}")).await?.unwrap_or_default();
     let score = ler_mapa(&gameplay, "result").and_then(|r| ler_inteiro(&r, "score"));
-    let jogos = jogos_publicados(fs).await?;
+    let (jogos, partidas, _) = ler_partidas(fs, Some(game_id)).await?;
+    let podio_atualizado_em = Some(Utc::now());
     let Some(titulo_jogo) = jogos.get(game_id).cloned() else { return Ok(DepoisDoEnvio::default()) };
-    let (partidas, _) = ler_partidas(fs, Some(game_id), &jogos).await?;
 
     let hiscore = placar::ranking_do_jogo(&partidas, game_id, Some("highscore"), None);
     let tabela = tabela_do_modo(ler_texto(&gameplay, "mode").as_deref());
@@ -160,11 +161,17 @@ async fn calcular(fs: &Firestore, youtube: Option<&YouTube>, uid: &str, run_id: 
     let destaque = match (posicao, score, live, youtube, canal_oficial()) {
         (Some(posicao), Some(score), Some(live), Some(youtube), Some(canal)) if posicao <= POSICOES_EM_DESTAQUE => {
             let nome = nome_ou_padrao(&nomes, uid);
-            Some(abrir_destaque(fs, youtube, &canal, uid, run_id, game_id, &titulo_jogo, &nome, posicao, score, &live).await?)
+            match abrir_destaque(fs, youtube, &canal, uid, run_id, game_id, &titulo_jogo, &nome, posicao, score, &live).await {
+                Ok(destaque) => Some(destaque),
+                Err(e) => {
+                    eprintln!("destaques: run {run_id}: {e:?}");
+                    None
+                }
+            }
         }
         _ => None,
     };
-    Ok(DepoisDoEnvio { posicao, podio, destaque })
+    Ok(DepoisDoEnvio { posicao, podio, podio_atualizado_em, destaque })
 }
 
 #[allow(clippy::too_many_arguments)]

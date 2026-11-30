@@ -117,10 +117,16 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/seasons/$(id)).data.published == true;
     }
     // Endereços de uma ponta da dupla: a porta UDP do motor e até 6 endereços ip:porta.
+    function validCandidate(list, i) {
+      return list.size() <= i || (list[i] is string && list[i].size() >= 1 && list[i].size() <= 64);
+    }
     function validNetplaySide(side) {
       return side is map && side.keys().hasOnly(['port', 'candidates'])
         && side.port is int && side.port > 0 && side.port < 65536
-        && side.candidates is list && side.candidates.size() >= 1 && side.candidates.size() <= 6;
+        && side.candidates is list && side.candidates.size() >= 1 && side.candidates.size() <= 6
+        && validCandidate(side.candidates, 0) && validCandidate(side.candidates, 1)
+        && validCandidate(side.candidates, 2) && validCandidate(side.candidates, 3)
+        && validCandidate(side.candidates, 4) && validCandidate(side.candidates, 5);
     }
     function validNetplay(data) {
       return data.keys().hasAll(['hostUid', 'guestUid', 'gameId', 'title', 'key', 'status', 'active', 'createdAt'])
@@ -141,12 +147,15 @@ service cloud.firestore {
     // marca ready, cancela e encerra. Os dois podem registrar a falha.
     function netplayChange(before, after) {
       let changed = after.diff(before).affectedKeys();
+      let closes = after.status in ['declined', 'canceled', 'ended', 'failed'] && after.active == false;
       let guest = request.auth.uid == before.guestUid
         && changed.hasOnly(['status', 'guest', 'active', 'reason', 'updatedAt'])
-        && after.status in ['accepted', 'declined', 'ended', 'failed'];
+        && ((before.status == 'invited' && before.active == true && after.status == 'accepted' && after.active == true)
+            || (after.status in ['declined', 'ended', 'failed'] && closes));
       let host = request.auth.uid == before.hostUid
         && changed.hasOnly(['status', 'host', 'active', 'reason', 'updatedAt'])
-        && after.status in ['ready', 'canceled', 'ended', 'failed'];
+        && ((before.status == 'accepted' && before.active == true && after.status == 'ready' && after.active == true)
+            || (after.status in ['canceled', 'ended', 'failed'] && closes));
       return validNetplay(after) && (guest || host);
     }
 
@@ -250,7 +259,8 @@ service cloud.firestore {
         && request.resource.data.active == true && request.resource.data.createdAt == request.time
         && !request.resource.data.keys().hasAny(['host', 'guest'])
         && publishedGame(request.resource.data.gameId);
-      allow update: if signedIn() && netplayChange(resource.data, request.resource.data);
+      allow update: if signedIn() && netplayChange(resource.data, request.resource.data)
+        && (notBlocked() || request.resource.data.active == false);
       allow delete: if signedIn() && request.auth.uid == resource.data.hostUid;
     }
     match /remoteLaunch/{uid} {

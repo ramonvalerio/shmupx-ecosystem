@@ -22,6 +22,7 @@ export interface SessionRun {
   position?: number;
   /** Pódio (top 3 do Hi-Score) do jogo logo depois desta run: a sala reordena se mudou. */
   podium?: PodiumPlace[];
+  podiumAt?: string;
   /** Ranked com live no top 3: a live indo para o canal oficial da ShmupX. */
   highlight?: RunHighlight;
   /** Enviada: ficou no ranking online (é o recorde do jogador); `false`, só no ranking local. */
@@ -65,6 +66,7 @@ export interface RunAnalysisEvent {
   score?: number | null;
   position?: number | null;
   podium?: PodiumPlace[] | null;
+  podium_at?: string | null;
   /** `submitted`: a run ficou no ranking online (recorde) ou só no local. */
   online?: boolean | null;
 }
@@ -108,7 +110,8 @@ export function applyRunAnalysis(runs: SessionRun[], event: RunAnalysisEvent, no
     if (!sameRun && !samePid) return run;
     return { ...run, runId: runId ?? run.runId, status: event.status as SessionRun["status"], endedAt: run.endedAt ?? now,
       message: event.message ?? undefined, score: event.score ?? run.score,
-      position: event.position ?? run.position, podium: event.podium ?? run.podium, online: event.online ?? run.online };
+      position: event.position ?? run.position, podium: event.podium ?? run.podium,
+      podiumAt: event.podium ? event.podium_at ?? undefined : run.podiumAt, online: event.online ?? run.online };
   });
 }
 

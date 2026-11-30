@@ -50,8 +50,6 @@ fn esquema() -> Value {
     })
 }
 
-/// Executável do Claude Code: no Windows o npm instala um `.cmd`.
-const CLAUDE: &str = if cfg!(windows) { "claude.cmd" } else { "claude" };
 const TEMPO_MAXIMO: std::time::Duration = std::time::Duration::from_secs(180);
 
 /// Reescreve os commits (técnicos) em notas curtas para o jogador, pelo Claude Code instalado no
@@ -76,14 +74,15 @@ Responda só com o JSON pedido.",
     );
     // Pasta neutra: o Claude Code não carrega CLAUDE.md nem configurações de nenhum projeto.
     let pasta = std::env::temp_dir();
-    let mut comando = Command::new(CLAUDE);
-    // App de janela: sem isso o Windows abre um console preto enquanto o Claude Code roda.
-    #[cfg(windows)]
-    comando.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let mut comando = Command::new(crate::ai::assinatura::executavel()?);
+    crate::sem_janela(&mut comando);
+    for variavel in crate::ai::assinatura::VARIAVEIS_REMOVIDAS {
+        comando.env_remove(variavel);
+    }
     let mut processo = comando
         .current_dir(&pasta)
         .args(["-p", "--output-format", "json", "--json-schema", &esquema().to_string()])
-        .args(["--tools", "", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config"])
+        .args(["--tools", "", "--no-session-persistence", "--disable-slash-commands", "--strict-mcp-config", "--setting-sources", ""])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

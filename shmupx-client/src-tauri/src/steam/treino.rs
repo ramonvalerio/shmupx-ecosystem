@@ -47,7 +47,7 @@ async fn gravar(app: &AppHandle, pid: u32, steam_app_id: Option<u32>) -> Option<
 /// Passa a acompanhar o jogo do treino: quando o processo some, avisa a interface (e fecha a
 /// gravação, se houver).
 pub fn acompanhar(app: AppHandle, pid: u32, steam_app_id: Option<u32>) {
-    treinos().lock().unwrap_or_else(|e| e.into_inner()).insert(pid);
+    crate::util::travar(treinos()).insert(pid);
     let gravando = app.clone();
     let gravacao = tauri::async_runtime::spawn(async move { gravar(&gravando, pid, steam_app_id).await });
     tauri::async_runtime::spawn(async move {
@@ -55,7 +55,7 @@ pub fn acompanhar(app: AppHandle, pid: u32, steam_app_id: Option<u32>) {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let ainda = tauri::async_runtime::spawn_blocking(move || vivo(pid)).await.unwrap_or(false);
             if !ainda {
-                treinos().lock().unwrap_or_else(|e| e.into_inner()).remove(&pid);
+                crate::util::travar(treinos()).remove(&pid);
                 let _ = app.emit("treino://encerrado", Encerrado { pid });
                 if let Ok(Some(gravacao)) = gravacao.await {
                     if let Err(e) = gravacao.parar().await {
@@ -71,7 +71,7 @@ pub fn acompanhar(app: AppHandle, pid: u32, steam_app_id: Option<u32>) {
 /// PARAR JOGO no treino: fecha o jogo (só um processo aberto pelo treino).
 #[tauri::command]
 pub fn treino_parar(pid: u32) -> Result<(), String> {
-    if !treinos().lock().unwrap_or_else(|e| e.into_inner()).contains(&pid) {
+    if !crate::util::travar(treinos()).contains(&pid) {
         return Err("esse jogo não foi aberto no modo treino".into());
     }
     // Partida do ShmupX Emulator: só se ainda for o jogo na tela (fecha o motor dela).
@@ -83,8 +83,11 @@ pub fn treino_parar(pid: u32) -> Result<(), String> {
     sistema.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
     match sistema.process(Pid::from_u32(pid)) {
         Some(processo) => {
-            processo.kill();
-            Ok(())
+            if processo.kill() {
+                Ok(())
+            } else {
+                Err("não deu para fechar o jogo".into())
+            }
         }
         None => Ok(()),
     }

@@ -24,6 +24,7 @@ const PASTA: &str = "/media/fat/shmupx";
 /// agente. Fica fora dos menus, em shmupx/cores, com o nome que o instalador procura.
 const CORE_URL: &str = "https://github.com/odelot/MegaDrive_MiSTer/releases/download/v1.1/MegaDrive.rbf";
 const CORE_NOME: &str = "MegaDriveRA_20260815.rbf";
+const CORE_SHA256: &str = "f1ef723b200f5f1e07cd7eed0e31e99f53c7356ccc24a7da30cb85cd9548254f";
 
 #[derive(Deserialize)]
 struct Manifesto {
@@ -82,7 +83,7 @@ pub async fn atualizar_agente(host: &str, usuario: &str, senha: &str) -> Result<
         return Ok(None);
     }
     let (manifesto, pacote) = pacote_publicado().await?;
-    ssh.exigir(&format!("cp {PASTA}/jogos.txt /tmp/shmupx-jogos.txt 2>/dev/null; {PARAR_SERVICO}"), None, "parar o serviço do ShmupX").await?;
+    ssh.exigir(&format!("rm -f /tmp/shmupx-jogos.txt; cp {PASTA}/jogos.txt /tmp/shmupx-jogos.txt 2>/dev/null; {PARAR_SERVICO}"), None, "parar o serviço do ShmupX").await?;
     ssh.exigir(&format!("tar -xf - -C {PASTA}"), Some(&pacote), "copiar o ShmupX").await?;
     let comando = format!(
         "cd {PASTA} && {{ [ -f /tmp/shmupx-jogos.txt ] && cp /tmp/shmupx-jogos.txt jogos.txt; true; }} && sed -i 's/\\r$//' *.sh Scripts/*.sh && mkdir -p perfis && \
@@ -139,7 +140,9 @@ impl Ssh {
                 _ => {}
             }
         }
-        Ok((codigo.unwrap_or(0), String::from_utf8_lossy(&saida).into_owned()))
+        let saida = String::from_utf8_lossy(&saida).into_owned();
+        let codigo = codigo.ok_or_else(|| format!("o MiSTer fechou o SSH sem código de saída: {}", saida.trim()))?;
+        Ok((codigo, saida))
     }
 
     /// Como `executar`, mas código diferente de zero vira erro com o fim da saída.
@@ -178,13 +181,22 @@ pub async fn instalar(host: &str, usuario: &str, senha: &str, username: &str, to
     let (manifesto, pacote) = pacote_publicado().await?;
 
     etapa("Copiando o ShmupX para o MiSTer…");
-    ssh.exigir(PARAR_SERVICO, None, "parar o serviço do ShmupX").await?;
-    ssh.exigir(&format!("mkdir -p {PASTA} && tar -xf - -C {PASTA}"), Some(&pacote), "copiar o ShmupX").await?;
+    ssh.exigir(&format!("rm -f /tmp/shmupx-jogos.txt; cp {PASTA}/jogos.txt /tmp/shmupx-jogos.txt 2>/dev/null; {PARAR_SERVICO}"), None, "parar o serviço do ShmupX").await?;
+    ssh.exigir(
+        &format!("mkdir -p {PASTA} && tar -xf - -C {PASTA} && {{ [ -f /tmp/shmupx-jogos.txt ] && cp /tmp/shmupx-jogos.txt {PASTA}/jogos.txt; true; }}"),
+        Some(&pacote),
+        "copiar o ShmupX",
+    )
+    .await?;
 
     let (_, cores) = ssh.executar(&format!("ls {PASTA}/cores/MegaDriveRA_*.rbf 2>/dev/null"), None).await?;
     if cores.trim().is_empty() {
         etapa("Baixando o core MegaDrive (odelot)…");
         let core = baixar(CORE_URL).await?;
+        let hash: String = Sha256::digest(&core).iter().map(|b| format!("{b:02x}")).collect();
+        if hash != CORE_SHA256 {
+            return Err("o core MegaDrive baixado não confere (SHA-256); tente de novo".into());
+        }
         ssh.exigir(&format!("mkdir -p {PASTA}/cores && cat > {PASTA}/cores/{CORE_NOME}"), Some(&core), "copiar o core MegaDrive").await?;
     }
 
@@ -219,21 +231,21 @@ pub struct JogoNoMenu {
 
 const MENU: &str = "/media/fat/_ShmupX";
 
-/// Pasta do jogador no menu (`_1 RAMONVALERIO`, `_02 KWAYD`) é deste `username`?
-fn pasta_do_jogador(pasta: &str, username: &str) -> bool {
+/// Pasta do jogador no menu (`_1 RAMONVALERIO`, `_02 KWAYD`) tem este nome?
+fn pasta_do_jogador(pasta: &str, nome_no_menu: &str) -> bool {
     let Some(resto) = pasta.strip_prefix('_') else { return false };
     let Some((numero, nome)) = resto.split_once(' ') else { return false };
-    numero.chars().all(|c| c.is_ascii_digit()) && !nome.is_empty() && username.to_uppercase().starts_with(&nome.to_uppercase())
+    numero.chars().all(|c| c.is_ascii_digit()) && !nome.is_empty() && nome.eq_ignore_ascii_case(nome_no_menu)
 }
 
 /// Lê as linhas do `find` no menu e fica com os jogos do jogador, com o modo de cada um.
-fn jogos_do_jogador(listagem: &str, username: &str) -> Vec<JogoNoMenu> {
+fn jogos_do_jogador(listagem: &str, nome_no_menu: &str) -> Vec<JogoNoMenu> {
     let mut jogos: Vec<JogoNoMenu> = listagem
         .lines()
         .filter_map(|caminho| {
             let relativo = caminho.trim().strip_prefix(MENU)?.strip_prefix('/')?;
             let partes: Vec<&str> = relativo.split('/').collect();
-            if partes.len() < 3 || !pasta_do_jogador(partes[0], username) {
+            if partes.len() < 3 || !pasta_do_jogador(partes[0], nome_no_menu) {
                 return None;
             }
             let arquivo = partes[partes.len() - 1];
@@ -252,7 +264,9 @@ pub async fn jogos_no_menu(host: &str, usuario: &str, senha: &str, username: &st
     let (_, listagem) = ssh
         .executar(&format!("find {MENU} -mindepth 3 -maxdepth 4 -type f \\( -name '*.mgl' -o -name '*.mra' \\) 2>/dev/null"), None)
         .await?;
-    Ok(jogos_do_jogador(&listagem, username))
+    let (_, ini) = ssh.executar(&format!("cat {PASTA}/shmupx.ini 2>/dev/null"), None).await?;
+    let nome = crate::rede::nome_no_menu(&crate::rede::usuarios_do_ini(&ini), username);
+    Ok(jogos_do_jogador(&listagem, &nome))
 }
 
 /// Abre um jogo do menu ShmupX no MiSTer (como escolher no menu da TV): o MiSTer carrega o core
@@ -354,6 +368,7 @@ mod tests {
         assert_eq!((jogos[0].jogo.as_str(), jogos[0].modo.as_str()), ("Darius Gaiden", "Caravan · Sprint (2 min)"));
         assert_eq!((jogos[1].jogo.as_str(), jogos[1].modo.as_str()), ("Earthion", "Hi-Score"));
         assert!(pasta_do_jogador("_10 KWAYD", "kwayd") && !pasta_do_jogador("cores", "kwayd") && !pasta_do_jogador("_1 KWAYD", "ramon"));
+        assert!(!pasta_do_jogador("_2 KWAYD", "kwaydx") && pasta_do_jogador("_3 SHMUPPLAYER0", "SHMUPPLAYER0"));
     }
 
     /// Só lê: `cargo test -- --ignored jogos_do_mister_da_rede --nocapture`.

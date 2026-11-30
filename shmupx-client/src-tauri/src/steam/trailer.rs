@@ -38,7 +38,7 @@ pub async fn steam_trailer(app_id: u32) -> Option<String> {
     let url = format!("https://store.steampowered.com/api/appdetails?appids={app_id}&filters=movies");
     let resposta: Option<Value> = async {
         let cliente = reqwest::Client::builder().timeout(Duration::from_secs(10)).build().ok()?;
-        cliente.get(url).send().await.ok()?.json().await.ok()
+        cliente.get(url).send().await.ok()?.error_for_status().ok()?.json::<Value>().await.ok().filter(|v| !v.is_null())
     }
     .await;
     let trailer = resposta.as_ref().and_then(|r| escolher(r, app_id));

@@ -165,7 +165,7 @@ mod janela_do_jogo {
         let fonte: audio::Fonte = Arc::default();
         let com_som = match tauri::async_runtime::spawn_blocking(move || audio::iniciar(pid_do_jogo)).await.map_err(|e| e.to_string())? {
             Ok(loopback) => {
-                *fonte.lock().unwrap_or_else(|p| p.into_inner()) = Some(loopback);
+                *crate::util::travar(&fonte) = Some(loopback);
                 true
             }
             Err(e) => {
@@ -228,7 +228,7 @@ mod janela_do_jogo {
         cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::from(std::fs::File::create(log)?));
         cmd.kill_on_drop(true);
         // Sem janela de console (ela tiraria o foco do jogo) e abaixo do normal: o jogo vem antes.
-        cmd.creation_flags(0x0800_0000 | 0x0000_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        cmd.creation_flags(crate::util::SEM_JANELA | crate::util::ABAIXO_DO_NORMAL);
         cmd.spawn()
     }
 }

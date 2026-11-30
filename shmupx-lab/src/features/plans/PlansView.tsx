@@ -5,7 +5,7 @@ import Switch from "../../components/ui/Switch";
 import { Field, Select, TextInput } from "../../components/ui/Field";
 import { IconAlert, IconRefresh } from "../../components/ui/Icons";
 import { deletePlan, listPlans, savePlan, type Plan, type PlanPeriod } from "../../lib/backend";
-import { formatDateTime } from "../coins/options";
+import { formatDateTime, errorMessage } from "../../lib/format";
 
 const PERIODS: { value: PlanPeriod; label: string; short: string }[] = [
   { value: "monthly", label: "Mensal", short: "/mês" },
@@ -43,7 +43,7 @@ export default function PlansView() {
   const reload = useCallback(async () => {
     setLoading(true);
     setListError(null);
-    try { setPlans(await listPlans()); } catch (e) { setListError(e instanceof Error ? e.message : String(e)); } finally { setLoading(false); }
+    try { setPlans(await listPlans()); } catch (e) { setListError(errorMessage(e)); } finally { setLoading(false); }
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 
@@ -55,8 +55,11 @@ export default function PlansView() {
     setConfirmDelete(false);
   }
 
-  const id = editing ?? (draft.id || slug(draft.name));
-  const priceCents = Math.round(Number(draft.price.replace(/\./g, "").replace(",", ".")) * 100);
+  const id = editing ?? slug(draft.id || draft.name);
+  const rawPrice = draft.price.trim();
+  const thousandsOnly = /^\d{1,3}(\.\d{3})+$/.test(rawPrice);
+  const normalizedPrice = rawPrice.includes(",") || thousandsOnly ? rawPrice.replace(/\./g, "").replace(",", ".") : rawPrice;
+  const priceCents = Math.round(Number(normalizedPrice) * 100);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -73,7 +76,7 @@ export default function PlansView() {
       edit(saved);
       setNotice(`Plano ${saved.name} salvo.`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -89,7 +92,7 @@ export default function PlansView() {
       edit(null);
       setNotice("Plano excluído.");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -141,7 +144,7 @@ export default function PlansView() {
         <form onSubmit={(e) => void submit(e)} aria-label={editing ? "Editar plano" : "Novo plano"} className="flex w-[380px] flex-shrink-0 flex-col gap-4 self-start overflow-auto rounded-lg border border-white/5 bg-zinc-950/60 p-5">
           <p className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">{editing ? `Editar plano · ${editing}` : "Novo plano"}</p>
           <Field label="Nome"><TextInput required maxLength={40} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="Ex.: ShmupX Pro" /></Field>
-          {!editing && <Field label="ID" hint="Fica no endereço do plano e não muda depois."><TextInput value={draft.id || slug(draft.name)} onChange={(e) => setDraft({ ...draft, id: slug(e.target.value) })} /></Field>}
+          {!editing && <Field label="ID" hint="Fica no endereço do plano e não muda depois."><TextInput value={draft.id || slug(draft.name)} onChange={(e) => setDraft({ ...draft, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })} /></Field>}
           <Field label="Descrição (opcional)"><TextInput maxLength={200} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Preço (R$)" hint="0 = grátis"><TextInput inputMode="decimal" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} placeholder="19,90" /></Field>

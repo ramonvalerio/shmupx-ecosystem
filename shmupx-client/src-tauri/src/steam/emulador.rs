@@ -129,7 +129,7 @@ fn resolver(escolhida: Option<&str>, informada: Option<&str>) -> Resolvida {
         let Some(caminho) = preenchido(caminho) else { continue };
         match resolver_escolhida(Path::new(caminho)) {
             Ok(mut inst) => {
-                if inst.raiz.is_none() {
+                if inst.raiz.is_none() && !manual {
                     inst.raiz = raiz_automatica();
                 }
                 return Resolvida { inst, manual, indisponivel };
@@ -552,21 +552,27 @@ const MOTOR_EXE: &str = "shmupx-engine.exe";
 /// Opção do ShmupX Engine para a tela cheia sem borda (patch `0009` do motor).
 const OPCAO_SEM_BORDA: &str = "shmupx_borderless";
 
+const OPCAO_NETPLAY: &str = "shmupx_netplay";
+
 /// O executável do motor conhece a opção (o nome dela está no binário)? Um motor antigo recusaria
 /// a opção desconhecida e não abriria o jogo. Lido uma vez por executável (caminho, tamanho e data).
 fn motor_conhece_opcao(exe: &Path, opcao: &str) -> bool {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    type Chave = (PathBuf, u64, Option<std::time::SystemTime>, String);
-    static LIDOS: OnceLock<Mutex<HashMap<Chave, bool>>> = OnceLock::new();
+    const OPCOES: [&str; 2] = [OPCAO_NETPLAY, OPCAO_SEM_BORDA];
+    type Chave = (PathBuf, u64, Option<std::time::SystemTime>);
+    static LIDOS: OnceLock<Mutex<HashMap<Chave, Vec<&'static str>>>> = OnceLock::new();
     let Ok(meta) = std::fs::metadata(exe) else { return false };
-    let chave = (exe.to_path_buf(), meta.len(), meta.modified().ok(), opcao.to_string());
+    let chave = (exe.to_path_buf(), meta.len(), meta.modified().ok());
     let lidos = LIDOS.get_or_init(Default::default);
-    if let Some(&conhece) = lidos.lock().unwrap_or_else(|e| e.into_inner()).get(&chave) {
-        return conhece;
+    if let Some(conhecidas) = crate::util::travar(&lidos).get(&chave) {
+        return conhecidas.contains(&opcao);
     }
-    let conhece = std::fs::read(exe).is_ok_and(|bytes| memchr::memmem::find(&bytes, opcao.as_bytes()).is_some());
-    lidos.lock().unwrap_or_else(|e| e.into_inner()).insert(chave, conhece);
+    let conhecidas: Vec<&'static str> = std::fs::read(exe)
+        .map(|bytes| OPCOES.into_iter().filter(|o| memchr::memmem::find(&bytes, o.as_bytes()).is_some()).collect())
+        .unwrap_or_default();
+    let conhece = conhecidas.contains(&opcao);
+    crate::util::travar(&lidos).insert(chave, conhecidas);
     conhece
 }
 
@@ -611,7 +617,7 @@ pub(crate) fn comando_exe(exe: &Path) -> std::process::Command {
     {
         use std::os::windows::process::CommandExt;
         let mut comando = std::process::Command::new(exe);
-        comando.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        comando.creation_flags(crate::util::SEM_JANELA);
         comando
     }
     #[cfg(not(windows))]
@@ -765,7 +771,7 @@ fn preparar_lancamento(motor: &Motor, pastas: &[PathBuf], roms: &[String], janel
     let dupla = motor.dupla.as_ref().filter(|_| !motor.ranking);
     if let Some(dupla) = dupla {
         dupla.validar()?;
-        if !motor_conhece_opcao(&motor.exe, "shmupx_netplay") {
+        if !motor_conhece_opcao(&motor.exe, OPCAO_NETPLAY) {
             return Err("este ShmupX Emulator ainda não tem o treino em dupla; atualize o ShmupX Client".to_string());
         }
         args.extend(dupla.argumentos());

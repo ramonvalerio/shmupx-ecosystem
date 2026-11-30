@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { db } from "../auth/firebase";
 import type { GameMode, GameRoom } from "../types/room";
@@ -33,28 +33,43 @@ export function roomFromGame(id: string, data: Record<string, unknown>): GameRoo
   };
 }
 
+export type CatalogStatus = "loading" | "ready" | "error";
+
 /**
  * Catálogo de jogos = documentos `games` com `published == true` (ADR 006: um jogo, uma sala).
  * A consulta repete o filtro das Security Rules, que só liberam leitura dos publicados. Escuta em
  * tempo real: publicar ou despublicar no Lab aparece aqui sem reiniciar o app.
  */
-export function useCatalog(enabled: boolean): GameRoom[] {
+export function useCatalogState(enabled: boolean): { rooms: GameRoom[]; status: CatalogStatus; retry: () => void } {
   const [rooms, setRooms] = useState<GameRoom[]>([]);
+  const [status, setStatus] = useState<CatalogStatus>("loading");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    setStatus("loading");
     if (!enabled) { setRooms([]); return; }
     return onSnapshot(
       query(collection(db, "games"), where("published", "==", true)),
+      { includeMetadataChanges: true },
       (snapshot) => {
         const games = snapshot.docs
           .map((doc) => roomFromGame(doc.id, doc.data()))
           .filter((room): room is GameRoom => room !== null)
           .sort((a, b) => a.title.localeCompare(b.title));
         setRooms(games);
+        setStatus(snapshot.empty && snapshot.metadata.fromCache ? "loading" : "ready");
       },
-      (error) => console.error("falha ao carregar o catálogo de jogos:", error),
+      (error) => {
+        console.error("falha ao carregar o catálogo de jogos:", error);
+        setStatus("error");
+      },
     );
-  }, [enabled]);
+  }, [enabled, attempt]);
 
-  return rooms;
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { rooms, status, retry };
+}
+
+export function useCatalog(enabled: boolean): GameRoom[] {
+  return useCatalogState(enabled).rooms;
 }

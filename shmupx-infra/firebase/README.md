@@ -1,6 +1,6 @@
 # Firebase do ShmupX
 
-Projeto: `shmupx-project-id`. Banco: `(default)`, edição **Standard**, plano **Spark**. Banco recriado em 2026-10-27 na região `us-central1`, edição Standard (metadados confirmados pela CLI); a região `southamerica-east1` anterior foi descartada por custo e o Cloud Run do backend fica na mesma região. Após a recriação, regras e índices precisam ser republicados. Autenticação da ferramenta concluída. Nove testes de regras passaram no emulador Standard. Regras e índices publicados em 2026-10-26 após autorização explícita do usuário. A CLI confirmou a compilação e liberação das regras; uma consulta posterior confirmou os cinco índices compostos e as três exclusões de indexação. Nenhum documento de usuário ou gameplay foi criado nesta publicação.
+Projeto: `shmupx-project-id`. Banco: `(default)`, edição **Standard**, plano **Spark**. Banco recriado em 2026-10-27 na região `us-central1`, edição Standard (metadados confirmados pela CLI); a região `southamerica-east1` anterior foi descartada por custo e o Cloud Run do backend fica na mesma região. Autenticação da ferramenta concluída. Nove testes de regras passaram no emulador Standard. Regras e índices publicados em 2026-10-26 após autorização explícita do usuário, no banco anterior (`southamerica-east1`), já descartado. Este arquivo não registra a publicação no banco atual: antes de confiar nas regras e índices de produção, confira no console ou republique (comandos em "Teste e publicação"). A CLI confirmou a compilação e liberação das regras; uma consulta posterior confirmou os cinco índices compostos e as três exclusões de indexação. Nenhum documento de usuário ou gameplay foi criado nesta publicação.
 
 ## Ambientes
 
@@ -69,8 +69,6 @@ As Rules não são filtros: uma consulta de gameplays sem restringir `ownerId` �
 
 As regras seguem negação por padrão, perfil privado por dono e proibição de escrita pelo cliente em fichas, análises e rankings. A criação e atualização do perfil passam pela mesma validação de campos, tamanhos e timestamps; `createdAt` não pode mudar.
 
-I've set up prototype Security Rules to keep the data in Firestore safe. They are designed to be secure for private player data and server-controlled scores, balances, and gameplay approvals. However, you should review and verify them before broadly sharing your app. If you'd like, I can help you harden these rules.
-
 ## Teste e publicação
 
 Use Node 24 e Java 21 ou superior para as ferramentas atuais. As dependências de teste estão no `package-lock.json`.
@@ -92,9 +90,9 @@ npx -y firebase-tools@latest deploy --only firestore:rules,firestore:indexes --p
 
 Executar a publicação modifica as permissões e índices do banco real; não é parte do teste local.
 
-## Migração pendente
+## Situação do backend
 
-O backend Rust ainda usa PostgreSQL/Supabase; o cliente tem autenticação e catálogo demonstrativos. Esta configuração não migra contas nem substitui rotas automaticamente. Não há publicação dupla implementada. Antes de aceitar dados reais, implementar validação Firebase Auth no backend, associação do catálogo ao script offline, transações de fichas, submissão idempotente, atualização dos rankings e revisão de falhas. Preservar a regra existente do ranking global até uma decisão explícita.
+O backend Rust usa o Firestore como banco da plataforma: valida o ID token do Firebase (`middleware/firebase.rs`), debita fichas em transação, grava gameplays e serve o ranking público a partir delas. O PostgreSQL/Supabase ficou só para rotas legadas (`/api/jogos`, `/api/rankings`), montadas quando `DATABASE_URL` existe. A troca não migra dados do Postgres automaticamente. Pendências em `shmupx-backend/TASKS.md`. Preservar a regra existente do ranking global até uma decisão explícita.
 
 ## Aplicativo registrado e login escolhido
 

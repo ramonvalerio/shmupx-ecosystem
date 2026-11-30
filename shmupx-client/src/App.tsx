@@ -152,9 +152,11 @@ export default function App() {
     : null);
   useEffect(() => {
     if (!isTauri() || !signedUid) return;
+    let cancelled = false;
     invoke<PendingRun[]>("runs_pendentes", { uid: signedUid })
-      .then((pending) => setRuns((current) => mergePendingRuns(current, pending)))
+      .then((pending) => { if (!cancelled) setRuns((current) => mergePendingRuns(current, pending)); })
       .catch((error) => console.error("falha ao ler as runs não enviadas:", error));
+    return () => { cancelled = true; };
   }, [signedUid]);
 
 
@@ -186,7 +188,7 @@ export default function App() {
           setStartErrors((current) => ({ ...current, [roomId]: message }));
           remoteRef.current.runFailed(roomId, message);
           // Live Ranked sem a run ranked (sem ficha, gravação recusada): a live não continua.
-          if (liveRef.current.status !== "idle" && liveRef.current.status !== "failed" && liveRef.current.game_id === roomId) {
+          if (liveActive(liveRef.current) && liveRef.current.game_id === roomId) {
             invoke("live_encerrar").catch(() => {});
           }
         });

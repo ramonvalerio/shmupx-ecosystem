@@ -44,6 +44,7 @@ Versões novas sempre nascem `draft`.
 cd shmupx-lab\validators
 py -3.12 -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
+.\.venv\Scripts\Activate.ps1
 python analyze.py --list-games
 ```
 
@@ -116,7 +117,7 @@ Para melhorar um script existente, **Nova versão** copia a versão escolhida pa
 O Client instalado não usa Python: roda este motor compilado com PyInstaller.
 
 ```powershell
-.	oolsuild_validator.ps1     # gera dist\shmupx-validator\shmupx-validator.exe
+.\tools\build_validator.ps1     # gera dist\shmupx-validator\shmupx-validator.exe
 dist\shmupx-validator\shmupx-validator.exe --list-games --games-dir games
 ```
 

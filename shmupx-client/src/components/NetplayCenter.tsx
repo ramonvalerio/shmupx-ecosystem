@@ -178,7 +178,7 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
         // O parceiro encerrou: recusou, cancelou ou a partida dele terminou.
         if (current.phase === "playing" || current.phase === "connecting") return; // o motor avisa pelo próprio evento
         setFlow(null);
-        const text = noticeFor(status === "declined" ? (reason === "declined" ? "declined" : reason) : reason, nameOf(current), current.room.title, t);
+        const text = noticeFor(reason, nameOf(current), current.room.title, t);
         if (text) setNotice(text);
         return;
       }
@@ -255,14 +255,17 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
 
   async function hostStart(current: Flow, guest: NetplaySide, key: string) {
     setFlow({ ...current, phase: "preparing" });
+    const still = () => flowRef.current?.sessionId === current.sessionId;
     try {
       const side = await prepareSide();
+      if (!still()) return;
       await updateSession(current.sessionId, { status: "ready", host: { port: side.port, candidates: side.candidates } });
-      setFlow((f) => f && { ...f, phase: "launching", side });
+      if (!still()) return;
+      setFlow((f) => (f?.sessionId === current.sessionId ? { ...f, phase: "launching", side } : f));
       await launchNetplay(current.room, "host", side, guest, key);
     } catch (error) {
       console.warn("dupla: o anfitrião não abriu o motor:", error);
-      end(String(error).includes("treino em dupla") ? "needs_update" : "launch_failed", "failed");
+      if (still()) end(String(error).includes("treino em dupla") ? "needs_update" : "launch_failed", "failed");
     }
   }
 
@@ -288,13 +291,15 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
     }
     const next: Flow = { sessionId: session.id, role: "guest", partnerUid: session.hostUid, room, phase: "preparing", createdAt: Date.now() };
     setFlow(next);
+    const still = () => flowRef.current?.sessionId === session.id;
     try {
       const side = await prepareSide();
-      setFlow((f) => f && { ...f, side });
+      if (!still()) return;
+      setFlow((f) => (f?.sessionId === session.id ? { ...f, side } : f));
       await updateSession(session.id, { status: "accepted", guest: { port: side.port, candidates: side.candidates } });
     } catch (error) {
       console.warn("dupla: falha ao aceitar:", error);
-      end("launch_failed", "failed");
+      if (still()) end("launch_failed", "failed");
     }
   }
 

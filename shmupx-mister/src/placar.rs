@@ -151,7 +151,12 @@ impl Perfil {
         let deslocamento = deslocamento_wram(endereco).ok_or_else(|| format!("{texto} está fora da WRAM"))?;
         let bytes = self.placar.bytes;
         let par_se_preciso = self.placar.codificacao != Codificacao::DigitoPorPalavra || bytes.is_multiple_of(2);
-        if !(1..=32).contains(&bytes) || !par_se_preciso || deslocamento as usize + bytes > TAMANHO_WRAM {
+        let maximo = match self.placar.codificacao {
+            Codificacao::Binario => 8,
+            Codificacao::Bcd => 9,
+            Codificacao::DigitoPorPalavra => 32,
+        };
+        if !(1..=maximo).contains(&bytes) || !par_se_preciso || deslocamento as usize + bytes > TAMANHO_WRAM {
             return Err(format!("tamanho do placar inválido: {bytes} bytes"));
         }
         Ok(CampoPlacar {

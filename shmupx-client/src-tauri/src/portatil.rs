@@ -110,6 +110,7 @@ pub async fn portatil_baixar(app: AppHandle, versao: String) -> Result<(), Strin
     }
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|e| format!("falha ao preparar o download: {e}"))?;
     let downloads: Downloads = http
@@ -147,7 +148,7 @@ pub async fn portatil_baixar(app: AppHandle, versao: String) -> Result<(), Strin
         }
     }
     drop(arquivo);
-    let calculado: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let calculado = crate::interface::hex(&hash.finalize());
     if !calculado.eq_ignore_ascii_case(pacote.sha256.trim()) {
         let _ = std::fs::remove_file(&parcial);
         return Err(format!("o arquivo baixado não confere (SHA-256 {calculado}, esperado {})", pacote.sha256));

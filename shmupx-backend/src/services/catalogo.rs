@@ -16,8 +16,8 @@ use crate::firestore::{Campos, DocumentoComDatas, Firestore};
 use crate::services::gameplays::id_valido;
 use crate::services::versoes::Mudanca;
 
-const DURACAO_PADRAO_SEGUNDOS: i64 = 3600;
-const DURACAO_MAXIMA_SEGUNDOS: i64 = 7200;
+pub(crate) const DURACAO_PADRAO_SEGUNDOS: i64 = 3600;
+pub(crate) const DURACAO_MAXIMA_SEGUNDOS: i64 = 7200;
 /// Tempo do Caravan quando o Lab não definiu (a caravana clássica, 5 min). O jogo fecha nesse tempo.
 pub const CARAVAN_PADRAO_SEGUNDOS: i64 = 300;
 /// Tempo do Caravan aceito no Lab: de 30 s a 1 h.
@@ -37,7 +37,7 @@ const PLATAFORMAS: [&str; 9] =
 /// Onde o jogo pode ser jogado no ShmupX (mais de uma): Steam, emulador (Fightcade/FBNeo) e MiSTer.
 const ONDE_JOGAR: [&str; 3] = ["steam", "emulator", "mister"];
 /// Formatos competitivos que o jogo suporta: pontuação, 1 crédito e caravana.
-const MODOS: [&str; 3] = ["highscore", "1cc", "caravan"];
+pub(crate) const MODOS: [&str; 3] = ["highscore", "1cc", "caravan"];
 
 /// Campos que o Lab define. O `gameId` vem da rota, nunca do corpo. Os metadados opcionais
 /// (desenvolvedora em diante) substituem os anteriores a cada gravação: ausente = apagado.

@@ -11,7 +11,6 @@ export default function LoginScreen({ auth }: { auth: Auth }) {
       <p className="lite-badge">LITE <span className="lite-version">v{APP_VERSION}</span></p>
       <p className="lite-muted">{t("Acompanhe as salas, converse no chat e assista às lives pelo celular.")}</p>
       <div className="lite-auth"><AccountAccess auth={auth} primaryClass="lite-primary" secondaryClass="lite-secondary" /></div>
-      <p className="lite-note">{t("Para jogar e gravar runs, use o ShmupX Client no computador.")}</p>
     </main>
   );
 }

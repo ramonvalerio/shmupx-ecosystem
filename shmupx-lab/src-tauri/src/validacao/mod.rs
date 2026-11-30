@@ -12,6 +12,8 @@ mod gerador;
 mod script;
 mod ytdlp;
 
+pub(crate) use dados::agora;
+
 /// Resolve quando o admin pede o cancelamento. Se quem cancela deixar de existir, nunca resolve.
 pub(crate) async fn esperar_cancelamento(mut cancelar: watch::Receiver<bool>) {
     loop {

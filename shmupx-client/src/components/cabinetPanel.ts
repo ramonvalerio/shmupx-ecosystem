@@ -117,7 +117,7 @@ function useLever(target: Stick, device: StickDevice | null, geometry: LeverGeom
       shaft.current?.setAttribute("y2", (rest.y + st.y).toFixed(2));
     };
     const step = (now: number) => {
-      const dt = Math.min(0.032, (now - st.last) / 1000);
+      const dt = Math.max(0, Math.min(0.032, (now - st.last) / 1000));
       st.last = now;
       const travel = geometryRef.current.travel;
       const stick = deviceRef.current ? readStick(deviceRef.current) : null;

@@ -65,7 +65,7 @@ pub struct SessaoAws {
 impl SessaoAws {
     /// `None` quando `AWS_SECRETS_ROLE_ARN` não está definida (desenvolvimento local).
     pub fn do_ambiente() -> Option<Self> {
-        Self::nova(role_do_ambiente()?).ok()
+        Self::nova(role_do_ambiente()?).map_err(|e| eprintln!("sessão AWS: {e}")).ok()
     }
 
     pub fn nova(role_arn: String) -> Result<Self, String> {

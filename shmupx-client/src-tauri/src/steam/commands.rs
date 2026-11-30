@@ -94,7 +94,7 @@ pub(crate) fn launch_steam_uri(app_id: u32) -> io::Result<()> {
         use std::os::windows::process::CommandExt;
         std::process::Command::new("cmd")
             .args(["/C", "start", "", &uri])
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: sem piscar um console
+            .creation_flags(crate::util::SEM_JANELA)
             .spawn()?;
     }
 
@@ -124,7 +124,9 @@ fn spawn_launch_monitor(app: AppHandle, app_id: u32, limite: Duration, treino: b
             tokio::time::sleep(LAUNCH_MONITOR_POLL_INTERVAL).await;
             elapsed += LAUNCH_MONITOR_POLL_INTERVAL;
 
-            if let Some((pid, name)) = detector::find_new_process(&baseline, pasta.as_deref()) {
+            let (b, p) = (baseline.clone(), pasta.clone());
+            let novo = tauri::async_runtime::spawn_blocking(move || detector::find_new_process(&b, p.as_deref())).await.ok().flatten();
+            if let Some((pid, name)) = novo {
                 let _ = app.emit(
                     "steam://game-launched",
                     GameLaunchedPayload { app_id, pid, name, treino },
@@ -234,10 +236,23 @@ pub async fn inicializar_jogo_emulador(
             "MISTER_GROOVY: o MiSTer não ficou pronto para mostrar o jogo na TV".to_string()
         })?;
     }
-    let aberto = tauri::async_runtime::spawn_blocking(move || super::emulador::abrir(escolhida.as_deref(), pasta.as_deref(), padrao.as_deref(), &roms, janela, motor.as_ref()))
+    let aberto = match tauri::async_runtime::spawn_blocking(move || super::emulador::abrir(escolhida.as_deref(), pasta.as_deref(), padrao.as_deref(), &roms, janela, motor.as_ref()))
         .await
-        .map_err(|e| e.to_string())?
-        .inspect_err(|e| log::warn!("emulador: {e}"))?;
+        .map_err(|e| e.to_string())
+        .and_then(|r| r)
+    {
+        Ok(aberto) => aberto,
+        Err(e) => {
+            log::warn!("emulador: {e}");
+            if let Some((host, usuario, senha)) = &mister {
+                let (usuario, senha) = (shmupx_mister_link::usuario_ou_padrao(usuario.as_deref()), shmupx_mister_link::senha_ou_padrao(senha.as_deref()));
+                if let Err(e) = super::mister_ssh::sair_do_groovy(host, usuario, senha).await {
+                    log::warn!("nogpu: o MiSTer em {host} não voltou ao menu: {e}");
+                }
+            }
+            return Err(e);
+        }
+    };
     // Fim da partida (o motor fechou): o MiSTer sai do core Groovy e volta ao menu.
     if let Some((host, usuario, senha)) = mister {
         let pid = aberto.id;
@@ -370,6 +385,15 @@ pub async fn imagem_como_data_url(url: String) -> Result<String, String> {
     }
     let resposta = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::custom(|tentativa| {
+            if tentativa.url().scheme() != "https" {
+                tentativa.error("só imagens https")
+            } else if tentativa.previous().len() >= 5 {
+                tentativa.stop()
+            } else {
+                tentativa.follow()
+            }
+        }))
         .build()
         .map_err(|e| e.to_string())?
         .get(&url)
@@ -383,9 +407,17 @@ pub async fn imagem_como_data_url(url: String) -> Result<String, String> {
     if !tipo.starts_with("image/") {
         return Err("o endereço não é uma imagem".into());
     }
-    let bytes = resposta.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() > 3 * 1024 * 1024 {
+    const LIMITE: usize = 3 * 1024 * 1024;
+    if resposta.content_length().is_some_and(|n| n > LIMITE as u64) {
         return Err("imagem grande demais".into());
+    }
+    let mut resposta = resposta;
+    let mut bytes = Vec::new();
+    while let Some(parte) = resposta.chunk().await.map_err(|e| e.to_string())? {
+        bytes.extend_from_slice(&parte);
+        if bytes.len() > LIMITE {
+            return Err("imagem grande demais".into());
+        }
     }
     Ok(format!("data:{tipo};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
 }
@@ -474,14 +506,6 @@ pub async fn emulador_definir_pasta(app: AppHandle, pasta: Option<String>) -> Re
         .map_err(|e| e.to_string())
 }
 
-/// Acesso ao MiSTer: usuário e senha informados, ou os de fábrica (`root` / `1`).
-fn acesso(usuario: &Option<String>, senha: &Option<String>) -> (String, String) {
-    (
-        shmupx_mister_link::usuario_ou_padrao(usuario.as_deref()).to_string(),
-        shmupx_mister_link::senha_ou_padrao(senha.as_deref()).to_string(),
-    )
-}
-
 /// Jogadores já configurados no `shmupx.ini` do MiSTer.
 #[tauri::command]
 pub async fn mister_usuarios(host: String, usuario: Option<String>, senha: Option<String>) -> Result<Vec<String>, String> {
@@ -508,7 +532,7 @@ pub async fn mister_conectar(
     let login = sessao.snapshot().token.ok_or_else(|| "entre na sua conta para conectar o MiSTer".to_string())?;
     let resposta = crate::net::backend::chamar_json(&login, reqwest::Method::POST, "/api/mister/tokens/direct", None).await?;
     let token = resposta["token"].as_str().filter(|t| t.starts_with("sxm_")).ok_or("o servidor não devolveu o token do MiSTer")?.to_string();
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     let api = crate::net::backend::BACKEND_BASE_URL;
     super::mister_ssh::instalar(host.trim(), &usuario, &senha, &username, &token, api, |etapa| {
         let _ = app.emit("mister://etapa", etapa.to_string());
@@ -519,14 +543,14 @@ pub async fn mister_conectar(
 /// Modos em que um jogador tem cada jogo no menu ShmupX do MiSTer (por SSH).
 #[tauri::command]
 pub async fn mister_jogos_do_jogador(host: String, usuario: Option<String>, senha: Option<String>, username: String) -> Result<Vec<super::mister_ssh::JogoNoMenu>, String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     super::mister_ssh::jogos_no_menu(host.trim(), &usuario, &senha, &username).await.inspect_err(|e| log::warn!("mister: menu do jogador em {host}: {e}"))
 }
 
 /// PARAR JOGO › MiSTer: volta o MiSTer ao menu; o agente registra a partida (com o placar).
 #[tauri::command]
 pub async fn mister_parar(host: String, usuario: Option<String>, senha: Option<String>) -> Result<(), String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     super::mister_ssh::voltar_ao_menu(host.trim(), &usuario, &senha).await.inspect_err(|e| log::warn!("mister: parar o jogo em {host}: {e}"))
 }
 
@@ -534,7 +558,7 @@ pub async fn mister_parar(host: String, usuario: Option<String>, senha: Option<S
 /// no menu; mantém jogadores, tokens e jogos). `Some(versão)` quando atualizou.
 #[tauri::command]
 pub async fn mister_atualizar_agente(host: String, usuario: Option<String>, senha: Option<String>) -> Result<Option<String>, String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     let resultado = super::mister_ssh::atualizar_agente(host.trim(), &usuario, &senha).await;
     match &resultado {
         Ok(Some(versao)) => log::info!("mister: agente do ShmupX atualizado para {versao} em {host}"),
@@ -547,7 +571,7 @@ pub async fn mister_atualizar_agente(host: String, usuario: Option<String>, senh
 /// INICIAR JOGO › MiSTer: abre o jogo do menu ShmupX no MiSTer, já com o jogador e o modo.
 #[tauri::command]
 pub async fn mister_iniciar(host: String, usuario: Option<String>, senha: Option<String>, caminho: String) -> Result<(), String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     super::mister_ssh::abrir(host.trim(), &usuario, &senha, &caminho).await.inspect_err(|e| log::warn!("mister: abrir {caminho} em {host}: {e}"))
 }
 
@@ -568,10 +592,10 @@ pub async fn mister_alcance(host: String) -> Option<shmupx_mister_link::descober
     Some(motivo)
 }
 
-/// Procura o MiSTer na rede local (SSH com o usuário e a senha, padrão `root` / `1`).
+/// Procura o MiSTer na rede local (SSH só com o acesso de fábrica `root` / `1`).
 #[tauri::command]
 pub async fn mister_procurar(usuario: Option<String>, senha: Option<String>) -> Result<Vec<String>, String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     shmupx_mister_link::descoberta::procurar(&usuario, &senha).await
 }
 
@@ -591,6 +615,6 @@ pub async fn mister_biblioteca(host: String, usuario: Option<String>, senha: Opt
 /// Jogos do Lab marcados com MiSTer que o MiSTer tem: entram no menu ShmupX dele (só acrescenta).
 #[tauri::command]
 pub async fn mister_sincronizar_menu(host: String, usuario: Option<String>, senha: Option<String>, jogos: Vec<shmupx_mister_link::menu::JogoParaMenu>) -> Result<Vec<String>, String> {
-    let (usuario, senha) = acesso(&usuario, &senha);
+    let (usuario, senha) = shmupx_mister_link::acesso(&usuario, &senha);
     shmupx_mister_link::menu::sincronizar(host.trim(), &usuario, &senha, &jogos).await
 }

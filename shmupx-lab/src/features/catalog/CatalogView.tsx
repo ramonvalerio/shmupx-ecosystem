@@ -49,6 +49,11 @@ export default function CatalogView({ games, loading, error, onReload, onSaved, 
   }, [games, query, status]);
 
   const editingGame = editing && editing !== "new" ? games.find((game) => game.id === editing) ?? null : null;
+  const editingMissing = editing !== null && editing !== "new" && editingGame === null;
+
+  useEffect(() => {
+    if (editingMissing) setEditing(null);
+  }, [editingMissing]);
 
   function handleSaved(game: CatalogGame) {
     onSaved(game);

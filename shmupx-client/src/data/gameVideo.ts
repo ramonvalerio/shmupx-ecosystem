@@ -23,18 +23,20 @@ export function useGameVideo(room: GameRoom, enabled = true): string | null {
 // Som do gabinete: ligado por padrão; o botão de alto-falante silencia (vale para todos os jogos).
 const KEY = "shmupx.client.cabinetMuted.v1";
 const listeners = new Set<() => void>();
+const subscribeListeners = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 const readMuted = () => { try { return localStorage.getItem(KEY) === "1"; } catch { return false; } };
 export function setCabinetMuted(muted: boolean) {
   try { localStorage.setItem(KEY, muted ? "1" : "0"); } catch { /* fica só nesta sessão */ }
   listeners.forEach((listener) => listener());
 }
 export function useCabinetMuted(): boolean {
-  return useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener); }, readMuted);
+  return useSyncExternalStore(subscribeListeners, readMuted);
 }
 
 // Volume do vídeo do gabinete (0 a 1), lembrado entre as aberturas.
 const VOLUME_KEY = "shmupx.client.cabinetVolume.v1";
 const volumeListeners = new Set<() => void>();
+const subscribeVolumeListeners = (listener: () => void) => { volumeListeners.add(listener); return () => { volumeListeners.delete(listener); }; };
 const readVolume = () => {
   try { const value = Number(localStorage.getItem(VOLUME_KEY)); return localStorage.getItem(VOLUME_KEY) !== null && value >= 0 && value <= 1 ? value : 0.6; } catch { return 0.6; }
 };
@@ -43,5 +45,5 @@ export function setCabinetVolume(volume: number) {
   volumeListeners.forEach((listener) => listener());
 }
 export function useCabinetVolume(): number {
-  return useSyncExternalStore((listener) => { volumeListeners.add(listener); return () => volumeListeners.delete(listener); }, readVolume);
+  return useSyncExternalStore(subscribeVolumeListeners, readVolume);
 }

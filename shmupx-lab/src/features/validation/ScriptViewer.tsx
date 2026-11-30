@@ -3,6 +3,7 @@ import Badge from "../../components/ui/Badge";
 import CopyButton from "../../components/ui/CopyButton";
 import { IconAlert, IconClose } from "../../components/ui/Icons";
 import { getScriptSource, type ScriptInfo, type ScriptSourceFile } from "../../lib/validation";
+import { errorMessage } from "../../lib/format";
 
 interface ScriptViewerProps {
   gameId: string;
@@ -19,9 +20,12 @@ export default function ScriptViewer({ gameId, script, onClose }: ScriptViewerPr
 
   useEffect(() => {
     let alive = true;
+    setFiles(null);
+    setError(null);
+    setActive(0);
     getScriptSource(gameId, script.version)
       .then((result) => alive && setFiles(result))
-      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => alive && setError(errorMessage(e)));
     return () => {
       alive = false;
     };

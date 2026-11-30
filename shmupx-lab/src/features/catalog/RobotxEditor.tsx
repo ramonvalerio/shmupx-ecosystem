@@ -3,28 +3,38 @@ import { getRobotx, saveRobotx, type RobotxItem } from "../../lib/backend";
 import Button from "../../components/ui/Button";
 import { TextInput } from "../../components/ui/Field";
 import { IconClose, IconPlus } from "../../components/ui/Icons";
+import { errorMessage } from "../../lib/format";
 
 const MAX_QUESTION = 200;
 const MAX_ANSWER = 1000;
 
+function countText(count: number | null, loadFailed: boolean): string {
+  if (loadFailed) return "Não foi possível carregar as perguntas";
+  if (count === null) return "…";
+  if (count === 0) return "Nenhuma pergunta cadastrada";
+  return `${count} ${count === 1 ? "pergunta cadastrada" : "perguntas cadastradas"}`;
+}
+
 /** Seção do editor de jogo: resumo do conhecimento do RobotX e botão para editar. */
 export function RobotxField({ gameId, title, isNew }: { gameId: string; title: string; isNew: boolean }) {
   const [count, setCount] = useState<number | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (isNew) return;
-    getRobotx(gameId).then((items) => setCount(items.length)).catch(() => setCount(null));
+    setLoadFailed(false);
+    getRobotx(gameId).then((items) => setCount(items.length)).catch(() => { setCount(null); setLoadFailed(true); });
   }, [gameId, isNew]);
 
   if (isNew) return <p className="text-xs text-zinc-500">Crie o jogo primeiro; depois cadastre as perguntas e respostas do RobotX.</p>;
   return (
     <div className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-zinc-950/60 px-4 py-3">
       <div className="min-w-0">
-        <p className="text-sm text-zinc-200">{count === null ? "…" : count === 0 ? "Nenhuma pergunta cadastrada" : `${count} ${count === 1 ? "pergunta cadastrada" : "perguntas cadastradas"}`}</p>
+        <p className="text-sm text-zinc-200">{countText(count, loadFailed)}</p>
         <p className="text-xs text-zinc-500">{count ? "O RobotX responde na sala quando mencionado (@RobotX)." : "Sem perguntas, o RobotX aparece como \"em breve\" na sala."}</p>
       </div>
       <Button size="sm" variant="primary" onClick={() => setOpen(true)}>Editar</Button>
-      {open && <RobotxDialog gameId={gameId} title={title} onClose={(saved) => { setOpen(false); if (saved) setCount(saved.length); }} />}
+      {open && <RobotxDialog gameId={gameId} title={title} onClose={(saved) => { setOpen(false); if (saved) { setCount(saved.length); setLoadFailed(false); } }} />}
     </div>
   );
 }
@@ -69,7 +79,7 @@ function RobotxDialog({ gameId, title, onClose }: { gameId: string; title: strin
     try {
       onClose(await saveRobotx(gameId, items));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
       setBusy(false);
     }
   }

@@ -15,35 +15,39 @@ export const RECORD_GAMEPLAY_SOON = true;
 
 let value: boolean | null = null;
 let loading: Promise<void> | null = null;
+let version = 0;
 const listeners = new Set<() => void>();
+const subscribeListeners = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
 function notify(next: boolean) {
+  version += 1;
   value = next;
   listeners.forEach((listener) => listener());
 }
 
 function load() {
   if (!isTauri()) return;
+  const started = version;
   loading ??= invoke<{ gravar: boolean }>("gravacoes_destino")
     .then(async (destino) => {
       // Em breve: quem tinha ligado volta a desligado (nada fica gravado sem o jogador ver a opção).
       if (RECORD_GAMEPLAY_SOON && destino.gravar) destino = await invoke<{ gravar: boolean }>("gravacoes_definir_gravar", { gravar: false });
-      notify(destino.gravar);
+      if (version === started) notify(destino.gravar);
     })
-    .catch(() => undefined)
+    .catch((error) => console.warn("gravar gameplay: falha ao ler a opção:", error))
     .finally(() => { loading = null; });
 }
 
 /** Liga ou desliga "Gravar gameplay"; devolve o destino atualizado (o que o Rust gravou). */
 export async function setRecordGameplay<T extends { gravar: boolean }>(on: boolean): Promise<T> {
-  const destino = await invoke<T>("gravacoes_definir_gravar", { gravar: on });
+  const destino = await invoke<T>("gravacoes_definir_gravar", { gravar: on && !RECORD_GAMEPLAY_SOON });
   notify(destino.gravar);
   return destino;
 }
 
 /** `null` enquanto carrega (ou fora do app). */
 export function useRecordGameplay(): boolean | null {
-  const current = useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener); }, () => value);
+  const current = useSyncExternalStore(subscribeListeners, () => value);
   useEffect(() => { if (value === null) load(); }, []);
   return current;
 }

@@ -6,6 +6,7 @@ import { useI18n } from "../i18n";
 import type { GameRoom } from "../types/room";
 import { usePlatformOwnership } from "../data/platforms";
 import { useClientMisterGame } from "../data/playing";
+import { readAll as readRoomPlays } from "../data/roomPlay";
 
 /**
  * Tutorial da primeira vez (importar os jogos, configurar o controle e jogar) e os guias do HOW TO
@@ -29,7 +30,7 @@ function saveTutorialStatus(uid: string, status: TutorialStatus) {
 }
 /** Já jogou neste PC (escolheu modo/plataforma de algum jogo): não é a primeira vez. */
 function playedBefore() {
-  try { return Object.keys(JSON.parse(localStorage.getItem("shmupx.client.roomPlay.v1") ?? "{}") as object).length > 0; } catch { return false; }
+  try { return Object.keys(readRoomPlays()).length > 0; } catch { return false; }
 }
 
 /**
@@ -162,6 +163,7 @@ function stepInfo(id: StepId, stage: Stage, topic: TutorialTopic): StepInfo {
 function flowStage(id: FlowStep, stage: Stage, topic: TutorialTopic): Stage {
   if (id === "go-collection" || id === "pick-game") return stage;
   if (id === "done" && topic === "controller") return "controller";
+  if (id === "done" && topic === "import") return "import";
   if (id.startsWith("import-")) return "import";
   if (id.startsWith("controller-")) return "controller";
   return "play";
@@ -308,7 +310,9 @@ export default function FirstRunTutorial({ topic = "full", rooms, currentRoomId,
       if (choice && !choice.disabled) setLaunchRequested(Date.now());
     }
     function onKey(event: KeyboardEvent) {
-      if ((event.key === "1" || event.key === "2") && findTarget("play-mode-choices")) setLaunchRequested(Date.now());
+      if (event.key !== "1" && event.key !== "2") return;
+      const button = findTarget("play-mode-choices")?.querySelectorAll<HTMLButtonElement>("button")[Number(event.key) - 1];
+      if (button && !button.disabled) setLaunchRequested(Date.now());
     }
     document.addEventListener("click", onClick, true);
     document.addEventListener("keydown", onKey, true);

@@ -62,8 +62,12 @@ export function useRemoteLaunch(uid: string | null) {
   const [state, setState] = useState<RemoteState | null>(null);
   const [, tick] = useState(0);
   useEffect(() => {
+    setState(null);
     if (!uid) return;
-    return onSnapshot(remoteRef(uid), (snapshot) => setState((snapshot.data() as RemoteState | undefined) ?? {}), () => setState({}));
+    return onSnapshot(remoteRef(uid), (snapshot) => setState((snapshot.data() as RemoteState | undefined) ?? {}), (error) => {
+      console.warn("controle remoto: falha ao ouvir a conta:", error);
+      setState({});
+    });
   }, [uid]);
   // Reavalia "PC online" com o passar do tempo, mesmo sem mudança no documento.
   useEffect(() => {

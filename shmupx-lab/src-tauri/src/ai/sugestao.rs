@@ -227,7 +227,7 @@ fn completar_com_steam(sugestoes: Vec<Sugestao>, steam: Option<&[JogoSteam]>, ti
             continue;
         }
         da_steam.push(Sugestao {
-            name: jogo.nome.clone(),
+            name: jogo.nome.chars().take(TEXTO_MAXIMO).collect(),
             developer: juntar(&jogo.desenvolvedoras).or_else(|| parecida.and_then(|s| s.developer.clone())),
             publisher: juntar(&jogo.publicadoras).or_else(|| parecida.and_then(|s| s.publisher.clone())),
             genre: parecida.and_then(|s| s.genre.clone()),

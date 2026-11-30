@@ -8,6 +8,17 @@ import { useEffect, useRef } from "react";
 type Layer = { close: () => void };
 const layers: Layer[] = [];
 let ignoredPops = 0;
+let pendingBack = 0;
+
+function goBack() {
+  if (pendingBack++ > 0) return;
+  queueMicrotask(() => {
+    const steps = pendingBack;
+    pendingBack = 0;
+    ignoredPops++;
+    window.history.go(-steps);
+  });
+}
 
 if (typeof window !== "undefined") {
   window.addEventListener("popstate", () => {
@@ -28,8 +39,7 @@ export function useBackLayer(open: boolean, onBack: () => void) {
       const index = layers.indexOf(layer);
       if (index < 0) return; // já saiu pelo voltar do sistema
       layers.splice(index, 1);
-      ignoredPops++;
-      window.history.back();
+      goBack();
     };
   }, [open]);
 }

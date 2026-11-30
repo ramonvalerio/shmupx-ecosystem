@@ -5,7 +5,8 @@ import { Field, Select, TextInput } from "../../components/ui/Field";
 import { IconAlert, IconCalendar, IconCheck, IconClose, IconCoins, IconRefresh, IconSearch } from "../../components/ui/Icons";
 import { cancelCoinGrant, createCoinGrant, listCoinGrants, retryCoinGrant, type AdminUser, type CoinGrant, type CoinGrantReason } from "../../lib/backend";
 import { matchesUser, userName } from "../users/options";
-import { formatDateTime, GRANT_STATUS_LABEL, GRANT_STATUS_TONE, plural, REASON_LABEL, REASONS, toLocalInput } from "./options";
+import { formatDateTime, errorMessage } from "../../lib/format";
+import { GRANT_STATUS_LABEL, GRANT_STATUS_TONE, plural, REASON_LABEL, REASONS, toLocalInput } from "./options";
 
 /** Agendadas viram creditadas sozinhas: a lista acompanha enquanto a tela está aberta. */
 const ATUALIZAR_A_CADA_MS = 15_000;
@@ -25,15 +26,21 @@ export default function CoinsView({ users, usersLoading, preselectedUid, onPrese
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const requestId = useRef(0);
 
   const reload = useCallback(async (quiet = false) => {
+    const id = ++requestId.current;
     if (!quiet) setLoading(true);
     try {
-      setGrants(await listCoinGrants());
-      setListError(null);
+      const list = await listCoinGrants();
+      if (id === requestId.current) {
+        setGrants(list);
+        setListError(null);
+      }
     } catch (e) {
-      setListError(e instanceof Error ? e.message : String(e));
+      if (id === requestId.current) setListError(errorMessage(e));
     } finally {
       if (!quiet) setLoading(false);
     }
@@ -51,17 +58,20 @@ export default function CoinsView({ users, usersLoading, preselectedUid, onPrese
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const upsert = (grant: CoinGrant) =>
+  const upsert = (grant: CoinGrant) => {
+    requestId.current++;
     setGrants((current) => [grant, ...current.filter((g) => g.id !== grant.id)].sort((a, b) => b.scheduled_at.localeCompare(a.scheduled_at)));
+  };
 
   async function act(grant: CoinGrant, action: "cancel" | "retry") {
     setBusyId(grant.id);
+    setActionError(null);
     try {
       const saved = action === "cancel" ? await cancelCoinGrant(grant.id) : await retryCoinGrant(grant.id);
       upsert(saved);
       setNotice(action === "cancel" ? "Distribuição cancelada." : saved.status === "done" ? `Fichas creditadas para ${plural(saved.recipients, "jogador", "jogadores")}.` : "Distribuição rodou de novo.");
     } catch (e) {
-      setListError(e instanceof Error ? e.message : String(e));
+      setActionError(errorMessage(e));
     } finally {
       setBusyId(null);
     }
@@ -109,10 +119,10 @@ export default function CoinsView({ users, usersLoading, preselectedUid, onPrese
           />
 
           <div className="flex min-w-0 flex-1 flex-col">
-            {listError && (
+            {(actionError ?? listError) && (
               <p role="alert" className="mb-4 flex gap-2 rounded-md border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
                 <IconAlert className="mt-0.5 flex-shrink-0" />
-                {listError}
+                {actionError ?? listError}
               </p>
             )}
             <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-white/5 bg-zinc-950/40">
@@ -230,7 +240,7 @@ function GrantForm({ users, usersLoading, preselectedUid, onPreselectedUsed, onC
   const scheduledDate = when === "schedule" ? new Date(scheduledAt) : null;
 
   const problem =
-    target === "user" && !uid ? "Escolha o jogador."
+    target === "user" && !selected ? (uid ? "Jogador não encontrado na lista; aguarde ou escolha de novo." : "Escolha o jogador.")
     : !Number.isInteger(quantity) || quantity < 1 || quantity > 10_000 ? "Quantidade: de 1 a 10.000 fichas."
     : reason === "other" && !note.trim() ? "No motivo \"Outro\", descreva na observação."
     : scheduledDate && (Number.isNaN(scheduledDate.getTime()) || scheduledDate.getTime() < Date.now() + 60_000) ? "Agende para pelo menos 1 minuto à frente."
@@ -263,7 +273,7 @@ function GrantForm({ users, usersLoading, preselectedUid, onPreselectedUsed, onC
       setNote("");
       if (target === "user") setUid(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }

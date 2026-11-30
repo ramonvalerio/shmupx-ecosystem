@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
 use crate::error::AppError;
-use crate::firestore::valor::{data, inteiro, ler_data, ler_inteiro, ler_mapa, texto};
+use crate::firestore::valor::{data, inteiro, ler_data, ler_inteiro, ler_mapa, texto, texto_igual};
 use crate::firestore::{Campos, Firestore};
 
 /// Teto de gameplays lidas para montar os totais de antes desta mudança.
@@ -53,11 +53,10 @@ async fn garantir_ou_erro(fs: &Firestore, uid: &str, jogo: &str) -> Result<(), A
     if fs.ler_documento(&doc).await?.is_some() {
         return Ok(());
     }
-    let igual = |campo: &str, valor: &str| json!({ "fieldFilter": { "field": { "fieldPath": campo }, "op": "EQUAL", "value": { "stringValue": valor } } });
     let campos_lidos: Vec<Value> = ["capture", "createdAt", "updatedAt"].iter().map(|c| json!({ "fieldPath": c })).collect();
     let consulta = json!({
         "from": [{ "collectionId": "gameplays" }],
-        "where": { "compositeFilter": { "op": "AND", "filters": [igual("ownerId", uid), igual("gameId", jogo)] } },
+        "where": { "compositeFilter": { "op": "AND", "filters": [texto_igual("ownerId", uid), texto_igual("gameId", jogo)] } },
         "select": { "fields": campos_lidos },
         "limit": MAX_LIDAS,
     });

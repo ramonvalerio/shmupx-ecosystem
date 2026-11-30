@@ -15,10 +15,12 @@
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 
 use crate::error::AppError;
-use crate::firestore::valor::{booleano, data, inteiro, ler_booleano, ler_mapa, ler_texto, mapa, texto};
-use crate::firestore::Firestore;
+use crate::firestore::valor::{booleano, data, inteiro, ler_booleano, ler_data, ler_inteiro, ler_mapa, ler_texto, mapa, texto};
+use crate::firestore::{Campos, Firestore};
+use crate::services::catalogo::DURACAO_PADRAO_SEGUNDOS;
 use crate::services::gameplays::{
     atualizar, campos, campos_do_resultado, criar, debito_na_carteira, exigir_modo_do_jogo, id_valido, ler_resultado, validar_resultado, Resultado,
+    TOLERANCIA_ENVIO_SEGUNDOS,
 };
 
 /// Uma run offline vale até este tempo depois de jogada (o Client sincroniza assim que o servidor volta).
@@ -75,6 +77,12 @@ pub async fn sincronizar(fs: &Firestore, uid: &str, run: &RunLocal, agora: DateT
     saida
 }
 
+fn terminou_no_tempo(captura: &Campos, jogada_em: DateTime<Utc>) -> bool {
+    let Some(inicio) = ler_data(captura, "serverStartedAt") else { return false };
+    let max_duracao = ler_inteiro(captura, "maxDurationSeconds").unwrap_or(DURACAO_PADRAO_SEGUNDOS);
+    jogada_em <= inicio + ChronoDuration::seconds(max_duracao + TOLERANCIA_ENVIO_SEGUNDOS) + ChronoDuration::minutes(FOLGA_RELOGIO_MINUTOS)
+}
+
 async fn sincronizar_na_transacao(fs: &Firestore, tx: &str, uid: &str, run: &RunLocal, agora: DateTime<Utc>) -> Result<Sincronizada, AppError> {
     let marcador = format!("runSyncs/{}", run.id_local);
     if let Some(ja) = fs.ler(&marcador, tx).await? {
@@ -98,6 +106,9 @@ async fn sincronizar_na_transacao(fs: &Firestore, tx: &str, uid: &str, run: &Run
         // Run paga, ainda sem resultado no servidor: o resultado entra nela.
         (Some(g), false) if matches!(ler_texto(g, "status").as_deref(), Some("recording" | "processing" | "expired")) => {
             let mut captura = ler_mapa(g, "capture").unwrap_or_default();
+            if ler_texto(g, "status").as_deref() != Some("processing") && !terminou_no_tempo(&captura, run.jogada_em) {
+                return Err(AppError::conflict("a gameplay passou do tempo da ficha; a run expirou"));
+            }
             captura.insert("syncedLate".into(), booleano(true));
             escritas.push(atualizar(
                 fs,

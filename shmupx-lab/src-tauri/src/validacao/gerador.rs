@@ -147,6 +147,24 @@ fn copiar_pasta(origem: &Path, destino: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn trocar_versao(texto: &str, de: &str, para: &str) -> String {
+    let parte_da_versao = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit() || c == '.');
+    let mut saida = String::with_capacity(texto.len());
+    let mut resto = texto;
+    while let Some(i) = resto.find(de) {
+        let fim = i + de.len();
+        let antes = resto[..i].chars().next_back();
+        let mut depois = resto[fim..].chars();
+        let seguinte = depois.next();
+        let continua = seguinte.is_some_and(|c| c.is_ascii_digit()) || (seguinte == Some('.') && depois.next().is_some_and(|c| c.is_ascii_digit()));
+        saida.push_str(&resto[..i]);
+        saida.push_str(if parte_da_versao(antes) || continua { de } else { para });
+        resto = &resto[fim..];
+    }
+    saida.push_str(resto);
+    saida
+}
+
 /// Grava a pasta nova; se algo falhar no meio, apaga o que já foi criado.
 fn criar(pasta: &Path, montar: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
     if pasta.exists() {
@@ -243,6 +261,10 @@ pub fn nova_versao(raiz: &Path, jogo: &str, de_versao: &str) -> Result<ScriptGer
     let pasta: PathBuf = raiz.join("games").join(jogo).join(&versao);
     criar(&pasta, |pasta| {
         copiar_pasta(&origem, pasta).map_err(|e| format!("falha ao copiar a versão {de_versao}: {e}"))?;
+        let guia = pasta.join("templates").join("LEIA-ME.md");
+        if let Ok(texto) = std::fs::read_to_string(&guia) {
+            std::fs::write(&guia, trocar_versao(&texto, de_versao, &versao)).map_err(|e| format!("falha ao gravar o LEIA-ME: {e}"))?;
+        }
         std::fs::write(pasta.join("script.json"), &conteudo_manifesto).map_err(|e| format!("falha ao gravar o script.json: {e}"))
     })?;
     Ok(ScriptGerado { versao, criados: vec![format!("{}/", relativo(&raiz, &pasta))], imagens_pendentes: vec![] })
@@ -394,6 +416,22 @@ mod tests {
         assert_eq!(nova_versao(&raiz, "earthion", "1.0.0").unwrap().versao, "1.2.0");
         let original = std::fs::read_to_string(raiz.join("games/earthion/1.0.0/script.json")).unwrap();
         assert!(original.contains("\"approved\""), "a origem fica intacta");
+    }
+
+    #[test]
+    fn nova_versao_atualiza_a_versao_no_leia_me() {
+        let raiz = raiz_de_teste("leia-me");
+        std::fs::write(
+            raiz.join("games/earthion/1.0.0/templates/LEIA-ME.md"),
+            "# Earthion (`earthion` 1.0.0)\n--game earthion --version 1.0.0\nnão mexe: 11.0.0, 1.0.01, 1.0.0.1, v1.0.0-rc\nfim 1.0.0.\n",
+        )
+        .unwrap();
+        nova_versao(&raiz, "earthion", "1.0.0").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(raiz.join("games/earthion/1.1.0/templates/LEIA-ME.md")).unwrap(),
+            "# Earthion (`earthion` 1.1.0)\n--game earthion --version 1.1.0\nnão mexe: 11.0.0, 1.0.01, 1.0.0.1, v1.1.0-rc\nfim 1.1.0.\n"
+        );
+        assert!(std::fs::read_to_string(raiz.join("games/earthion/1.0.0/templates/LEIA-ME.md")).unwrap().contains("--version 1.0.0"));
     }
 
     #[test]

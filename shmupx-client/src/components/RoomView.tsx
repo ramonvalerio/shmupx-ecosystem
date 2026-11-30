@@ -7,6 +7,7 @@ import { podiumPlaces, samePodium, type SessionRun } from "../types/submission";
 import { invoke } from "@tauri-apps/api/core";
 import type { ChatStatus } from "../data/useRoomChat";
 import { answer as robotxAnswer } from "../data/robotx";
+import { robotxKey } from "../data/roomSession";
 import { useGameArt } from "../data/gameArt";
 import { CabinetSlot, useStageVisible } from "./cabinetShare";
 import { useCountdown } from "../data/useLive";
@@ -72,7 +73,6 @@ const MODE_LABEL = { highscore: "Hi-Score", caravan: "Caravan" } as const;
 const ROBOTX = "RobotX";
 
 const MEDAL_LABEL = ["", "1º lugar no ranking deste jogo", "2º lugar no ranking deste jogo", "3º lugar no ranking deste jogo"];
-/** Medalha de ouro, prata ou bronze: 1º, 2º ou 3º lugar no ranking (Hi-Score) do jogo da sala. */
 /** Barrinhas da conexão com o jogador (verde, amarelo ou vermelho); o ping aparece ao passar o mouse. */
 function ConnectionBars({ ping }: { ping: number | null }) {
   const { t } = useI18n();
@@ -84,6 +84,7 @@ function ConnectionBars({ ping }: { ping: number | null }) {
   </span>;
 }
 
+/** Medalha de ouro, prata ou bronze: 1º, 2º ou 3º lugar no ranking (Hi-Score) do jogo da sala. */
 function Medal({ place }: { place: number | undefined }) {
   const { t } = useI18n();
   if (!place || place > 3) return null;
@@ -92,7 +93,6 @@ function Medal({ place }: { place: number | undefined }) {
 }
 
 /** Conversa reservada com o RobotX, por jogador e sala: continua ao sair e voltar à sala. */
-const robotxKey = (playerId: string | undefined, roomId: string) => `shmupx.client.robotx.v1.${playerId ?? "anon"}.${roomId}`;
 function readRobotxReplies(playerId: string | undefined, roomId: string): ChatMessage[] {
   try {
     const value = JSON.parse(localStorage.getItem(robotxKey(playerId, roomId)) ?? "[]");
@@ -207,8 +207,8 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
   useEffect(() => {
     if (lastRun?.status !== "submitted" || !lastRun.podium || lastRun.gameId !== room.id) return;
     // O pódio chegou agora, calculado pelo backend no envio: vale mais que o ranking já mostrado.
-    keepPodium(podiumPlaces(lastRun.podium), Date.now());
-  }, [lastRun?.status, lastRun?.podium, lastRun?.gameId, room.id, keepPodium]);
+    keepPodium(podiumPlaces(lastRun.podium), (lastRun.podiumAt && Date.parse(lastRun.podiumAt)) || Date.now());
+  }, [lastRun?.status, lastRun?.podium, lastRun?.podiumAt, lastRun?.gameId, room.id, keepPodium]);
   const reloadPodium = podiumRanking.reload;
   // Só a sala à mostra confere o ranking a cada minuto; uma sala que volta a aparecer confere na hora.
   const stageVisible = useStageVisible();
@@ -230,9 +230,11 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
   const countdown = useCountdown(live.state.status === "live" ? live.state.ends_at_ms : null);
   const robotxReady = knowledge.length > 0;
 
+  const replyTimers = useRef<number[]>([]);
   useEffect(() => {
     setBotReplies(readRobotxReplies(playerId, room.id));
     setFilter("everyone");
+    return () => { replyTimers.current.forEach((timer) => window.clearTimeout(timer)); replyTimers.current = []; };
   }, [room.id, playerId]);
 
   function addBotReply(message: ChatMessage) {
@@ -256,9 +258,11 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
     const result = robotxAnswer(question, knowledge);
     const asked = question.replace(MENCAO_ROBOTX, "").trim();
     // Um instante depois da pergunta, para a resposta aparecer abaixo dela.
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      replyTimers.current = replyTimers.current.filter((pending) => pending !== timer);
       addBotReply({ id: `robotx-${Date.now()}`, author: ROBOTX, text: result.text, timestamp: new Date().toISOString(), local: true, inReplyTo: asked });
     }, 350);
+    replyTimers.current.push(timer);
   }
 
   async function send(text: string) {

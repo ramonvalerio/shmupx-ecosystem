@@ -30,7 +30,7 @@ function LivePlayer({ room, uid, name }: { room: string; uid: string; name: stri
   const live = presence?.live;
   const [videoId, setVideoId] = useState<string | null>(null);
   // Mantém o mesmo vídeo enquanto a live segue (o contador muda a cada 30 s sem recarregar o player).
-  useEffect(() => { if (live?.videoId) setVideoId(live.videoId); }, [live?.videoId]);
+  useEffect(() => { if (live?.videoId && /^[A-Za-z0-9_-]{6,64}$/.test(live.videoId)) setVideoId(live.videoId); }, [live?.videoId]);
   const ended = presence !== undefined && !live;
   return (
     <main className="watch-window">

@@ -24,7 +24,7 @@ Contexto: `docs/adr/001..003` e `docs/specs/002`.
 ## 2. Módulo `capture` — timer seguro
 - [ ] 2.1 Implementar máquina de estados de `RunTimer` (Idle → Running → Expired/Finished) com `Instant`.
 - [ ] 2.2 Task assíncrona de tick (1 s) emitindo `run://tick` com tempo restante.
-- [x] 2.3a Timer de corte via `tokio::spawn` + `tokio::time::sleep` (duração fixa de 5 min para testes rápidos; `TEST_RUN_DURATION` em `capture/run_timer.rs` — substituir por `max_duration` do servidor quando a integração com o backend existir).
+- [x] 2.3a Timer de corte via `tokio::spawn` + `tokio::time::sleep` (`capture/commands.rs::spawn_safe_timer`), com o `max_duration_segundos` devolvido pelo servidor em `POST /api/runs/start`. O antigo `capture/run_timer.rs` (`TEST_RUN_DURATION` fixo de 5 min) foi removido.
 - [ ] 2.3b Aceitar `max_duration` vindo do servidor (45–60 min) e clamp no limite superior (depende do backend).
 - [x] 2.4 Ao expirar, matar o processo FFmpeg (`child.kill().await`) e emitir `run://expired` com o `jogo_id` (`capture/commands.rs::spawn_safe_timer`).
 - [ ] 2.5 Testes com `tokio::time::pause` cobrindo expiração, finalização antecipada e dupla finalização.
@@ -33,7 +33,7 @@ Contexto: `docs/adr/001..003` e `docs/specs/002`.
 - [x] 3.1a Verificação de disponibilidade do binário no PATH (`ffmpeg -version`) via `capture::ffmpeg::is_ffmpeg_available`.
 - [ ] 3.1b Resolver via sidecar do Tauri (hoje depende do PATH do sistema) e validar versão mínima.
 - [x] 3.2 Linha de comando de captura real em `capture::ffmpeg::spawn_ffmpeg`: monitor principal via Desktop Duplication (`ddagrab`, GPU), reduzido **sempre para 720p** de altura (`ALTURA_GRAVACAO`, a resolução de referência dos scripts; filtro `area`), 60 fps **constantes** (`-fps_mode cfr`: o motor calcula o tempo por índice / fps), `libx264 -preset ultrafast`, sem áudio por padrão. Se o `ddagrab` não iniciar (área de trabalho remota, driver antigo), tenta `gdigrab` (todos os monitores, mais lento) com o mesmo 720p. Saída `.mp4` fragmentado (`-movflags +frag_keyframe+empty_moov`, legível mesmo após `kill` por timeout) na pasta de dados do app. Antes (2026-10-28) gravava a área de trabalho inteira na resolução nativa: com dois monitores saía 3000×1920 a ~12 fps e a análise de 6 min levava 13 min.
-  - **Pendência conhecida:** o nome do dispositivo `dshow` (`DEFAULT_AUDIO_DEVICE = "virtual-audio-capturer"`) depende de um driver de loopback instalado na máquina do jogador; falta detecção/configuração em runtime (TODO em `ffmpeg.rs`, TASKS 3.1b).
+  - **Substituído pela ADR 009:** a gravação captura só a janela do jogo (Windows Graphics Capture + `capture/janela_nv12.rs`, redução na GPU) com o som pelo loopback do processo; `ddagrab`, `gdigrab` e o dispositivo `dshow` não são mais usados.
 - [x] 3.3 Spawn assíncrono com `tokio::process::Command`, PID armazenado em estado global (`capture::state::RunState`, `tauri::State` com `Arc<Mutex<Option<RunHandle>>>`).
 - [x] 3.4 Parada graciosa (`q` no stdin + `shutdown`) com fallback para `kill` após timeout de 3s (`capture::ffmpeg::graceful_stop`, usado pelo comando `finalizar_corrida_manual`); validada contra o novo pipeline gdigrab/dshow/libx264.
 - [ ] 3.5 Saída RTMP opcional (tee muxer de verdade) compartilhando o mesmo processo — `RecordingConfig.rtmp_url` hoje só adiciona uma segunda saída `-f flv`, sem `tee`.

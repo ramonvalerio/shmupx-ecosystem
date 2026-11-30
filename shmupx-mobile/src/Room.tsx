@@ -28,7 +28,8 @@ function LiveViewer({ roomId, uid, name, onClose }: { roomId: string; uid: strin
   const presence = usePlayerPresence(roomId, uid);
   const live = presence?.live;
   const [videoId] = useState(() => presence?.live?.videoId ?? null);
-  const current = live?.videoId ?? videoId;
+  const candidate = live?.videoId ?? videoId;
+  const current = candidate && /^[A-Za-z0-9_-]{6,64}$/.test(candidate) ? candidate : null;
   return (
     <div className="lite-live" role="dialog" aria-modal="true" aria-label={t("Live de {name}", { name })}>
       <header className="lite-live-bar">

@@ -54,7 +54,17 @@ PY
 pasta_ffmpeg=$(bash /work/shmupx-client/scripts/build-ffmpeg.sh "${FFMPEG_CACHE:-/cache/ffmpeg}")
 cp "$pasta_ffmpeg/bin/ffmpeg" "$saida/ffmpeg/ffmpeg"
 cp "$pasta_ffmpeg/LICENSE.txt" "$saida/ffmpeg/LICENSE.txt"
-"$saida/validator/shmupx-validator" --list-games --games-dir "$saida/games" | head -c 300; echo
+lista=$("$saida/validator/shmupx-validator" --list-games --games-dir "$saida/games")
+python3 - "$lista" <<'PY'
+import json, sys
+lista = json.loads(sys.argv[1])
+for s in json.load(open("/work/shmupx-client/src-tauri/scripts-aceitos.json", encoding="utf-8")):
+    item = next((g for g in lista if g.get("id") == s["game"] and g.get("version") == s["version"]), None)
+    if item is None:
+        sys.exit(f'o motor empacotado não encontrou {s["game"]} {s["version"]}')
+    if item.get("missing"):
+        sys.exit(f'{s["game"]} {s["version"]} incompleto: {", ".join(item["missing"])}')
+PY
 
 # ShmupX Emulator (ShmupX Engine, executável do Windows; o Client o abre pelo Wine): o último build
 # do main que passou, da release pública windows-latest, com o SHA-256 conferido.

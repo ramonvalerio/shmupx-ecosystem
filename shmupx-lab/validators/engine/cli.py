@@ -107,9 +107,13 @@ def _analyze(a, an, gk, t0):
     if gk is not None:
         if r["confidence"] == "low" or a.grok_always:
             t = an.final_crop_time
+            from_results = bool(r["results"]) and r["hi"] == r["results"]["total"]
+            if not from_results and t is not None and t != r["hud_final"][1]:
+                print("[grok] placar final lido na tela de recordes; conferência pelo Grok ignorada")
+                t = None
             fr = an.v.frame_at(t) if t is not None else None
             if fr is not None:
-                if r["results"] and r["hi"] == r["results"]["total"]:
+                if from_results:
                     crop, what = fr, "the 'Total Score' number on this RESULTS screen"
                 else:
                     crop, what = an.hud.score_crop(fr), "the 8-digit SCORE"

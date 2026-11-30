@@ -345,8 +345,7 @@ async fn rodar_build(client: &Path, ambiente: &[(String, String)], mut linha: im
     if !ambiente.iter().any(|(k, _)| k == "SHMUPX_BACKEND_URL") {
         comando.env("SHMUPX_BACKEND_URL", BACKEND_PRODUCAO);
     }
-    #[cfg(windows)]
-    comando.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    crate::sem_janela(&mut comando);
     let mut filho = comando.spawn().map_err(|e| format!("não foi possível rodar o npm: {e}"))?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     for leitor in [filho.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), filho.stderr.take().map(|s| Box::new(s) as _)]

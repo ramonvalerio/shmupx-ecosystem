@@ -142,7 +142,7 @@ impl GraphicsCaptureApiHandler for Captura {
         let (l, a) = (buffer.width() as usize, buffer.height() as usize);
         let dados = buffer.as_nopadding_buffer(&mut self.sem_padding);
         encaixar(dados, l, a, &mut self.encaixado);
-        let mut tela = self.tela.lock().unwrap_or_else(|p| p.into_inner());
+        let mut tela = crate::util::travar(&self.tela);
         std::mem::swap(&mut *tela, &mut self.encaixado);
         Ok(())
     }
@@ -220,14 +220,13 @@ pub fn alimentar(mut destino: std::fs::File, tela: Tela, parar: Arc<AtomicBool>)
             }
             let devidos = (inicio.elapsed().as_secs_f64() * fps) as u64 + 1;
             {
-                let atual = tela.lock().unwrap_or_else(|p| p.into_inner());
+                let atual = crate::util::travar(&tela);
                 quadro.clear();
                 quadro.extend_from_slice(&atual);
             }
-            // Um quadro por quadro devido, para o vídeo acompanhar o relógio (e o áudio). Um atraso
-            // longo (o FFmpeg ainda abrindo, máquina travada) é pulado, não despejado de uma vez.
+            // Um quadro por quadro devido, para o vídeo acompanhar o relógio (e o áudio).
             let atraso = devidos.saturating_sub(escritos).max(1);
-            for _ in 0..if atraso > 30 { 1 } else { atraso } {
+            for _ in 0..atraso {
                 if destino.write_all(&quadro).is_err() {
                     return;
                 }

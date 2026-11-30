@@ -5,7 +5,7 @@
 //! ```
 //!
 //! Cada username vira uma pasta de jogador no menu (ShmupX > RAMONVALERIO > Hi-Score > ...).
-//! O `.mgl` de cada pasta abre o core com `setname` = `MegaDrive_<id>`, e o MiSTer grava esse
+//! O `.mgl` de cada pasta abre o core com `setname` = `<código>_<id>_<modo>` (`SX_kwayd_hs`), e o MiSTer grava esse
 //! nome em `/tmp/CORENAME`: é assim que o serviço sabe quem está jogando.
 
 use std::path::Path;
@@ -36,14 +36,34 @@ impl Usuario {
 
 /// Usuários na ordem do ini. `username = nome` ou `username = [a, b, c]`.
 pub fn usuarios(pasta: &Path) -> Vec<Usuario> {
+    usernames(pasta).into_iter().map(|(_, usuario)| usuario).collect()
+}
+
+fn usernames(pasta: &Path) -> Vec<(String, Usuario)> {
     let valor = std::fs::read_to_string(pasta.join(ARQUIVO)).ok().and_then(|texto| ler_chave(&texto, "username"));
-    let mut lista: Vec<Usuario> = Vec::new();
+    let mut lista: Vec<(String, Usuario)> = Vec::new();
     for parte in valor.as_deref().unwrap_or("").trim_matches(|c| c == '[' || c == ']').split(',') {
-        if let Some(usuario) = Usuario::novo(parte)
-            && !lista.iter().any(|u| u.id == usuario.id)
+        let bruto = parte.trim();
+        if let Some(usuario) = Usuario::novo(bruto)
+            && !lista.iter().any(|(b, _)| b.eq_ignore_ascii_case(bruto))
         {
-            lista.push(usuario);
+            lista.push((bruto.to_owned(), usuario));
         }
+    }
+    let naturais: Vec<String> = lista.iter().map(|(_, u)| u.id.clone()).collect();
+    let mut usados: Vec<String> = Vec::new();
+    for (_, usuario) in lista.iter_mut() {
+        if usados.contains(&usuario.id) {
+            *usuario = (2..)
+                .filter_map(|n| {
+                    let sufixo = format!("-{n}");
+                    let base: String = usuario.nome.chars().take(TAMANHO_NOME.saturating_sub(sufixo.len())).collect();
+                    Usuario::novo(&format!("{}{sufixo}", base.trim_end()))
+                })
+                .find(|u| !usados.contains(&u.id) && !naturais.contains(&u.id))
+                .expect("sempre há um sufixo livre");
+        }
+        usados.push(usuario.id.clone());
     }
     lista
 }
@@ -112,10 +132,29 @@ pub fn api(pasta: &Path) -> Option<String> {
     ler_chave(&texto, "api").map(|url| url.trim_end_matches('/').to_owned()).filter(|url| url.starts_with("http"))
 }
 
-/// Token do MiSTer do jogador (`token.<id> = sxm_...`), recebido por e-mail pelo Client.
+/// Token do MiSTer do jogador (`token.<username> = sxm_...`), gravado pelo Client.
 pub fn token(pasta: &Path, usuario: &Usuario) -> Option<String> {
     let texto = std::fs::read_to_string(pasta.join(ARQUIVO)).ok()?;
-    ler_chave(&texto, &format!("token.{}", usuario.id)).filter(|t| t.starts_with("sxm_"))
+    let lista = usernames(pasta);
+    let listado = lista.iter().any(|(_, u)| u.id == usuario.id);
+    let tokens: Vec<(&str, &str)> = texto
+        .lines()
+        .filter_map(|linha| {
+            let (k, v) = linha.split_once('=')?;
+            Some((k.trim().strip_prefix("token.")?, v.trim()))
+        })
+        .collect();
+    let exato = tokens.iter().find(|(nome, _)| {
+        lista.iter().any(|(bruto, dono)| bruto.eq_ignore_ascii_case(nome) && dono.id == usuario.id)
+    });
+    let reserva = || {
+        tokens.iter().find(|(nome, _)| {
+            !listado
+                && !lista.iter().any(|(bruto, _)| bruto.eq_ignore_ascii_case(nome))
+                && Usuario::novo(nome).is_some_and(|u| u.id == usuario.id)
+        })
+    };
+    exato.or_else(reserva).map(|(_, v)| (*v).to_owned()).filter(|t| t.starts_with("sxm_"))
 }
 
 /// Primeiro usuário do ini (dono do MiSTer), para partidas antigas sem jogador.
@@ -225,6 +264,47 @@ mod testes {
         assert_eq!(api(&pasta).as_deref(), Some("https://api.shmupx.example"));
         assert_eq!(token(&pasta, &ramon).as_deref(), Some("sxm_abc"));
         assert_eq!(token(&pasta, &kwayd), None); // sem o prefixo sxm_
+        std::fs::remove_dir_all(pasta).unwrap();
+
+        let pasta = pasta_com_ini("token-longo", "username = [shmup_player_01]\ntoken.shmup_player_01 = sxm_longo\n");
+        let jogador = identificar(&pasta, "SX_shmupplayer0_hs").0;
+        assert_eq!(token(&pasta, &jogador).as_deref(), Some("sxm_longo"));
+        std::fs::remove_dir_all(pasta).unwrap();
+    }
+
+    #[test]
+    fn usernames_com_o_mesmo_comeco_ganham_ids_diferentes() {
+        let pasta = pasta_com_ini(
+            "colisao",
+            "username = [shmup_player_01, kwayd, shmup_player_02, shmupplaye-2, shmup_player_03]\n\
+             token.shmup_player_01 = sxm_um\ntoken.shmup_player_02 = sxm_dois\ntoken.shmup_player_03 = sxm_tres\n",
+        );
+        let lista = usuarios(&pasta);
+        let ids: Vec<&str> = lista.iter().map(|u| u.id.as_str()).collect();
+        assert_eq!(ids, ["shmupplayer0", "kwayd", "shmupplaye-3", "shmupplaye-2", "shmupplaye-4"]);
+        assert_eq!(lista[2].nome, "SHMUPPLAYE-3");
+        let token_de = |core: &str| token(&pasta, &identificar(&pasta, core).0);
+        assert_eq!(token_de("SX_shmupplayer0_hs").as_deref(), Some("sxm_um"));
+        assert_eq!(token_de("SX_shmupplaye-3_hs").as_deref(), Some("sxm_dois"));
+        assert_eq!(token_de("SX_shmupplaye-4_hs").as_deref(), Some("sxm_tres"));
+        assert_eq!(token_de("SX_shmupplaye-2_hs"), None);
+        std::fs::remove_dir_all(pasta).unwrap();
+    }
+
+    #[test]
+    fn token_de_username_fora_da_lista_nao_vale_para_quem_esta_na_lista() {
+        let pasta = pasta_com_ini(
+            "token-fora",
+            "username = [shmup_player_01, kwayd]\n\
+             token.shmup_player_09 = sxm_outro\ntoken.KWAYD_ = sxm_k\ntoken.shmup_player_01 = sxm_um\n",
+        );
+        let token_de = |core: &str| token(&pasta, &identificar(&pasta, core).0);
+        assert_eq!(token_de("SX_shmupplayer0_hs").as_deref(), Some("sxm_um"));
+        assert_eq!(token_de("SX_kwayd_hs"), None);
+        std::fs::remove_dir_all(pasta).unwrap();
+
+        let pasta = pasta_com_ini("token-sem-lista", "token.jogador = sxm_j\n");
+        assert_eq!(token(&pasta, &identificar(&pasta, "SX_hs").0).as_deref(), Some("sxm_j"));
         std::fs::remove_dir_all(pasta).unwrap();
     }
 

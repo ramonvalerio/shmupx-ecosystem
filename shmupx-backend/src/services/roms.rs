@@ -83,7 +83,8 @@ fn validar(id: &str, e: &mut RomEntrada) -> Result<(), AppError> {
         return Err(AppError::bad_request("o download precisa terminar no .zip do ROM, com o nome dele (ex.: https://…/sonicwi2.zip)"));
     }
     let mut exigidos: Vec<String> = e.require.iter().map(|r| r.trim().to_ascii_lowercase()).filter(|r| !r.is_empty()).collect();
-    exigidos.dedup();
+    let mut vistos = std::collections::HashSet::new();
+    exigidos.retain(|r| vistos.insert(r.clone()));
     if exigidos.len() > EXIGIDOS_MAXIMOS || exigidos.iter().any(|r| !id_valido(r) || r == id) {
         return Err(AppError::bad_request(format!("require inválido: até {EXIGIDOS_MAXIMOS} ids, diferentes do próprio")));
     }

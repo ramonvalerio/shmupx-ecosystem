@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import type { GameRoom } from "../types/room";
 import { misterMatches, readMisterLibrary, saveMisterLibrary, scanMister, syncMisterMenu, type MisterLibrary } from "../data/misterLibrary";
 import { misterAuth, readMisterAccess, readMisterPlayer, saveMisterAccess, saveMisterPlayer } from "../data/misterPlayer";
+import { errorMessage } from "../data/errorMessage";
 
 type Step = "idle" | "loading" | "choose" | "saving" | "done" | "error";
 
@@ -40,7 +41,7 @@ export default function MisterConnect({ host: hostProp, password: passwordProp, 
   const [message, setMessage] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [mail, setMail] = useState<{ kind: "idle" | "sending" | "sent" | "error"; text?: string }>({ kind: "idle" });
-  const target = hostProp ?? host;
+  const target = (hostProp ?? host).trim();
   const secret = passwordProp ?? password;
   const chosen = player === "__new" ? newPlayer.trim().toLowerCase() : player;
 
@@ -65,7 +66,7 @@ export default function MisterConnect({ host: hostProp, password: passwordProp, 
       setStep("choose");
     } catch (error) {
       setStep("error");
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(t(errorMessage(error)));
     }
   }
 
@@ -77,18 +78,18 @@ export default function MisterConnect({ host: hostProp, password: passwordProp, 
     try {
       await invoke<string>("mister_conectar", { host: target, ...misterAuth(secret), username: chosen });
       // INICIAR JOGO › MiSTer usa este jogador e este MiSTer.
-      saveMisterPlayer({ host: target.trim(), username: chosen, password: secret || undefined });
+      saveMisterPlayer({ host: target, username: chosen, password: secret || undefined });
       setStep("done");
       setMessage(t("Pronto: o ShmupX está instalado no MiSTer e {player} está ligado à sua conta. No MiSTer, abra a pasta ShmupX no menu principal; as partidas desse jogador entram no seu perfil e no ranking.", { player: chosen.toUpperCase() }));
       // Jogos do Lab que o MiSTer tem (arcade, Mega Drive, Neo Geo) entram no menu ShmupX dele.
       if (rooms && library) {
-        syncMisterMenu(target.trim(), secret || undefined, rooms, library)
+        syncMisterMenu(target, secret || undefined, rooms, library)
           .then((added) => setMenu({ added }))
-          .catch((error) => setMenu({ error: error instanceof Error ? error.message : String(error) }));
+          .catch((error) => setMenu({ error: errorMessage(error) }));
       }
     } catch (error) {
       setStep("error");
-      setMessage(error instanceof Error ? error.message : String(error));
+      setMessage(t(errorMessage(error)));
     } finally {
       stop();
       setProgress(null);
@@ -102,7 +103,7 @@ export default function MisterConnect({ host: hostProp, password: passwordProp, 
       const reply = await invoke<{ enviado_para: string }>("mister_enviar_token");
       setMail({ kind: "sent", text: t("Token enviado para {email}. Cole a linha do e-mail no shmupx.ini do MiSTer.", { email: reply.enviado_para }) });
     } catch (error) {
-      setMail({ kind: "error", text: error instanceof Error ? error.message : String(error) });
+      setMail({ kind: "error", text: errorMessage(error) });
     }
   }
 
@@ -110,10 +111,10 @@ export default function MisterConnect({ host: hostProp, password: passwordProp, 
     {hostProp === undefined && <div className="mister-connect-form">
       <label className="settings-field">{t("IP do MiSTer")}<input value={host} onChange={(event) => setHost(event.target.value)} placeholder="192.168.0.23" inputMode="decimal" autoComplete="off" /></label>
       <label className="settings-field">{t("Usuário do MiSTer (vazio = root)")}<input value={user} onChange={(event) => setUser(event.target.value)} placeholder="root" autoComplete="off" autoCapitalize="none" /></label>
-      <label className="settings-field">{t("Senha (vazio = padrão 1)")}<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" /></label>
+      <label className="settings-field">{t("Senha (vazio = a já salva; sem ela, 1)")}<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" /></label>
     </div>}
     {(step === "idle" || step === "loading" || step === "error") && (
-      <button className="primary-action" data-tutorial={tutorial ? "import-run" : undefined} disabled={step === "loading" || !target.trim()} onClick={() => void loadPlayers()}>
+      <button className="primary-action" data-tutorial={tutorial ? "import-run" : undefined} disabled={step === "loading" || !target} onClick={() => void loadPlayers()}>
         {t(step === "loading" ? "Lendo o MiSTer…" : "Conectar ao meu MiSTer")}
       </button>
     )}
@@ -138,7 +139,7 @@ export default function MisterConnect({ host: hostProp, password: passwordProp, 
       </button>
       {progress && <p className="muted" role="status">{t(progress)}</p>}
     </>}
-    {message && <p className={step === "error" ? "mode-error" : "success-text"} role="status">{t(message)}</p>}
+    {message && <p className={step === "error" ? "mode-error" : "success-text"} role="status">{message}</p>}
     {menu?.added && <p className="muted" role="status">{menu.added.length > 0
       ? t("Menu ShmupX do MiSTer atualizado: {games}.", { games: menu.added.join(", ") })
       : t("O menu ShmupX do MiSTer já tem todos os jogos do ShmupX que ele tem.")}</p>}

@@ -57,7 +57,7 @@ const ARTS: Record<string, string> = {
   "zed-blade": `${TITLES}/zedblade.png`,
 };
 
-const slug = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+export const slug = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 /**
  * Arte da loja da Steam pelo app_id (CDN pública da Steam): a cápsula 616x353, quase 16:9 como o

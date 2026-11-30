@@ -15,7 +15,7 @@ use crate::services::eventos::{self, Evento, EventoEntrada};
 use crate::services::planos::{self, Plano, PlanoEntrada};
 use crate::services::distribuicoes::{self, Distribuicao, DistribuicaoEntrada};
 use crate::services::usuarios::{self, Moderacao, ModeracaoEntrada, UsuarioAdmin};
-use crate::services::email::Ses;
+use crate::services::email::{fila, Ses};
 use crate::services::notificacoes;
 use crate::services::robotx::{self, ConhecimentoEntrada, ItemRobotx};
 use crate::services::roms;
@@ -32,7 +32,6 @@ where
         .route("/api/admin/games/{id}", post(criar_jogo).put(salvar_jogo).delete(excluir_jogo))
         .route("/api/admin/games/{id}/robotx", get(obter_robotx).put(salvar_robotx))
         .route("/api/admin/releases", get(listar_versoes))
-        .route("/api/admin/releases/draft", get(rascunho_aberto))
         .route("/api/admin/releases/draft/changes", post(registrar_mudanca))
         .route("/api/admin/releases/{version}", put(salvar_versao))
         .route("/api/admin/releases/{version}/auto/{key}", delete(remover_auto))
@@ -151,22 +150,15 @@ async fn salvar_robotx(
     exigir_admin(&usuario)?;
     let (antes, depois) = robotx::salvar(&firestore, &id, entrada).await?;
     println!("robotx: {} salvou {} perguntas do jogo {id}", usuario.uid, depois.len());
-    if let Some(jogo) = catalogo::obter(&firestore, &id).await?
-        && let Some(m) = robotx::mudanca(&jogo, &antes, &depois)
+    if let Some(jogo) = catalogo::obter(&firestore, &id).await.unwrap_or_else(|e| {
+        eprintln!("robotx: falha ao ler o jogo {id} para o rascunho: {e:?}");
+        None
+    }) && let Some(m) = robotx::mudanca(&jogo, &antes, &depois)
         && let Err(e) = versoes::registrar_mudanca(&firestore, m).await
     {
         eprintln!("versões: falha ao registrar o RobotX do jogo {id} no rascunho: {e:?}");
     }
     Ok(Json(depois))
-}
-
-/// `GET /api/admin/releases/draft`: rascunho aberto da próxima versão (criado se não houver).
-async fn rascunho_aberto(
-    Extension(firestore): Extension<Arc<Firestore>>,
-    Extension(usuario): Extension<FirebaseUser>,
-) -> Result<Json<Versao>, AppError> {
-    exigir_admin(&usuario)?;
-    Ok(Json(versoes::rascunho_aberto(&firestore).await?))
 }
 
 /// `POST /api/admin/releases/draft/changes`: alteração feita no Lab fora do catálogo (ex.: script
@@ -261,7 +253,7 @@ fn sim() -> bool {
 }
 
 /// `POST /api/admin/releases/{version}/schedule`: agenda a versão com a antecedência escolhida,
-/// publica o aviso no Client e dispara os e-mails em segundo plano.
+/// publica o aviso no Client e põe os e-mails na fila (`services::email::fila`).
 async fn agendar_versao(
     Extension(firestore): Extension<Arc<Firestore>>,
     Extension(email): Extension<Option<Arc<Ses>>>,
@@ -274,11 +266,21 @@ async fn agendar_versao(
         versoes::antecedencia_de(&payload.lead).ok_or_else(|| AppError::bad_request("antecedência inválida (urgent, 24h, 48h ou 7d)"))?;
     let opcoes = OpcoesAgendamento { auto_update: payload.auto_update };
     let agendada = versoes::agendar_com(&firestore, &versao, antecedencia, opcoes).await?;
-    notificacoes::publicar_versao(&firestore, &agendada).await?;
     println!(
         "versões: {} agendou {} (antecedência {}, auto_update={}, e-mail={})",
         usuario.uid, agendada.version, payload.lead, payload.auto_update, payload.send_email
     );
+    if let Err(e) = notificacoes::publicar_versao(&firestore, &agendada).await {
+        eprintln!("versões: falha ao publicar o aviso de {}: {e:?}", agendada.version);
+        let status = "failed: aviso no Client não publicado; e-mails não enviados";
+        if let Err(e) = versoes::registrar_emails(&firestore, &agendada.version, status, 0).await {
+            eprintln!("versões: falha ao registrar o envio de e-mails: {e:?}");
+        }
+        return Err(AppError::unavailable(format!(
+            "a versão {} foi agendada, mas o aviso no Client não foi publicado e nenhum e-mail saiu ({e:?}); cancele e agende uma versão nova",
+            agendada.version
+        )));
+    }
 
     if !payload.send_email {
         versoes::registrar_emails(&firestore, &agendada.version, "skipped", 0).await?;
@@ -288,24 +290,26 @@ async fn agendar_versao(
         versoes::registrar_emails(&firestore, &agendada.version, "not_configured", 0).await?;
         return Ok(Json(versoes::obter(&firestore, &agendada.version).await?));
     };
-    versoes::registrar_emails(&firestore, &agendada.version, "sending", 0).await?;
-    let (fs, versao_enviada) = (firestore.clone(), agendada.clone());
-    tokio::spawn(async move {
-        let (status, enviados) = match notificacoes::destinatarios(&fs).await {
-            Err(e) => (format!("failed: {e:?}"), 0),
-            Ok(lista) if lista.is_empty() => ("sent".to_string(), 0),
-            Ok(lista) => {
-                match email.enviar_aviso_de_versao(&lista, &versao_enviada).await {
-                    Ok(n) => ("sent".to_string(), n as i64),
-                    Err(e) => (format!("failed: {e}"), 0),
-                }
-            }
-        };
-        println!("versões: e-mails de {}: {status} ({enviados})", versao_enviada.version);
-        if let Err(e) = versoes::registrar_emails(&fs, &versao_enviada.version, &status, enviados).await {
-            eprintln!("versões: falha ao registrar o envio de e-mails: {e:?}");
+    let lista = match notificacoes::destinatarios(&firestore).await {
+        Ok(lista) => lista,
+        Err(e) => {
+            versoes::registrar_emails(&firestore, &agendada.version, &format!("failed: {e:?}"), 0).await?;
+            return Ok(Json(versoes::obter(&firestore, &agendada.version).await?));
         }
-    });
+    };
+    if lista.is_empty() {
+        versoes::registrar_emails(&firestore, &agendada.version, "sent", 0).await?;
+        return Ok(Json(versoes::obter(&firestore, &agendada.version).await?));
+    }
+    versoes::registrar_emails(&firestore, &agendada.version, "sending", 0).await?;
+    if let Err(e) = fila::criar(&firestore, &agendada.version, &lista).await {
+        versoes::registrar_emails(&firestore, &agendada.version, &format!("failed: {e:?}"), 0).await?;
+        return Ok(Json(versoes::obter(&firestore, &agendada.version).await?));
+    }
+    println!("versões: {} e-mails de {} na fila", lista.len(), agendada.version);
+    if let Err(e) = fila::processar(&firestore, &email, &agendada.version, fila::TEMPO_AO_AGENDAR).await {
+        eprintln!("versões: falha no primeiro lote de e-mails de {}: {e:?}", agendada.version);
+    }
     Ok(Json(versoes::obter(&firestore, &agendada.version).await?))
 }
 

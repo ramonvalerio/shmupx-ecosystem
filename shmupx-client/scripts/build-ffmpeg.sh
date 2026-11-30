@@ -15,9 +15,9 @@ esac
 
 ultimo_compilado() {
     local d
-    for d in $(ls -d "$cache"/ffmpeg-"$sistema"-* 2>/dev/null | sort -V -r); do
+    while IFS= read -r d; do
         if [ -x "$d/bin/$exe" ]; then echo "$d"; return 0; fi
-    done
+    done < <(printf '%s\n' "$cache"/ffmpeg-"$sistema"-* | sort -V -r)
     return 1
 }
 
@@ -33,9 +33,9 @@ for ferramenta in git make nasm pkg-config cc; do
 done
 
 if [ -z "${FFMPEG_TAG:-}" ] || [ -z "${X264_REV:-}" ]; then
-    FFMPEG_TAG=$(git ls-remote --tags --refs https://git.ffmpeg.org/ffmpeg.git 'n*' 2>/dev/null \
+    [ -n "${FFMPEG_TAG:-}" ] || FFMPEG_TAG=$(git ls-remote --tags --refs https://git.ffmpeg.org/ffmpeg.git 'n*' 2>/dev/null \
         | awk -F/ '{print $3}' | grep -E '^n[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -V | tail -n 1 || true)
-    X264_REV=$(git ls-remote https://code.videolan.org/videolan/x264.git refs/heads/stable 2>/dev/null | cut -f1 || true)
+    [ -n "${X264_REV:-}" ] || X264_REV=$(git ls-remote https://code.videolan.org/videolan/x264.git refs/heads/stable 2>/dev/null | cut -f1 || true)
     if [ -z "$FFMPEG_TAG" ] || [ -z "$X264_REV" ]; then
         if anterior=$(ultimo_compilado); then
             echo "aviso: sem acesso aos repositórios oficiais; usando $anterior" >&2

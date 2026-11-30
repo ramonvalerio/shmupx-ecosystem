@@ -46,7 +46,6 @@
   "lives": {
     "dx": 888,
     "dy": 52,
-    "max_digits": 1,
     "pad": 7
   },
   "lives_dense_fps": 4,

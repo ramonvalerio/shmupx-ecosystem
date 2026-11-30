@@ -8,10 +8,7 @@ import {
   type ValidationEnvironment,
   type ValidationVideo,
 } from "../../lib/validation";
-
-function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+import { errorMessage } from "../../lib/format";
 
 /** Python, bibliotecas, yt-dlp e scripts registrados. Só consulta quando `enabled`. */
 export function useValidationEnvironment(enabled: boolean) {
@@ -25,7 +22,7 @@ export function useValidationEnvironment(enabled: boolean) {
     try {
       setEnvironment(await getEnvironment());
     } catch (e) {
-      setError(describe(e));
+      setError(errorMessage(e));
     } finally {
       setChecking(false);
     }
@@ -74,12 +71,16 @@ export function useValidationDataset(gameId: string) {
   const [dataset, setDataset] = useState<ValidationDataset | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const requestId = useRef(0);
   const reload = useCallback(async () => {
+    const id = ++requestId.current;
     try {
-      setDataset(await listVideos(gameId));
+      const data = await listVideos(gameId);
+      if (id !== requestId.current) return;
+      setDataset(data);
       setError(null);
     } catch (e) {
-      setError(describe(e));
+      if (id === requestId.current) setError(errorMessage(e));
     }
   }, [gameId]);
 

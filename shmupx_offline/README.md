@@ -58,21 +58,22 @@ Opções:
 
 | Opção | O que faz |
 |---|---|
-| `VIDEO` | arquivo de vídeo local |
-| `--game earthion` | script cadastrado em `shmupx/registry.py` |
+| `VIDEO` | obrigatório; arquivo de vídeo local |
+| `--game earthion` | obrigatório; script cadastrado em `shmupx/registry.py` |
 | `--list-games` | lista validadores e versões |
 | `--format client-v1` | envelope versionado com confiança e necessidade de revisão (padrão: `legacy`) |
-| `--player NOME` | nome do jogador/canal (vai para o JSON) |
+| `--player NOME` | obrigatório; nome do jogador/canal (vai para o JSON) |
 | `--url URL` | opcional, só é copiado para o JSON |
 | `--game-mode 1cc` | opcional; se omitido: `1cc` sem continues, senão `Ncc` |
 | `--out arquivo.json` | salva o JSON (sempre também imprime na tela) |
 | `--debug-dir pasta` | salva todas as leituras (`samples.json`), o quadro final e o recorte do placar final |
 | `--grok` | confere o placar final com a API do Grok **só se a confiança local for baixa** (precisa `XAI_API_KEY`) |
-| `--grok-always` | manda o recorte final ao Grok mesmo com confiança alta (para auditoria) |
+| `--grok-always` | com `--grok`, manda a imagem final ao Grok mesmo com confiança alta (para auditoria) |
 | `--grok-model` | padrão `grok-4.7` |
 | `--brl-rate` | cotação US$→R$ para o custo estimado (padrão 5.05) |
 | `--price-in`, `--price-out` | preço por 1M tokens de entrada/saída (padrão 2.00 / 6.00 US$) |
 | `--quiet` | menos mensagens |
+| `--progress` | publica `SHMUPX_PROGRESS <0-100>` no stderr |
 
 ### Saída (exemplo)
 ```json
@@ -109,7 +110,7 @@ $env:XAI_API_KEY = "xai-..."     # PowerShell (só vale para esta janela)
 python analyze.py video.mp4 --game earthion --player Fulano --grok
 ```
 No Linux/macOS: `export XAI_API_KEY=xai-...`. A chave **nunca** é gravada em arquivo.
-O custo estimado é impresso em US$ e R$. Uma conferência típica (1 recorte pequeno, detalhe `low`) custa frações de centavo.
+O custo estimado é impresso em US$ e R$. Uma conferência típica (1 imagem: recorte do placar ou quadro da tela RESULTS, detalhe `low`) custa frações de centavo.
 
 ---
 
@@ -183,8 +184,9 @@ Tempo típico: **1,5 a 3 minutos por gameplay de 40-47 min em 720p** num PC de 8
 - Vídeos com o HUD cortado, coberto por overlays de stream (webcam, chat) ou muito comprimidos (< 360p) podem falhar
   na calibração ("HUD não encontrado").
 - O placar do HUD tem 8 dígitos; o *Total Score* é lido por busca livre de dígitos à direita do rótulo.
-- `--grok` envia apenas recortes do placar final quando a confiança local é baixa; o custo por imagem é estimado pela
-  própria resposta (`usage`) da API.
+- `--grok` envia o recorte do placar do HUD ou, se o placar veio da tela RESULTS, o quadro inteiro dessa tela; só quando
+  a confiança local é baixa (ou sempre, com `--grok-always`). O custo por imagem é estimado pela própria resposta
+  (`usage`) da API.
 
 
 ## 6. Estrutura e manutenção

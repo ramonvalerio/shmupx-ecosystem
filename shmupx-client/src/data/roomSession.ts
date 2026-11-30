@@ -5,7 +5,8 @@
  * sala). As mensagens continuam no servidor para quem ficou.
  */
 const joinedKey = (uid: string, roomId: string) => `shmupx.client.roomJoinedAt.v1.${uid}.${roomId}`;
-const robotxKey = (uid: string, roomId: string) => `shmupx.client.robotx.v1.${uid}.${roomId}`;
+const joinedInMemory = new Map<string, number>();
+export const robotxKey = (uid: string | undefined, roomId: string) => `shmupx.client.robotx.v1.${uid ?? "anon"}.${roomId}`;
 
 /** Momento da entrada na sala (ms); registra agora se ainda não havia. */
 export function roomJoinedAt(uid: string, roomId: string): number {
@@ -16,12 +17,16 @@ export function roomJoinedAt(uid: string, roomId: string): number {
     localStorage.setItem(joinedKey(uid, roomId), String(now));
     return now;
   } catch {
-    return Date.now();
+    const key = joinedKey(uid, roomId);
+    const now = joinedInMemory.get(key) ?? Date.now();
+    joinedInMemory.set(key, now);
+    return now;
   }
 }
 
 /** Saiu da sala: a próxima entrada começa com o chat limpo. */
 export function clearRoomSession(uid: string, roomId: string) {
+  joinedInMemory.delete(joinedKey(uid, roomId));
   try {
     localStorage.removeItem(joinedKey(uid, roomId));
     localStorage.removeItem(robotxKey(uid, roomId));

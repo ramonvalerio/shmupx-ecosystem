@@ -63,8 +63,7 @@ fn comando(raiz: &Path) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    comando.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    crate::sem_janela(&mut comando);
     comando
 }
 

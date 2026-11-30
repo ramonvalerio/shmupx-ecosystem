@@ -60,19 +60,19 @@ async fn ranking_global(
                 maior_nota,
                 ROW_NUMBER() OVER (
                     PARTITION BY jogador_id
-                    ORDER BY total_runs DESC, maior_nota DESC, jogo_id
+                    ORDER BY total_runs DESC, maior_nota DESC NULLS LAST, jogo_id
                 ) AS rn
             FROM jogos_por_usuario
         )
         SELECT
             jogador_id AS "jogador_id!",
-            SUM(maior_nota) AS "soma_top5_notas!",
+            COALESCE(SUM(maior_nota), 0) AS "soma_top5_notas!",
             COUNT(*) AS "jogos_contados!",
-            RANK() OVER (ORDER BY SUM(maior_nota) DESC) AS "posicao!"
+            RANK() OVER (ORDER BY COALESCE(SUM(maior_nota), 0) DESC) AS "posicao!"
         FROM ranqueado
         WHERE rn <= $1
         GROUP BY jogador_id
-        ORDER BY SUM(maior_nota) DESC
+        ORDER BY COALESCE(SUM(maior_nota), 0) DESC
         "#,
         MAX_JOGOS_CONSIDERADOS
     )

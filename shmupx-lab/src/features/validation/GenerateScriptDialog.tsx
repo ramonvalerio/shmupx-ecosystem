@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Button from "../../components/ui/Button";
 import { IconAlert, IconCheck, IconClose } from "../../components/ui/Icons";
 import { generateScript, type GeneratedScript } from "../../lib/validation";
+import { errorMessage } from "../../lib/format";
 
 interface GenerateScriptDialogProps {
   gameId: string;
@@ -20,6 +21,9 @@ export default function GenerateScriptDialog({ gameId, gameTitle, onClose, onGen
 
   useEffect(() => {
     dialogRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !generating) onClose();
     };
@@ -34,7 +38,7 @@ export default function GenerateScriptDialog({ gameId, gameTitle, onClose, onGen
       setResult(await generateScript(gameId, gameTitle));
       onGenerated();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setGenerating(false);
     }

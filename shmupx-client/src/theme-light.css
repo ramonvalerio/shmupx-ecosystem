@@ -30,17 +30,14 @@
 .theme-light .integration-info small { color: #475569; }
 
 /* Ranking da sala (claro): rótulos em ciano e textos em cinza claro ficam escuros. */
-.theme-light :is(.room-ranking-header p, .filter-group > span) { color: #0b7285; }
-.theme-light :is(.room-ranking-row.is-head, .rank-position, .empty-state, .gameplay-placeholder) { color: #475569; }
+.theme-light .filter-group > span { color: #0b7285; }
+.theme-light .empty-state { color: #475569; }
 
 /* Mais ajustes achados na revisão das telas. */
 .theme-light .collection-layout .coming-soon { color: #f2c14e; }
 .theme-light .integration-icon { color: #b4232c; }
-.theme-light .capture-source-preview span:last-child { color: #475569; }
 
 /* Fichas no cabeçalho da sala: o cabeçalho continua escuro, então a moeda mantém as cores claras. */
-.theme-light .room-credits { color: #f2c14e; }
-.theme-light .room-credits strong { color: #ffd76a; }
 .theme-light .room-credits.is-low, .theme-light .room-credits.is-low strong { color: #ff8b92; }
 
 /* Avisos (sino): título e texto escuros sobre o painel claro. */

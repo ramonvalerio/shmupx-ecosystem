@@ -52,7 +52,7 @@ fn estado() -> &'static (Mutex<Estado>, Condvar) {
 }
 
 fn travar() -> MutexGuard<'static, Estado> {
-    estado().0.lock().unwrap_or_else(|p| p.into_inner())
+    crate::util::travar(&estado().0)
 }
 
 fn avisar() {
@@ -135,6 +135,7 @@ pub fn encerrado(pid: u32) {
     if e.aberto.as_ref().is_some_and(|a| a.pid == pid) {
         e.aberto = None;
     }
+    e.pids.retain(|_, motor| *motor != pid);
     drop(e);
     avisar();
 }
@@ -153,6 +154,7 @@ pub fn trocar(lancamento: &Lancamento) -> Result<Option<(u32, u32)>, String> {
     e.proximo = e.proximo.max(PRIMEIRO_ID) + 1;
     let nova = e.proximo;
     let Some(a) = e.aberto.as_mut() else { return Ok(None) };
+    let anterior = a.atual;
     let enviado = a.entrada.as_mut().map(|entrada| entrada.write_all(linha.as_bytes()).and_then(|_| entrada.flush()));
     if !matches!(enviado, Some(Ok(()))) {
         a.entrada = None;
@@ -188,7 +190,6 @@ pub fn trocar(lancamento: &Lancamento) -> Result<Option<(u32, u32)>, String> {
     }
 
     // O jogo anterior fecha e o novo abre: espera a partida nova ser a atual.
-    let anterior = e.aberto.as_ref().map_or(pid, |a| a.atual);
     let limite = Instant::now() + FIM_DO_ANTERIOR;
     while e.aberto.as_ref().is_some_and(|a| a.pid == pid && a.atual != nova) && Instant::now() < limite {
         e = aviso.wait_timeout(e, limite.saturating_duration_since(Instant::now())).unwrap_or_else(|p| p.into_inner()).0;
@@ -235,7 +236,8 @@ mod tests {
         assert_eq!(pid_real(PRIMEIRO_ID + 1), Some(4242));
         assert_eq!(partida_do_motor(4242), PRIMEIRO_ID + 1);
         encerrado(4242);
-        assert_eq!(partida_atual(PRIMEIRO_ID + 1), Some(false), "motor fechado");
+        assert_eq!(partida_atual(PRIMEIRO_ID + 1), None, "motor fechado");
+        assert_eq!(pid_real(4242), None);
     }
 }
 

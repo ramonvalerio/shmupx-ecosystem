@@ -103,8 +103,11 @@ fn extrair_opcoes(argumentos: &[String]) -> Result<(u64, PathBuf, Vec<String>), 
         match item.as_str() {
             "--base" => {
                 let valor = itens.next().ok_or("--base precisa de um endereço")?;
-                base = u64::from_str_radix(valor.trim_start_matches("0x"), 16)
-                    .map_err(|_| format!("endereço inválido: {valor}"))?;
+                base = match valor.strip_prefix("0x").or_else(|| valor.strip_prefix("0X")) {
+                    Some(hex) => u64::from_str_radix(hex, 16),
+                    None => valor.parse(),
+                }
+                .map_err(|_| format!("endereço inválido: {valor}"))?;
             }
             "--pasta" => pasta = PathBuf::from(itens.next().ok_or("--pasta precisa de um caminho")?),
             _ => resto.push(item.clone()),
@@ -131,7 +134,10 @@ fn conexao(pasta: &Path) -> Result<(), String> {
 
 fn envio_teste(pasta: &Path, id: &str, placar: &str, modo: &str) -> Result<(), String> {
     let placar: u64 = placar.parse().map_err(|_| format!("placar inválido: {placar}"))?;
-    let usuario = config::identificar(pasta, &format!("SX_{id}_hs")).0;
+    let usuario = config::usuarios(pasta)
+        .into_iter()
+        .find(|u| u.id.eq_ignore_ascii_case(id))
+        .ok_or_else(|| format!("jogador desconhecido: {id}"))?;
     let perfil = Perfil::de_json(
         &std::fs::read_to_string(pasta.join("perfis").join("earthion.json")).map_err(|e| format!("perfil: {e}"))?,
     )?;

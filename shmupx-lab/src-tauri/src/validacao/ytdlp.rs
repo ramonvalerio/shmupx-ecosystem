@@ -184,7 +184,7 @@ pub async fn instalar(destino: &Path) -> Result<String, String> {
 pub async fn versao(executavel: &Path) -> Result<String, String> {
     let mut comando = comando(executavel);
     comando.arg("--version").stdin(Stdio::null()).kill_on_drop(true);
-    sem_janela(&mut comando);
+    crate::sem_janela(&mut comando);
     let saida = tokio::time::timeout(Duration::from_secs(15), comando.output())
         .await
         .map_err(|_| "yt-dlp não respondeu".to_string())?
@@ -197,7 +197,7 @@ pub async fn versao(executavel: &Path) -> Result<String, String> {
 pub async fn versao_deno() -> Result<String, String> {
     let mut comando = Command::new("deno");
     comando.arg("--version").stdin(Stdio::null()).kill_on_drop(true);
-    sem_janela(&mut comando);
+    crate::sem_janela(&mut comando);
     let saida = tokio::time::timeout(Duration::from_secs(15), comando.output())
         .await
         .map_err(|_| "o Deno não respondeu".to_string())?
@@ -223,7 +223,7 @@ pub async fn metadados(executavel: &Path, url: &str, cookies: Option<&OsString>)
     }
     // Tudo depois de "--" é link: nada que venha da URL vira opção do yt-dlp.
     comando.arg("--").arg(&url).stdin(Stdio::null()).kill_on_drop(true);
-    sem_janela(&mut comando);
+    crate::sem_janela(&mut comando);
     let saida = tokio::time::timeout(Duration::from_secs(60), comando.output())
         .await
         .map_err(|_| "o yt-dlp demorou demais para ler os dados do vídeo".to_string())?
@@ -257,12 +257,6 @@ pub fn progresso_da_linha(linha: &str) -> Option<f32> {
     token.trim_end_matches('%').parse::<f32>().ok().filter(|p| (0.0..=100.0).contains(p))
 }
 
-fn sem_janela(comando: &mut Command) {
-    #[cfg(windows)]
-    comando.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    #[cfg(not(windows))]
-    let _ = comando;
-}
 
 /// Baixa o vídeo para `pasta` (criada se preciso) e devolve o arquivo produzido. O progresso
 /// (0 a 100) é publicado em `progresso`.
@@ -312,22 +306,29 @@ pub async fn baixar(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    sem_janela(&mut comando);
+    crate::sem_janela(&mut comando);
     let mut filho = comando.spawn().map_err(|e| format!("falha ao iniciar o yt-dlp: {e}"))?;
     let stdout = filho.stdout.take().ok_or("saída do yt-dlp indisponível")?;
     let mut stderr = filho.stderr.take().ok_or("saída de erro do yt-dlp indisponível")?;
 
     let ler_progresso = async {
-        let mut linhas = BufReader::new(stdout).lines();
-        while let Ok(Some(linha)) = linhas.next_line().await {
-            if let Some(p) = progresso_da_linha(&linha) {
+        let mut linhas = BufReader::new(stdout).split(b'\n');
+        while let Ok(Some(linha)) = linhas.next_segment().await {
+            if let Some(p) = progresso_da_linha(&String::from_utf8_lossy(&linha)) {
                 let _ = progresso.send(p);
             }
         }
     };
     let ler_erro = async {
         let mut bytes = Vec::new();
-        let _ = (&mut stderr).take(64 * 1024).read_to_end(&mut bytes).await;
+        let mut buffer = [0u8; 8192];
+        while let Ok(lidos) = stderr.read(&mut buffer).await {
+            if lidos == 0 {
+                break;
+            }
+            let cabe = lidos.min((64 * 1024usize).saturating_sub(bytes.len()));
+            bytes.extend_from_slice(&buffer[..cabe]);
+        }
         bytes
     };
     let processo = async {

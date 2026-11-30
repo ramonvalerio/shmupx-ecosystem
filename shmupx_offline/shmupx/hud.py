@@ -98,7 +98,7 @@ class Hud:
         stds = []
         th, tw = self.variant["template"].shape
         for g in gray_frames:
-            gr = cv2.resize(g, None, fx=1 / s, fy=1 / s, interpolation=cv2.INTER_AREA) if abs(s - 1) > 0.01 else g
+            gr = cv2.resize(g, None, fx=1 / s, fy=1 / s, interpolation=cv2.INTER_AREA if s > 1 else cv2.INTER_CUBIC) if abs(s - 1) > 0.01 else g
             if self.label_visible(gr, check_contrast=False) >= self.gc["hud_label_min_score"]:
                 x, y = int(round(self.label_pos[0])), int(round(self.label_pos[1]))
                 stds.append(float(gr[y:y + th, x:x + tw].std()))
@@ -111,7 +111,7 @@ class Hud:
                 continue
             found = []
             for g in gray_frames:
-                gr = cv2.resize(g, None, fx=1 / s, fy=1 / s, interpolation=cv2.INTER_AREA) if abs(s - 1) > 0.01 else g
+                gr = cv2.resize(g, None, fx=1 / s, fy=1 / s, interpolation=cv2.INTER_AREA if s > 1 else cv2.INTER_CUBIC) if abs(s - 1) > 0.01 else g
                 if self.label_visible(gr, check_contrast=False) < self.gc["hud_label_min_score"]:
                     continue
                 # placar: janela pequena (< meio dígito) para não "pular" para a célula vizinha
@@ -200,6 +200,8 @@ class Hud:
                 sc, loc = _best_match(reg, t)
                 if sc > per_digit.get(d, (-2,))[0]:
                     per_digit[d] = (sc, loc)
+        if len(per_digit) < 2:
+            return "0", -1.0, 0.0, (x, y)
         ranked = sorted(per_digit.items(), key=lambda kv: kv[1][0], reverse=True)
         (d1, (s1, loc)), (_, (s2, _)) = ranked[0], ranked[1]
         return d1, s1, s1 - s2, (max(0, x - pad) + loc[0], max(0, y - pad) + loc[1])

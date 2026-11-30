@@ -3,10 +3,18 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import ts from "typescript";
 
+async function sourceUrl(url) {
+  const source = await readFile(url, "utf8");
+  let { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } });
+  const specifiers = new Set([...outputText.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g)].map((match) => match[1]));
+  for (const specifier of specifiers) {
+    const dependency = new URL(specifier.endsWith(".ts") ? specifier : `${specifier}.ts`, url);
+    outputText = outputText.replaceAll(`"${specifier}"`, `"${await sourceUrl(dependency)}"`);
+  }
+  return `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`;
+}
 async function sourceModule(path) {
-  const source = await readFile(new URL(path, import.meta.url), "utf8");
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } });
-  return import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+  return import(await sourceUrl(new URL(path, import.meta.url)));
 }
 const { GamepadNavigationInput } = await sourceModule("../src/components/navigationInput.ts");
 const { defaultDashboard, validateDashboard, reorderPanel } = await sourceModule("../src/components/dashboardState.ts");

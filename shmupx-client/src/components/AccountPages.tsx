@@ -14,7 +14,7 @@ export const RUN_LABELS: Record<SessionRun["status"], string> = {
   expired: "Tempo encerrado",
 };
 
-export function runDate(timestamp: number, locale: string) {
+export function runDate(timestamp: number | string, locale: string) {
   return new Date(timestamp).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
 }
 
@@ -52,7 +52,7 @@ export function SubmissionsPage({ runs, rooms, onOpenGame }: {
         </div>
         <article className="dashboard-panel">
           <h2>{selected ? gameTitle(selected.gameId) : t("Detalhes da run")}</h2>
-          {selected ? <><dl className="detail-list"><dt>{t("Início da run")}</dt><dd>{runDate(selected.startedAt, locale)}</dd><dt>{t("Fim")}</dt><dd>{selected.endedAt ? runDate(selected.endedAt, locale) : t("Em andamento")}</dd><dt>{t("Status")}</dt><dd>{t(RUN_LABELS[selected.status])}</dd><dt>{t("Placar e verificação")}</dt><dd>{t("Não disponibilizados pelo serviço para esta tela.")}</dd></dl><p className="muted">{selected.status === "submitted" ? t("O comando de encerramento e envio terminou com sucesso. A posição no ranking ainda não foi consultada.") : selected.status === "expired" ? t("O limite da ficha encerrou a gravação. A confirmação do envio ainda não foi recebida por esta tela.") : selected.status === "analyzing" ? t("A gravação terminou. A gameplay está sendo analisada localmente.") : selected.status === "failed" ? t("A run não foi enviada. Consulte o motivo abaixo.") : t("A gravação está em andamento. Abra a sala para acessar os controles da run.")}</p>{selected.message && <p className="muted" role="status">{selected.message}</p>}<button className="secondary-action" onClick={() => onOpenGame(selected.gameId)}>{t("Abrir sala do jogo")}</button></> : <p className="muted">{t("Selecione uma run para consultar seu estado.")}</p>}
+          {selected ? <><dl className="detail-list"><dt>{t("Início da run")}</dt><dd>{runDate(selected.startedAt, locale)}</dd><dt>{t("Fim")}</dt><dd>{selected.endedAt ? runDate(selected.endedAt, locale) : t("Em andamento")}</dd><dt>{t("Status")}</dt><dd>{t(RUN_LABELS[selected.status])}</dd><dt>{t("Placar e verificação")}</dt><dd>{t("Não disponibilizados pelo serviço para esta tela.")}</dd></dl><p className="muted">{selected.status === "submitted" ? t("O comando de encerramento e envio terminou com sucesso. A posição no ranking ainda não foi consultada.") : selected.status === "expired" ? t("O limite da ficha encerrou a gravação. A confirmação do envio ainda não foi recebida por esta tela.") : selected.status === "analyzing" ? t("A gravação terminou. A gameplay está sendo analisada localmente.") : selected.status === "failed" ? t("A run não foi enviada. Consulte o motivo abaixo.") : selected.status === "saved_local" ? t("Placar salvo no seu ranking local. O servidor não respondeu agora: a run vai para o ranking online assim que ele voltar.") : t("A gravação está em andamento. Abra a sala para acessar os controles da run.")}</p>{selected.message && <p className="muted" role="status">{selected.message}</p>}<button className="secondary-action" onClick={() => onOpenGame(selected.gameId)}>{t("Abrir sala do jogo")}</button></> : <p className="muted">{t("Selecione uma run para consultar seu estado.")}</p>}
         </article>
       </div>
       <p className="muted">{t("Histórico desta sessão, sem sincronização com runs anteriores. Nenhum placar é gerado por esta tela.")}</p>

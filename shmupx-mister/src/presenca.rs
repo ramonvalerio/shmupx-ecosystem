@@ -84,6 +84,12 @@ impl Vigia {
                         self.fechar = Some((antigo.usuario, agora));
                     }
                 }
+                if let Some((usuario, _)) = &novo
+                    && self.fechar.as_ref().is_some_and(|(u, _)| u.id == usuario.id)
+                {
+                    self.fechar = None;
+                    avisos.retain(|a| !matches!(a, Aviso::Fechado { usuario: u } if u.id == usuario.id));
+                }
                 self.ativo = novo.map(|(usuario, titulo)| {
                     avisos.push(Aviso::Aberto { usuario: usuario.clone(), titulo: titulo.clone() });
                     Ativo { core: core.to_owned(), usuario, titulo, ultimo_aviso: None }

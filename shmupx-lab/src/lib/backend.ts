@@ -1,4 +1,5 @@
 import { getBackendUrl, getLabAuth } from "../auth/firebase";
+import { errorMessage } from "./format";
 
 /** Jogo do catálogo, como o backend devolve em `/api/admin/games`. */
 export interface CatalogGame {
@@ -39,13 +40,19 @@ async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T>
   // Segue o ambiente escolhido ao abrir o Lab (lib/ambiente.ts).
   const BACKEND_URL = getBackendUrl();
   if (!user) throw new Error("Sem sessão: entre com sua conta Google.");
+  let token: string;
+  try {
+    token = await user.getIdToken();
+  } catch (e) {
+    throw new Error(`Não foi possível renovar a sessão: ${errorMessage(e)}. Entre de novo com sua conta Google.`);
+  }
   let response: Response;
   try {
     response = await fetch(`${BACKEND_URL}${path}`, {
       ...init,
       headers: {
         ...init.headers,
-        Authorization: `Bearer ${await user.getIdToken()}`,
+        Authorization: `Bearer ${token}`,
         ...(init.body ? { "Content-Type": "application/json" } : {}),
       },
     });
@@ -157,11 +164,6 @@ export interface ReleasePortable {
 }
 
 export type ClientReleaseInput = Pick<ClientRelease, "title" | "features" | "fixes" | "rules" | "scripts" | "mandatory">;
-
-/** Rascunho aberto da próxima versão (o backend cria um se não houver). */
-export function getOpenDraft(): Promise<ClientRelease> {
-  return adminRequest<ClientRelease>("/api/admin/releases/draft");
-}
 
 /** Registra no rascunho aberto uma alteração feita no Lab; `text: null` retira o item. */
 export function recordReleaseChange(key: string, section: ReleaseSection, text: string | null): Promise<ClientRelease> {

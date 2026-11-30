@@ -1,5 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -10,6 +11,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::net::{playback, robotx};
 use crate::session::SessionState;
+use crate::util::travar;
 
 /// Tempo máximo de uma gravação de push-to-talk antes do corte forçado pelo Rust. Mitiga o
 /// botão travado / gamepad desconectado durante o `Pressed` sem nunca receber o `Released`
@@ -25,7 +27,9 @@ pub(crate) const MAX_RECORDING_DURATION: Duration = Duration::from_secs(15);
 /// operações síncronas e rápidas (checar/trocar um `Option`), nunca mantido através de um
 /// `.await`.
 #[derive(Clone, Default)]
-pub struct RecordingState(Arc<Mutex<Option<mpsc::Sender<()>>>>);
+pub struct RecordingState(Arc<Mutex<Option<(u64, mpsc::Sender<()>)>>>);
+
+static PROXIMA_GRAVACAO: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize)]
 struct VoiceReadyPayload {
@@ -37,31 +41,31 @@ struct VoiceErrorPayload {
     message: String,
 }
 
-fn lock_or_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 /// Abre o microfone padrão do sistema e começa a gravar em segundo plano. Chamada pelo
 /// listener do gamepad (`input/gamepad.rs`) assim que o botão de push-to-talk é pressionado.
 ///
 /// Se já houver uma gravação em andamento (ex.: sinal de `Pressed` duplicado), não abre uma
 /// segunda stream — apenas ignora, silenciosamente.
-pub async fn iniciar_gravacao_microfone(app: AppHandle, state: RecordingState) {
-    {
-        let mut guard = lock_or_recover(&state.0);
-        if guard.is_some() {
-            return;
-        }
+pub fn iniciar_gravacao_microfone(app: AppHandle, state: RecordingState) {
+    let mut guard = travar(&state.0);
+    if guard.is_some() {
+        return;
+    }
 
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        *guard = Some(stop_tx);
-        drop(guard);
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let id = PROXIMA_GRAVACAO.fetch_add(1, Ordering::Relaxed);
+    *guard = Some((id, stop_tx));
+    drop(guard);
 
-        // `cpal` + o canal de controle são bloqueantes por natureza; roda numa thread da pool
-        // de blocking do Tokio em vez de travar uma worker thread assíncrona.
-        tokio::task::spawn_blocking(move || record_until_stopped(app, state, stop_rx));
+    // `cpal` + o canal de controle são bloqueantes por natureza; roda numa thread da pool
+    // de blocking do Tokio em vez de travar uma worker thread assíncrona.
+    tauri::async_runtime::spawn_blocking(move || record_until_stopped(app, state, id, stop_rx));
+}
+
+fn liberar(state: &RecordingState, id: u64) {
+    let mut guard = travar(&state.0);
+    if guard.as_ref().is_some_and(|(atual, _)| *atual == id) {
+        *guard = None;
     }
 }
 
@@ -69,12 +73,17 @@ pub async fn iniciar_gravacao_microfone(app: AppHandle, state: RecordingState) {
 /// manual). Encerramento gracioso: a própria thread de gravação finaliza a stream, escreve o
 /// `.wav` e emite o evento de "pronto para envio" — esta função só manda o sinal de parada.
 pub fn parar_gravacao_microfone(state: &RecordingState) {
-    if let Some(stop_tx) = lock_or_recover(&state.0).take() {
+    if let Some((_, stop_tx)) = travar(&state.0).take() {
         let _ = stop_tx.send(());
     }
 }
 
-fn record_until_stopped(app: AppHandle, state: RecordingState, stop_rx: mpsc::Receiver<()>) {
+fn record_until_stopped(
+    app: AppHandle,
+    state: RecordingState,
+    id: u64,
+    stop_rx: mpsc::Receiver<()>,
+) {
     let samples: Arc<Mutex<Vec<i16>>> = Arc::new(Mutex::new(Vec::new()));
 
     let (stream, sample_rate, channels) = match build_input_stream(samples.clone()) {
@@ -84,7 +93,7 @@ fn record_until_stopped(app: AppHandle, state: RecordingState, stop_rx: mpsc::Re
                 "input: falha ao abrir o microfone ({message}); push-to-talk sem áudio nesta tentativa"
             );
             let _ = app.emit("robotx://voice-error", VoiceErrorPayload { message });
-            *lock_or_recover(&state.0) = None;
+            liberar(&state, id);
             return;
         }
     };
@@ -93,7 +102,7 @@ fn record_until_stopped(app: AppHandle, state: RecordingState, stop_rx: mpsc::Re
         let message = format!("falha ao iniciar a stream de áudio: {err}");
         log::warn!("input: {message}");
         let _ = app.emit("robotx://voice-error", VoiceErrorPayload { message });
-        *lock_or_recover(&state.0) = None;
+        liberar(&state, id);
         return;
     }
 
@@ -103,9 +112,9 @@ fn record_until_stopped(app: AppHandle, state: RecordingState, stop_rx: mpsc::Re
     let _ = stop_rx.recv_timeout(MAX_RECORDING_DURATION);
 
     drop(stream); // para a captura (o callback do cpal deixa de ser chamado a partir daqui)
-    *lock_or_recover(&state.0) = None;
+    liberar(&state, id);
 
-    let captured = lock_or_recover(&samples).clone();
+    let captured = travar(&samples).clone();
     if captured.is_empty() {
         log::warn!("input: gravação de voz terminou sem nenhuma amostra capturada");
         return;
@@ -127,7 +136,8 @@ fn record_until_stopped(app: AppHandle, state: RecordingState, stop_rx: mpsc::Re
         },
     );
 
-    enviar_e_reproduzir_resposta(app, path);
+    enviar_e_reproduzir_resposta(app, &path);
+    let _ = std::fs::remove_file(&path);
 }
 
 /// Encaminha o `.wav` para a Edge Function `robotx-voice` e reproduz a resposta falada. Roda
@@ -135,7 +145,7 @@ fn record_until_stopped(app: AppHandle, state: RecordingState, stop_rx: mpsc::Re
 /// seguro aqui porque esta thread já é dedicada — não é uma worker thread assíncrona do Tokio —
 /// e foi criada justamente por `spawn_blocking`) em vez de disparar uma task separada: mantém o
 /// fluxo linear (gravar → salvar → enviar → reproduzir) fácil de seguir.
-fn enviar_e_reproduzir_resposta(app: AppHandle, wav_path: PathBuf) {
+fn enviar_e_reproduzir_resposta(app: AppHandle, wav_path: &Path) {
     let sessao = app.state::<SessionState>().snapshot();
     let (token, sala_id) = match (sessao.token, sessao.sala_id) {
         (Some(token), Some(sala_id)) => (token, sala_id),
@@ -154,7 +164,7 @@ fn enviar_e_reproduzir_resposta(app: AppHandle, wav_path: PathBuf) {
     };
 
     let resultado = tokio::runtime::Handle::current()
-        .block_on(async { robotx::enviar_audio_ptt(&token, &sala_id, &wav_path).await });
+        .block_on(async { robotx::enviar_audio_ptt(&token, &sala_id, wav_path).await });
 
     let audio_resposta = match resultado {
         Ok(bytes) => bytes,
@@ -201,7 +211,7 @@ fn build_input_stream(samples: Arc<Mutex<Vec<i16>>>) -> Result<(cpal::Stream, u3
         SampleFormat::F32 => device.build_input_stream(
             &stream_config,
             move |data: &[f32], _| {
-                let mut buffer = lock_or_recover(&samples);
+                let mut buffer = travar(&samples);
                 buffer.extend(
                     data.iter()
                         .map(|sample| (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16),
@@ -213,7 +223,7 @@ fn build_input_stream(samples: Arc<Mutex<Vec<i16>>>) -> Result<(cpal::Stream, u3
         SampleFormat::I16 => device.build_input_stream(
             &stream_config,
             move |data: &[i16], _| {
-                lock_or_recover(&samples).extend_from_slice(data);
+                travar(&samples).extend_from_slice(data);
             },
             err_fn,
             None,

@@ -7,13 +7,13 @@ import { misterAuth, readMisterAccess, readMisterPlayer, saveMisterAccess } from
 import type { GameRoom } from "@client/types/room";
 import type { Language } from "@client/i18nMessages";
 import { THEMES, saveLanguage, type Theme } from "./prefs";
+import { errorMessage } from "@client/data/errorMessage";
 
-const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * Ajustes do Lite: o MiSTer na mesma rede Wi-Fi. Sem IP salvo, procura o MiSTer sozinho com o
- * acesso de fábrica (root / 1) e já lê os jogos; usuário e senha só precisam ser trocados se o
- * MiSTer não usa os padrão. Depois, ligar o jogador à conta (instala o ShmupX no MiSTer).
+ * acesso de fábrica (root / 1) e já lê os jogos; se o MiSTer não usa o acesso de fábrica, digite
+ * o IP e o usuário e a senha dele. Depois, ligar o jogador à conta (instala o ShmupX no MiSTer).
  */
 export default function MisterSettings({ rooms, theme, onTheme, onBack }: { rooms: GameRoom[]; theme: Theme; onTheme: (next: Theme) => void; onBack: () => void }) {
   const { t, language, setLanguage } = useI18n();
@@ -41,13 +41,12 @@ export default function MisterSettings({ rooms, theme, onTheme, onBack }: { room
       saveAccess();
       const result = await scanMister(target.trim());
       saveMisterLibrary({ host: result.host, mras: result.mras, roms: result.roms, consoles: result.consoles, importedAt: Date.now() });
-      setNotice(null);
       // Os jogos do Lab marcados com MiSTer que ele tem entram no menu ShmupX do MiSTer.
       syncMisterMenu(result.host, password || undefined, rooms, result)
         .then((added) => { if (added.length > 0) setNotice(t("Menu ShmupX do MiSTer atualizado: {games}.", { games: added.join(", ") })); })
-        .catch((failure) => setError(t("Não foi possível atualizar o menu ShmupX do MiSTer: {reason}", { reason: describe(failure) })));
+        .catch((failure) => setError(t("Não foi possível atualizar o menu ShmupX do MiSTer: {reason}", { reason: errorMessage(failure) })));
     } catch (failure) {
-      setError(describe(failure));
+      setError(errorMessage(failure));
     } finally {
       setStatus("idle");
     }
@@ -64,7 +63,7 @@ export default function MisterSettings({ rooms, theme, onTheme, onBack }: { room
       const found = await invoke<string[]>("mister_procurar", { usuario, senha });
       if (found.length === 0) {
         setStatus("idle");
-        setError(t("Nenhum MiSTer encontrado nesta rede. Confira se o MiSTer está ligado no mesmo Wi-Fi; se o usuário ou a senha não forem os de fábrica, ajuste abaixo. Também dá para digitar o IP."));
+        setError(t("Nenhum MiSTer encontrado nesta rede. Confira se o MiSTer está ligado no mesmo Wi-Fi ou digite o IP dele."));
         return;
       }
       setHost(found[0]);
@@ -72,7 +71,7 @@ export default function MisterSettings({ rooms, theme, onTheme, onBack }: { room
       await read(found[0]);
     } catch (failure) {
       setStatus("idle");
-      setError(describe(failure));
+      setError(errorMessage(failure));
     }
   }
 
@@ -128,7 +127,7 @@ export default function MisterSettings({ rooms, theme, onTheme, onBack }: { room
             <input value={host} onChange={(event) => setHost(event.target.value)} placeholder="192.168.0.23" inputMode="decimal" autoComplete="off" />
           </label>
           <div className="lite-actions">
-            <button type="button" className="primary-action" disabled={busy || !host.trim()} onClick={() => void read()}>{t("Ler jogos do MiSTer")}</button>
+            <button type="button" className="primary-action" disabled={busy || !host.trim()} onClick={() => { setNotice(null); void read(); }}>{t("Ler jogos do MiSTer")}</button>
             <button type="button" className="secondary-action" disabled={busy} onClick={() => void search()}>{t("Procurar na rede")}</button>
           </div>
 

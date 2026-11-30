@@ -19,8 +19,6 @@ import DialogClose from "./DialogClose";
 import { isGameCard, moveBetweenCards, visibleDialog, type Direction } from "./navigationInput";
 import { saveScreen, screenToRestore } from "../data/estadoLocal";
 
-export { isSupported };
-
 const KEY = "shmupx.client.collection.v1";
 function readPreferences() { try { return validateCollection(JSON.parse(localStorage.getItem(KEY) ?? "null")); } catch { return defaultCollection(); } }
 
@@ -81,8 +79,6 @@ function ComingSoonBadge({ room }: { room: GameRoom }) {
   return isSupported(room) ? null : <span className="coming-soon" title={t("O Client ainda não valida as runs deste jogo: elas não entram no ranking.")}>{t("Ranking em breve")}</span>;
 }
 
-/** MODO TREINO no painel: abre o jogo sem gravar run nem gastar ficha (as mesmas regras da sala). */
-/** Jogar pelo painel: modo e plataforma (os mesmos da sala) e PLAY TRAINING, que abre direto. */
 /**
  * Jogar pela Coleção: modo e plataforma (os mesmos da sala) e o Play Ranked da sala — a ficha
  * (clique nela para jogar valendo ranking) com as opções de live e de tela cheia.
@@ -182,7 +178,7 @@ export default function CollectionPane({ uid, rooms, runs, selectedRoomId, recor
   async function refreshLibrary() {
     setRefreshing(true);
     try {
-      await Promise.all([steam.refresh(), refreshEmulatorLibrary().catch((error) => console.warn("ROMs: falha ao atualizar:", error))]);
+      await Promise.all([steam.refresh().catch((error) => console.warn("Steam: falha ao atualizar:", error)), refreshEmulatorLibrary().catch((error) => console.warn("ROMs: falha ao atualizar:", error))]);
     } finally { setRefreshing(false); }
   }
   // Setas do teclado: andam entre os cards e selecionam o jogo (o Enter abre a sala). Não roubam as

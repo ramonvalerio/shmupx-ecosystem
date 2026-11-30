@@ -10,6 +10,7 @@ import { emulatorVideoForLaunch } from "../data/emulatorSettings";
 import { readEmulatorControls } from "../data/emulatorControls";
 import { misterAuth, readMisterPlayer, saveMisterPlayer, type MisterMenuGame } from "../data/misterPlayer";
 import { readMisterLibrary } from "../data/misterLibrary";
+import { slug } from "../data/gameArt";
 import { PLAY_ON, installCheck, usePlatformOwnership } from "../data/platforms";
 import { checkMister, logFailure } from "../data/launchFailure";
 import { LaunchProblemDialog, type LaunchProblemKind } from "./LaunchProblemDialog";
@@ -21,8 +22,6 @@ const OWN_HARDWARE: Record<string, string> = { mister: "MiSTer", xbox360: "Xbox 
 export { RANKED_MISTER_OFF } from "../data/playing";
 
 /** Nome comparável (sem acento, minúsculas, hífens): o menu do MiSTer usa o título do jogo. */
-const slug = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-
 /**
  * Abrir o jogo (INICIAR JOGO e MODO TREINO), usado pela sala e pelo painel da coleção: escolhe a
  * plataforma (Steam, emulador ou MiSTer, conforme as bibliotecas do jogador), confere se o jogo
@@ -292,6 +291,7 @@ export function useGameLauncher(room: GameRoom, { onLive, recordingWindowed = fa
       logFailure("steam", `${room.title} (app ${appId}): a Steam não abriu o jogo no tempo limite`);
       setProblem({ kind: "steam-timeout", retry });
     }));
+    return stop;
   }
 
   async function launchOn(platform: PlayOn, forPractice = practice, chosenMode: GameMode | null = mode) {
@@ -308,8 +308,13 @@ export function useGameLauncher(room: GameRoom, { onLive, recordingWindowed = fa
       if (!(await ensureInstalled(platform, retry))) return;
       if (platform === "steam") {
         if (room.steamAppId === 0) throw "Este jogo não tem app_id da Steam no catálogo.";
-        await watchSteamLaunch(room.steamAppId, retry);
-        await invoke("inicializar_jogo_steam", { steamAppId: room.steamAppId, treino: forPractice, semSteam: room.noSteamProtection === true });
+        const stopWatch = await watchSteamLaunch(room.steamAppId, retry);
+        try {
+          await invoke("inicializar_jogo_steam", { steamAppId: room.steamAppId, treino: forPractice, semSteam: room.noSteamProtection === true });
+        } catch (failure) {
+          stopWatch();
+          throw failure;
+        }
       } else {
         await invoke("inicializar_jogo_emulador", { jogoId: room.id, roms: romsFor(room), sistema: systemFor(room), pasta: readEmulatorLibrary()?.root || null, treino: forPractice, janela: !forPractice && recordingWindowed, motorVideo: emulatorVideoForLaunch(), motorControles: readEmulatorControls(),
           ...(await rankedLaunchFields(caravanSecondsOf(room), chosenMode === "caravan", !forPractice)) });

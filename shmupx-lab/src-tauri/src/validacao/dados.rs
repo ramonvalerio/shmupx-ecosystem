@@ -171,12 +171,12 @@ pub struct Dataset {
 }
 
 impl Dataset {
-    /// Próximo vídeo da fila de análise (menor `ordem`) e o arquivo dele.
-    pub fn proximo_da_fila(&self) -> Option<(String, String)> {
+    /// Próximo vídeo da fila de análise (menor `ordem`, entre as `ordens` dadas) e o arquivo dele.
+    pub fn proximo_da_fila(&self, ordens: &[u64]) -> Option<(String, String)> {
         self.videos
             .iter()
             .filter_map(|v| match v.estado {
-                Estado::NaFila { ordem, .. } => Some((ordem, v)),
+                Estado::NaFila { ordem, .. } if ordens.contains(&ordem) => Some((ordem, v)),
                 _ => None,
             })
             .filter(|(_, v)| v.caminho.is_some())
@@ -254,7 +254,11 @@ impl Repositorio {
         }
         let temporario = caminho.with_extension("json.tmp");
         let bytes = serde_json::to_vec_pretty(dataset).map_err(|e| format!("falha ao serializar o banco: {e}"))?;
-        std::fs::write(&temporario, bytes).map_err(|e| format!("falha ao gravar o banco: {e}"))?;
+        {
+            use std::io::Write;
+            let mut arquivo = std::fs::File::create(&temporario).map_err(|e| format!("falha ao gravar o banco: {e}"))?;
+            arquivo.write_all(&bytes).and_then(|_| arquivo.sync_all()).map_err(|e| format!("falha ao gravar o banco: {e}"))?;
+        }
         std::fs::rename(&temporario, &caminho).map_err(|e| format!("falha ao gravar o banco: {e}"))
     }
 
@@ -307,11 +311,13 @@ mod tests {
     fn fila_roda_primeiro_a_menor_ordem() {
         let na_fila = |id: &str, ordem: u64| Video { id: id.into(), estado: Estado::NaFila { sessao: 1, ordem }, ..video(Gabarito::default(), None) };
         let mut dataset = Dataset { videos: vec![na_fila("c", 7), video(Gabarito::default(), None), na_fila("a", 3), na_fila("b", 5)] };
-        assert_eq!(dataset.proximo_da_fila(), Some(("a".into(), "x.mp4".into())));
+        let todas = [3, 5, 7];
+        assert_eq!(dataset.proximo_da_fila(&todas), Some(("a".into(), "x.mp4".into())));
+        assert_eq!(dataset.proximo_da_fila(&[7]).map(|(id, _)| id).as_deref(), Some("c"));
         dataset.videos[2].estado = Estado::Concluido;
-        assert_eq!(dataset.proximo_da_fila().map(|(id, _)| id).as_deref(), Some("b"));
+        assert_eq!(dataset.proximo_da_fila(&todas).map(|(id, _)| id).as_deref(), Some("b"));
         dataset.videos.retain(|v| !matches!(v.estado, Estado::NaFila { .. }));
-        assert_eq!(dataset.proximo_da_fila(), None);
+        assert_eq!(dataset.proximo_da_fila(&todas), None);
     }
 
     #[test]

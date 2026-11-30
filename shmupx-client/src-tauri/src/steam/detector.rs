@@ -2,26 +2,11 @@ use std::collections::HashSet;
 
 use sysinfo::{ProcessesToUpdate, System};
 
-/// Jogo Steam detectado em execução.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DetectedGame {
-    pub app_id: u32,
-    pub name: String,
-    pub pid: u32,
-}
-
-/// Porta do domínio: quem sabe dizer qual jogo está ativo.
-/// A implementação concreta (varredura de processos casada com manifestos `.acf`) vem em
-/// TASKS.md 1.2–1.4; hoje só a varredura bruta de processos existe (abaixo).
-pub trait GameDetector: Send + Sync {
-    fn current_game(&self) -> Option<DetectedGame>;
-}
-
 const STEAM_PROCESS_NAMES: &[&str] = &["steam.exe", "steam"];
 
 /// Verifica se o cliente oficial da Steam está em execução no sistema do jogador.
 pub fn is_steam_running() -> bool {
-    let mut system = System::new_all();
+    let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
 
     system.processes().values().any(|process| {
@@ -99,12 +84,20 @@ fn pedir_para_fechar(pid: u32) {
 #[cfg(not(windows))]
 fn pedir_para_fechar(_pid: u32) {}
 
+fn prefixo_da_pasta(pasta: &std::path::Path) -> String {
+    let mut prefixo = pasta.to_string_lossy().to_lowercase();
+    if !prefixo.ends_with(['/', '\\']) {
+        prefixo.push(std::path::MAIN_SEPARATOR);
+    }
+    prefixo
+}
+
 /// Algum processo rodando de dentro da pasta do jogo (o jogo de verdade, quando quem abriu foi
 /// um launcher que já fechou).
 pub fn processo_na_pasta(pasta: &std::path::Path) -> Option<u32> {
-    let mut system = System::new_all();
+    let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
-    let pasta = pasta.to_string_lossy().to_lowercase();
+    let pasta = prefixo_da_pasta(pasta);
     system
         .processes()
         .iter()
@@ -114,9 +107,9 @@ pub fn processo_na_pasta(pasta: &std::path::Path) -> Option<u32> {
 
 /// Todos os processos rodando de dentro da pasta do jogo.
 pub fn processos_na_pasta(pasta: &std::path::Path) -> Vec<u32> {
-    let mut system = System::new_all();
+    let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
-    let pasta = pasta.to_string_lossy().to_lowercase();
+    let pasta = prefixo_da_pasta(pasta);
     system
         .processes()
         .iter()
@@ -127,7 +120,7 @@ pub fn processos_na_pasta(pasta: &std::path::Path) -> Vec<u32> {
 
 /// Processos com este nome de executável (ex.: `shmupx-engine.exe`, o ShmupX Emulator).
 pub fn processos_por_nome(nome: &str) -> Vec<u32> {
-    let mut system = System::new_all();
+    let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
     system
         .processes()
@@ -140,7 +133,7 @@ pub fn processos_por_nome(nome: &str) -> Vec<u32> {
 /// Snapshot dos PIDs ativos no sistema, usado como baseline para detectar o surgimento
 /// do processo do jogo após o disparo via `steam://run/<app_id>`.
 pub fn snapshot_pids() -> HashSet<u32> {
-    let mut system = System::new_all();
+    let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
     system.processes().keys().map(|pid| pid.as_u32()).collect()
 }
@@ -150,10 +143,10 @@ pub fn snapshot_pids() -> HashSet<u32> {
 /// TODO(TASKS.md 1.2–1.4): trocar por casamento exato via `appmanifest_*.acf` (installdir →
 /// app_id) para não confundir o jogo com qualquer outro processo iniciado no intervalo.
 pub fn find_new_process(baseline: &HashSet<u32>, pasta_do_jogo: Option<&std::path::Path>) -> Option<(u32, String)> {
-    let mut system = System::new_all();
+    let mut system = System::new();
     system.refresh_processes(ProcessesToUpdate::All, true);
 
-    let pasta = pasta_do_jogo.map(|p| p.to_string_lossy().to_lowercase());
+    let pasta = pasta_do_jogo.map(prefixo_da_pasta);
     system
         .processes()
         .iter()

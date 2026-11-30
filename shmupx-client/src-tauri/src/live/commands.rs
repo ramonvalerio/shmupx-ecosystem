@@ -106,6 +106,9 @@ pub async fn live_iniciar(
     // A cópia da live (para o destaque do top 3) fica na pasta das gravações.
     let pasta = crate::capture::destino::pasta_das_gravacoes(&app)?;
     let estado = live.inner().clone();
+    if !estado.reservar() {
+        return Err("Já existe uma live em andamento.".into());
+    }
     tauri::async_runtime::spawn(conduzir(app, estado, token, jogo_id, titulo, modo, publica, abrir, log, pasta));
     Ok(())
 }

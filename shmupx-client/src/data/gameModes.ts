@@ -62,6 +62,7 @@ export function setPendingRunMode(roomId: string, mode: GameMode) { pending.set(
 const lastRanked = new Map<string, GameMode>();
 let lastRankedVersion = 0;
 const lastRankedListeners = new Set<() => void>();
+const subscribeLastRankedListeners = (listener: () => void) => { lastRankedListeners.add(listener); return () => { lastRankedListeners.delete(listener); }; };
 export function setLastRankedMode(roomId: string, mode: GameMode) {
   if (lastRanked.get(roomId) === mode) return;
   lastRanked.set(roomId, mode);
@@ -69,7 +70,7 @@ export function setLastRankedMode(roomId: string, mode: GameMode) {
   lastRankedListeners.forEach((listener) => listener());
 }
 export function useLastRankedMode(roomId: string | null): GameMode | null {
-  useSyncExternalStore((listener) => { lastRankedListeners.add(listener); return () => lastRankedListeners.delete(listener); }, () => lastRankedVersion);
+  useSyncExternalStore(subscribeLastRankedListeners, () => lastRankedVersion);
   return roomId ? lastRanked.get(roomId) ?? null : null;
 }
 /**

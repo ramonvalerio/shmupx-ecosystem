@@ -6,6 +6,7 @@ import { IconAlert, IconClose } from "../../components/ui/Icons";
 import { formatDuration, formatScore, openInBrowser, type Expected, type ValidationVideo } from "../../lib/validation";
 import { PrimaryAction } from "./VideoActions";
 import VideoStatus from "./VideoStatus";
+import { errorMessage } from "../../lib/format";
 
 interface VideoPanelProps {
   video: ValidationVideo;
@@ -43,8 +44,8 @@ function Fact({ label, value, alert = false }: { label: string; value: ReactNode
 const toText = (value: number | null) => (value === null ? "" : String(value));
 
 /** `""` = não informado; número inteiro >= 0; qualquer outra coisa é inválida (`undefined`). */
-function parse(text: string): number | null | undefined {
-  const clean = text.replace(/[.\s]/g, "");
+function parse(text: string, thousands = false): number | null | undefined {
+  const clean = text.replace(thousands ? /[.\s]/g : /\s/g, "");
   if (clean === "") return null;
   const value = Number(clean);
   return Number.isInteger(value) && value >= 0 ? value : undefined;
@@ -58,6 +59,7 @@ export default function VideoPanel({ video, canRun, remaining, queue, onClose, o
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   // O gabarito também muda pela tabela: acompanha o que está gravado.
   useEffect(() => setScore(toText(video.gabarito.placar)), [video.gabarito.placar]);
@@ -74,7 +76,7 @@ export default function VideoPanel({ video, canRun, remaining, queue, onClose, o
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    const expected = { placar: parse(score), vidas: parse(lives), continues: parse(continues) };
+    const expected = { placar: parse(score, true), vidas: parse(lives), continues: parse(continues) };
     if (expected.placar === undefined || expected.vidas === undefined || expected.continues === undefined) {
       return setError("Use números inteiros a partir de 0, ou deixe em branco.");
     }
@@ -83,7 +85,7 @@ export default function VideoPanel({ video, canRun, remaining, queue, onClose, o
     try {
       await onSaveExpected({ placar: expected.placar, vidas: expected.vidas, continues: expected.continues });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
     } finally {
       setSaving(false);
     }
@@ -210,7 +212,17 @@ export default function VideoPanel({ video, canRun, remaining, queue, onClose, o
           <>
             <p className="flex-1 text-xs text-zinc-400">{video.origem.tipo === "youtube" ? "Remover e apagar o vídeo baixado?" : "Remover da lista? O arquivo original fica intacto."}</p>
             <Button variant="ghost" onClick={() => setConfirmRemove(false)}>Não</Button>
-            <Button variant="danger" onClick={() => void onRemove()}>Remover</Button>
+            <Button
+              variant="danger"
+              loading={removing}
+              disabled={video.estado.fase === "analisando"}
+              onClick={() => {
+                setRemoving(true);
+                void onRemove().finally(() => setRemoving(false));
+              }}
+            >
+              Remover
+            </Button>
           </>
         ) : (
           <>
