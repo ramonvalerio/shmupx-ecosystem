@@ -17,10 +17,16 @@ export interface LocalRankingEntry {
   sobrevivencia_ms?: number | null;
   estagio?: number | null;
   modo: string | null;
-  /** Quando a run foi aceita (ms). */
+  /** Quando a partida terminou (ms). */
   quando: number;
   /** Ficou no ranking online (era o recorde do jogador quando foi enviada). */
   online: boolean;
+  /** Ainda não chegou ao servidor (jogada offline ou envio com falha): vai quando ele responder. */
+  pendente?: boolean;
+  /** Jogada com o servidor fora do ar (a ficha é cobrada quando sincroniza). */
+  offline?: boolean;
+  /** Último motivo de recusa do servidor ao sincronizar (ex.: sem fichas). */
+  erro_sincronizacao?: string | null;
 }
 
 /**

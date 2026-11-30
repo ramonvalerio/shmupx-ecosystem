@@ -102,7 +102,8 @@ interface RankRecord {
   verified?: boolean;
   runStatus?: SessionRun["status"];
   /** Run do ranking local: ficou também no ranking online (o recorde) ou só aqui. */
-  localStatus?: "online" | "local";
+  /** `pending`: ainda não chegou ao servidor (offline ou envio com falha); vai sozinha quando ele responder. */
+  localStatus?: "online" | "local" | "pending";
   /** Vídeo do YouTube: live no ar agora (presença na sala) ou o vídeo da run (quando o backend expuser). */
   video?: { id: string; live: boolean };
   run?: SessionRun;
@@ -264,7 +265,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
     survivalMs: entry.sobrevivencia_ms,
     oneCC: entry.modo === "1cc" || (entry.zerou && entry.continues === 0),
     stage: entry.estagio,
-    localStatus: (entry.online ? "online" : "local") as RankRecord["localStatus"],
+    localStatus: (entry.pendente ? "pending" : entry.online ? "online" : "local") as RankRecord["localStatus"],
   }))], [localRuns, localRanking, uid, playerName, myLiveId, t]);
 
   const records = scope === "online" ? onlineRecords : localRecords;
@@ -309,6 +310,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
 
   function statusOf(record: RankRecord): { label: string; tone: string } {
     if (record.runStatus) return { label: t(RUN_LABELS[record.runStatus]), tone: record.runStatus };
+    if (record.localStatus === "pending") return { label: t("Aguardando o servidor"), tone: "review" };
     if (record.localStatus) return record.localStatus === "online" ? { label: t("No ranking online"), tone: "verified" } : { label: t("Só no ranking local"), tone: "review" };
     return record.verified ? { label: t("Verificado"), tone: "verified" } : { label: t("Em revisão"), tone: "review" };
   }

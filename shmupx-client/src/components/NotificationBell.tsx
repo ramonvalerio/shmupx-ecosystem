@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import type { NotificationSummary } from "../data/useNotifications";
+import { useNetplayInvites } from "../data/netplay";
 
 interface NotificationBellProps {
   items: NotificationSummary[];
@@ -23,6 +24,8 @@ export function formatDate(iso: string, locale: string): string {
  */
 export default function NotificationBell({ items, unread, error, onOpen, onSeen }: NotificationBellProps) {
   const { t, locale } = useI18n();
+  // Convites de dupla pendentes entram no sininho (Aceitar/Recusar) e na contagem.
+  const netplay = useNetplayInvites();
   const [open, setOpen] = useState(false);
   // O que o jogador está vendo agora: não some da tela no meio da leitura ao virar "lida".
   const [shown, setShown] = useState<NotificationSummary[]>([]);
@@ -60,7 +63,9 @@ export default function NotificationBell({ items, unread, error, onOpen, onSeen 
     onOpen(id);
   }
 
-  const label = unread > 0 ? t("Notificações ({count} não lidas)", { count: unread }) : t("Notificações");
+  const hasDuo = netplay.invites.length > 0 || netplay.outgoing !== null;
+  const pending = unread + netplay.invites.length + (netplay.outgoing ? 1 : 0);
+  const label = pending > 0 ? t("Notificações ({count} não lidas)", { count: pending }) : t("Notificações");
 
   return (
     <div className="notification-anchor" ref={anchorRef}>
@@ -69,7 +74,7 @@ export default function NotificationBell({ items, unread, error, onOpen, onSeen 
           <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
           <path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" />
         </svg>
-        {unread > 0 && <span className="notification-count">{unread > 9 ? "9+" : unread}</span>}
+        {pending > 0 && <span className="notification-count">{pending > 9 ? "9+" : pending}</span>}
       </button>
       {open && (
         <div id="notification-panel" className="notification-panel" role="dialog" aria-label={t("Notificações")} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setOpen(false); } }}>
@@ -77,11 +82,40 @@ export default function NotificationBell({ items, unread, error, onOpen, onSeen 
             <strong>{t("Notificações")}</strong>
             <button type="button" onClick={() => openHistory(null)}>{t("Ver histórico")}</button>
           </div>
-          {error && shown.length === 0 ? (
+          {netplay.outgoing && (
+            <ul className="notification-list netplay-bell-invites">
+              <li className="netplay-bell-invite">
+                <span className="notification-text">
+                  <strong>{t("Convite enviado para {name}", { name: netplay.outgoing.partner })}</strong>
+                  <span>{t("Esperando {name} aceitar para jogar {game} em dupla.", { name: netplay.outgoing.partner, game: netplay.outgoing.title })}</span>
+                </span>
+                <span className="netplay-bell-actions">
+                  <button type="button" className="netplay-chat-decline" onClick={netplay.cancelOutgoing}>{t("Cancelar convite")}</button>
+                </span>
+              </li>
+            </ul>
+          )}
+          {netplay.invites.length > 0 && (
+            <ul className="notification-list netplay-bell-invites">
+              {netplay.invites.map((session) => (
+                <li key={session.id} className="netplay-bell-invite">
+                  <span className="notification-text">
+                    <strong>{t("{name} convidou você para jogar {game} em dupla", { name: session.hostName, game: session.title })}</strong>
+                    <span>{netplay.busy ? t("Você está em outra partida. O convite continua aqui até você terminar.") : t("Treino online: não vale ranking nem gasta ficha. Você é o jogador 2.")}</span>
+                  </span>
+                  <span className="netplay-bell-actions">
+                    <button type="button" className="netplay-chat-decline" onClick={() => netplay.decline(session)}>{t("Recusar")}</button>
+                    <button type="button" className="netplay-chat-accept" disabled={netplay.busy} title={netplay.busy ? t("Termine a partida atual para aceitar") : undefined} onClick={() => netplay.accept(session)}>{t("Aceitar e jogar")}</button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {error && shown.length === 0 && !hasDuo ? (
             <p className="muted notification-empty">{t("Não foi possível carregar as notificações agora.")}</p>
-          ) : shown.length === 0 ? (
+          ) : shown.length === 0 && !hasDuo ? (
             <p className="muted notification-empty">{t("Nenhuma notificação nova.")}</p>
-          ) : (
+          ) : shown.length === 0 ? null : (
             <ul className="notification-list">
               {shown.map((item) => (
                 <li key={item.id}>

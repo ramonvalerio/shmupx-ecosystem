@@ -10,7 +10,10 @@ export interface SessionRun {
   /** Placar enviado ao servidor. */
   score?: number;
   message?: string;
-  status: "recording" | "analyzing" | "submitted" | "expired" | "failed";
+  /** `saved_local`: placar guardado no ranking local, esperando o servidor (offline ou envio com falha). */
+  status: "recording" | "analyzing" | "submitted" | "saved_local" | "expired" | "failed";
+  /** Começou com o servidor fora do ar: vale e vai para o ranking online quando ele voltar. */
+  offline?: boolean;
   /** Posição da run no ranking do jogo (quando é o melhor placar do jogador). */
   position?: number;
   /** Pódio (top 3 do Hi-Score) do jogo logo depois desta run: a sala reordena se mudou. */
@@ -53,7 +56,7 @@ export interface RunAnalysisEvent {
   jogo_id: string;
   pid: number;
   run_id?: string | null;
-  status: "analyzing" | "submitted" | "failed" | "discarded";
+  status: "analyzing" | "submitted" | "saved_local" | "failed" | "discarded";
   message?: string | null;
   score?: number | null;
   position?: number | null;
@@ -90,18 +93,34 @@ export function mergePendingRuns(runs: SessionRun[], pending: PendingRun[]): Ses
 }
 
 export function applyRunAnalysis(runs: SessionRun[], event: RunAnalysisEvent, now: number): SessionRun[] {
-  if (!["analyzing", "submitted", "failed", "discarded"].includes(event.status)) return runs;
+  if (!["analyzing", "submitted", "saved_local", "failed", "discarded"].includes(event.status)) return runs;
   const runId = event.run_id ?? undefined;
   if (event.status === "discarded") return runId ? runs.filter((run) => run.runId !== runId) : runs;
   return runs.map((run) => {
     // "Analisar de novo" acha a run pelo id do servidor (pode estar "Não enviada").
     const sameRun = runId !== undefined && run.runId === runId;
     const samePid = run.nativePid !== undefined && run.nativePid === event.pid && run.gameId === event.jogo_id &&
-      run.status !== "submitted" && run.status !== "failed";
+      run.status !== "submitted" && run.status !== "saved_local" && run.status !== "failed";
     if (!sameRun && !samePid) return run;
     return { ...run, runId: runId ?? run.runId, status: event.status as SessionRun["status"], endedAt: run.endedAt ?? now,
       message: event.message ?? undefined, score: event.score ?? run.score,
       position: event.position ?? run.position, podium: event.podium ?? run.podium, online: event.online ?? run.online };
+  });
+}
+
+/** Run pendente que chegou ao servidor depois (Rust `capture::sincronizar`, evento `run://sincronizada`). */
+export interface RunSyncedEvent {
+  jogo_id: string;
+  run_id: string;
+  score: number;
+  online: boolean;
+  position?: number | null;
+  offline: boolean;
+}
+
+export function applyRunSynced(runs: SessionRun[], event: RunSyncedEvent): SessionRun[] {
+  return runs.map((run) => run.runId !== event.run_id ? run : {
+    ...run, status: "submitted", online: event.online, position: event.position ?? run.position, message: undefined,
   });
 }
 

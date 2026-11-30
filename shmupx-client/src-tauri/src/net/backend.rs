@@ -88,16 +88,88 @@ pub async fn iniciar_run(
     modo: Option<&str>,
     live_broadcast_id: Option<&str>,
     evento_id: Option<&str>,
-) -> Result<IniciarRunResponse, String> {
-    let response = client()?
+) -> Result<IniciarRunResponse, FalhaServidor> {
+    let response = client()
+        .map_err(FalhaServidor::Indisponivel)?
         .post(format!("{BACKEND_BASE_URL}/api/runs/start"))
         .bearer_auth(token)
         .json(&IniciarRunPayload { jogo_id, modo, live_broadcast_id, evento_id })
         .send()
         .await
-        .map_err(|e| format!("falha de rede ao iniciar a run no backend: {e}"))?;
+        .map_err(|e| FalhaServidor::Indisponivel(format!("falha de rede ao iniciar a run no backend: {e}")))?;
+    responder_ou_falha(response).await
+}
 
-    responder_ou_erro(response).await
+/// Por que uma chamada ao servidor falhou.
+#[derive(Debug, Clone)]
+pub enum FalhaServidor {
+    /// Sem rede ou servidor fora do ar (falha de conexão, tempo esgotado, HTTP 5xx, 408 ou 429): vale
+    /// tentar de novo mais tarde. No início da run, a partida pela memória vale offline.
+    Indisponivel(String),
+    /// O servidor respondeu e recusou (sem fichas, conta bloqueada, versão antiga, dados inválidos).
+    Recusado(String),
+}
+
+impl std::fmt::Display for FalhaServidor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FalhaServidor::Indisponivel(m) | FalhaServidor::Recusado(m) => f.write_str(m),
+        }
+    }
+}
+
+/// O status HTTP indica servidor indisponível (e não uma recusa do pedido).
+pub fn servidor_indisponivel(status: reqwest::StatusCode) -> bool {
+    status.is_server_error() || status == reqwest::StatusCode::REQUEST_TIMEOUT || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+}
+
+async fn responder_ou_falha<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T, FalhaServidor> {
+    let status = response.status();
+    if !status.is_success() {
+        let corpo = response.text().await.unwrap_or_default();
+        let detalhe = format!("backend respondeu HTTP {status}: {corpo}");
+        return Err(if servidor_indisponivel(status) { FalhaServidor::Indisponivel(detalhe) } else { FalhaServidor::Recusado(detalhe) });
+    }
+    response.json::<T>().await.map_err(|e| FalhaServidor::Recusado(format!("resposta do backend em formato inesperado: {e}")))
+}
+
+/// Uma run do ranking local que ainda não chegou ao servidor (`POST /api/runs/sync`).
+#[derive(Debug, Serialize)]
+pub struct SincronizarRunPayload<'a> {
+    pub id_local: &'a str,
+    pub offline: bool,
+    pub jogo_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modo: Option<&'a str>,
+    pub jogada_em_ms: i64,
+    pub score_bruto: i64,
+    pub vidas_perdidas: i32,
+    pub continues_usados: i32,
+    pub zerou: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rota: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bombas_usadas: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nave: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sobrevivencia_ms: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estagio: Option<i32>,
+}
+
+/// `POST /api/runs/sync`: registra a run local no servidor (offline: debita a ficha agora). Reenviar
+/// a mesma run é idempotente no backend (não cobra de novo).
+pub async fn sincronizar_run(token: &str, payload: &SincronizarRunPayload<'_>) -> Result<SubmeterRunResponse, FalhaServidor> {
+    let response = client()
+        .map_err(FalhaServidor::Indisponivel)?
+        .post(format!("{BACKEND_BASE_URL}/api/runs/sync"))
+        .bearer_auth(token)
+        .json(payload)
+        .send()
+        .await
+        .map_err(|e| FalhaServidor::Indisponivel(format!("falha de rede ao sincronizar a run: {e}")))?;
+    responder_ou_falha(response).await
 }
 
 #[derive(Debug, Serialize)]

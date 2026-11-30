@@ -10,6 +10,7 @@ export const RUN_LABELS: Record<SessionRun["status"], string> = {
   analyzing: "Analisando",
   failed: "Não enviada",
   submitted: "Enviada",
+  saved_local: "Aguardando o servidor",
   expired: "Tempo encerrado",
 };
 

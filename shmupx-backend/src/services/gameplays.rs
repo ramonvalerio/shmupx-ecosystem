@@ -157,13 +157,7 @@ async fn iniciar_na_transacao(
         return Err(AppError::bad_request("Ranked no MiSTer não está liberado para este jogo: jogue em Training"));
     }
     // Jogo com modos no catálogo só aceita partidas desses modos.
-    let modos_do_jogo = ler_lista_de_textos(&jogo, "modes");
-    if let Some(modo) = &detalhes.modo {
-        let categoria = MODOS_DE_PARTIDA.iter().find(|(m, _)| m == modo).map(|(_, c)| *c).unwrap_or_default();
-        if !modos_do_jogo.is_empty() && !modos_do_jogo.iter().any(|m| m == categoria) {
-            return Err(AppError::bad_request(format!("este jogo não tem o modo {categoria}")));
-        }
-    }
+    exigir_modo_do_jogo(&jogo, detalhes.modo.as_deref())?;
     let mut max_duracao = ler_inteiro(&jogo, "maxDurationSeconds").unwrap_or(DURACAO_PADRAO_SEGUNDOS).clamp(1, 7200);
     // Caravan: o jogo fecha no tempo do Caravan do Lab; a ficha cobre esse tempo com folga para
     // fechar o jogo e enviar o resultado.
@@ -351,25 +345,7 @@ pub async fn submeter(
     game_id: &str,
     resultado: Resultado,
 ) -> Result<RunSubmetida, AppError> {
-    if resultado.score_bruto < 0
-        || resultado.vidas_perdidas.is_some_and(|v| v < 0)
-        || resultado.continues_usados.is_some_and(|c| c < 0)
-        || resultado.bombas_usadas.is_some_and(|b| !(0..=9999).contains(&b))
-    {
-        return Err(AppError::bad_request("score_bruto, vidas_perdidas, continues_usados e bombas_usadas não podem ser negativos"));
-    }
-    if resultado.rota.as_deref().is_some_and(|r| r.is_empty() || r.len() > 24 || !r.bytes().all(|b| b.is_ascii_uppercase())) {
-        return Err(AppError::bad_request("rota deve ter só letras maiúsculas (ex.: ABDHLQV)"));
-    }
-    if resultado.nave.as_deref().is_some_and(|n| n.trim().is_empty() || n.chars().count() > 40 || n.chars().any(char::is_control)) {
-        return Err(AppError::bad_request("nave inválida (1 a 40 caracteres, sem controle)"));
-    }
-    if resultado.sobrevivencia_ms.is_some_and(|ms| !(0..=MAX_SOBREVIVENCIA_MS).contains(&ms)) {
-        return Err(AppError::bad_request("sobrevivencia_ms deve ficar entre 0 e 3.600.000 (1 hora)"));
-    }
-    if resultado.estagio.is_some_and(|e| !(1..=99).contains(&e)) {
-        return Err(AppError::bad_request("estagio deve ficar entre 1 e 99"));
-    }
+    validar_resultado(&resultado)?;
     if !id_valido(run_id) {
         return Err(AppError::bad_request("run_id inválido"));
     }
@@ -431,6 +407,43 @@ async fn submeter_na_transacao(
         _ => return Err(AppError::conflict("esta run já foi encerrada")),
     }
 
+    let campos_resultado = campos_do_resultado(resultado, agora);
+    let escrita = atualizar(
+        fs,
+        &caminho,
+        campos(&[("status", texto("needs_review")), ("updatedAt", data(agora)), ("result", mapa(campos_resultado))]),
+        Some(&["status", "updatedAt", "result"]),
+    );
+    fs.confirmar(tx, vec![escrita]).await?;
+    Ok(Saida::Gravado(submetida))
+}
+
+/// Limites do resultado enviado pelo Client (o mesmo para a run normal e a sincronizada).
+pub(crate) fn validar_resultado(resultado: &Resultado) -> Result<(), AppError> {
+    if resultado.score_bruto < 0
+        || resultado.vidas_perdidas.is_some_and(|v| v < 0)
+        || resultado.continues_usados.is_some_and(|c| c < 0)
+        || resultado.bombas_usadas.is_some_and(|b| !(0..=9999).contains(&b))
+    {
+        return Err(AppError::bad_request("score_bruto, vidas_perdidas, continues_usados e bombas_usadas não podem ser negativos"));
+    }
+    if resultado.rota.as_deref().is_some_and(|r| r.is_empty() || r.len() > 24 || !r.bytes().all(|b| b.is_ascii_uppercase())) {
+        return Err(AppError::bad_request("rota deve ter só letras maiúsculas (ex.: ABDHLQV)"));
+    }
+    if resultado.nave.as_deref().is_some_and(|n| n.trim().is_empty() || n.chars().count() > 40 || n.chars().any(char::is_control)) {
+        return Err(AppError::bad_request("nave inválida (1 a 40 caracteres, sem controle)"));
+    }
+    if resultado.sobrevivencia_ms.is_some_and(|ms| !(0..=MAX_SOBREVIVENCIA_MS).contains(&ms)) {
+        return Err(AppError::bad_request("sobrevivencia_ms deve ficar entre 0 e 3.600.000 (1 hora)"));
+    }
+    if resultado.estagio.is_some_and(|e| !(1..=99).contains(&e)) {
+        return Err(AppError::bad_request("estagio deve ficar entre 1 e 99"));
+    }
+    Ok(())
+}
+
+/// O mapa `result` de uma gameplay.
+pub(crate) fn campos_do_resultado(resultado: &Resultado, agora: DateTime<Utc>) -> Campos {
     let mut campos_resultado = campos(&[("score", inteiro(resultado.score_bruto)), ("submittedAt", data(agora))]);
     if let Some(vidas) = resultado.vidas_perdidas {
         campos_resultado.insert("livesLost".into(), inteiro(vidas.into()));
@@ -456,17 +469,23 @@ async fn submeter_na_transacao(
     if let Some(estagio) = resultado.estagio {
         campos_resultado.insert("stageReached".into(), inteiro(estagio.into()));
     }
-    let escrita = atualizar(
-        fs,
-        &caminho,
-        campos(&[("status", texto("needs_review")), ("updatedAt", data(agora)), ("result", mapa(campos_resultado))]),
-        Some(&["status", "updatedAt", "result"]),
-    );
-    fs.confirmar(tx, vec![escrita]).await?;
-    Ok(Saida::Gravado(submetida))
+    campos_resultado
 }
 
-fn ler_resultado(campos: &Campos) -> Option<Resultado> {
+/// O modo escolhido existe e o jogo (catálogo do Lab) tem esse modo.
+pub(crate) fn exigir_modo_do_jogo(jogo: &Campos, modo: Option<&str>) -> Result<(), AppError> {
+    let Some(modo) = modo else { return Ok(()) };
+    let Some(categoria) = MODOS_DE_PARTIDA.iter().find(|(m, _)| *m == modo).map(|(_, c)| *c) else {
+        return Err(AppError::bad_request("modo inválido: use highscore, 1cc, caravan-sprint ou caravan-classic"));
+    };
+    let modos_do_jogo = ler_lista_de_textos(jogo, "modes");
+    if !modos_do_jogo.is_empty() && !modos_do_jogo.iter().any(|m| m == categoria) {
+        return Err(AppError::bad_request(format!("este jogo não tem o modo {categoria}")));
+    }
+    Ok(())
+}
+
+pub(crate) fn ler_resultado(campos: &Campos) -> Option<Resultado> {
     Some(Resultado {
         score_bruto: ler_inteiro(campos, "score")?,
         vidas_perdidas: ler_inteiro(campos, "livesLost").and_then(|v| v.try_into().ok()),
@@ -480,7 +499,7 @@ fn ler_resultado(campos: &Campos) -> Option<Resultado> {
     })
 }
 
-fn campos(pares: &[(&str, Value)]) -> Campos {
+pub(crate) fn campos(pares: &[(&str, Value)]) -> Campos {
     pares.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
 }
 
@@ -490,7 +509,7 @@ pub(crate) fn criar(fs: &Firestore, caminho: &str, campos: Campos) -> Value {
 }
 
 /// Sem máscara, substitui o documento inteiro; com máscara, altera só os campos listados.
-fn atualizar(fs: &Firestore, caminho: &str, campos: Campos, mascara: Option<&[&str]>) -> Value {
+pub(crate) fn atualizar(fs: &Firestore, caminho: &str, campos: Campos, mascara: Option<&[&str]>) -> Value {
     let mut escrita = json!({ "update": { "name": fs.nome(caminho), "fields": campos } });
     if let Some(mascara) = mascara {
         escrita["updateMask"] = json!({ "fieldPaths": mascara });

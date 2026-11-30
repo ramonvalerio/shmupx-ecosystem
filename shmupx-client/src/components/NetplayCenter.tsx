@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { doc, onSnapshot } from "firebase/firestore";
 import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "../i18n";
 import { db } from "../auth/firebase";
 import type { GameRoom } from "../types/room";
 import { useEmulatorLibrary } from "../data/emulatorLibrary";
-import { avatarOf, usePublicProfiles } from "../data/publicProfile";
 import {
-  createInvite, finishSession, INVITE_TTL_MS, launchNetplay, prepareSide, READY_TTL_MS, setNetplayPartner, updateSession, watchSessions,
+  CHAT_SLOT_EVENT, createInvite, finishSession, launchNetplay, prepareSide, publishNetplayInvites, READY_TTL_MS, setNetplayPartner, updateSession, watchSessions,
   type NetplayEngineEvent, type NetplaySession, type NetplaySide,
 } from "../data/netplay";
 import { useDialogFocus } from "./useDialogFocus";
@@ -144,9 +144,17 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
     if (text) setNotice(text);
   }
 
-  // Relógio para os prazos do convite: só com uma dupla em andamento ou um convite recebido (sem
-  // nada disso, a tela não é redesenhada a cada segundo).
-  const clockNeeded = flow !== null || incoming.length > 0;
+  // A sala com o chat foi montada (RoomView avisa): os cartões de convite podem entrar nela agora.
+  const [, setSlotTick] = useState(0);
+  useEffect(() => {
+    const onSlot = () => setSlotTick((n) => n + 1);
+    window.addEventListener(CHAT_SLOT_EVENT, onSlot);
+    return () => window.removeEventListener(CHAT_SLOT_EVENT, onSlot);
+  }, []);
+
+  // Relógio para o prazo de abrir o motor: só com uma dupla em andamento (sem isso, a tela não é
+  // redesenhada a cada segundo).
+  const clockNeeded = flow !== null;
   useEffect(() => {
     if (!clockNeeded) return;
     setNow(Date.now());
@@ -159,16 +167,6 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
     if (!me.uid) return;
     return watchSessions(me.uid, (sessions) => setIncoming(sessions.filter((s) => s.guestUid === me.uid && s.status === "invited")));
   }, [me.uid]);
-
-  // Ocupado em outra dupla: recusa sozinho os convites novos.
-  useEffect(() => {
-    if (!flowRef.current) return;
-    for (const session of incoming)
-      if (session.id !== flowRef.current.sessionId && !handled.current.has(session.id)) {
-        handled.current.add(session.id);
-        void finishSession(session.id, "declined", "busy");
-      }
-  }, [incoming]);
 
   // A sessão da dupla em andamento: respostas do parceiro e a vez de abrir o motor.
   const sessionId = flow?.sessionId ?? null;
@@ -198,19 +196,24 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
     }, (error) => console.warn("dupla: falha ao ouvir a sessão:", error));
   }, [sessionId]);
 
-  // Prazos: convite sem resposta e anfitrião que não abriu o motor.
+  // Prazo: anfitrião que não abriu o motor depois de aceito. (O convite em si não expira.)
   useEffect(() => {
     const current = flowRef.current;
     if (!current) return;
-    if (current.role === "host" && current.phase === "waiting" && now - current.createdAt > INVITE_TTL_MS) end("expired", "canceled");
     if (current.role === "guest" && current.phase === "preparing" && now - current.createdAt > READY_TTL_MS) end("ready_timeout", "failed");
   }, [now]);
 
-  // Clique direito › Convidar para jogar.
+  // Clique direito › Convidar para jogar. Um convite novo substitui o que ainda estiver esperando resposta.
   useEffect(() => {
     const onInvite = (event: Event) => {
       const { guest, room } = (event as CustomEvent<{ guest: { uid: string; name: string }; room: GameRoom }>).detail;
-      if (flowRef.current || !me.uid) return;
+      if (!me.uid) return;
+      const current = flowRef.current;
+      if (current && current.phase !== "waiting") return;
+      if (current) {
+        setFlow(null);
+        void finishSession(current.sessionId, "canceled", "replaced");
+      }
       void (async () => {
         try {
           const id = await createInvite(me, guest, room);
@@ -288,6 +291,8 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
   }
 
   async function accept(session: NetplaySession) {
+    // Jogando (ou em outra dupla): o convite fica pendente até este Client ficar livre.
+    if (flowRef.current) return;
     handled.current.add(session.id);
     const room = roomsRef.current.find((r) => r.id === session.gameId);
     if (!room || !ownsRef.current(room)) {
@@ -316,65 +321,79 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
     end("canceled", "canceled");
   }
 
-  const invite = !flow ? incoming.find((s) => !handled.current.has(s.id) && now - s.createdAt < INVITE_TTL_MS) ?? null : null;
+  const pending = incoming.filter((s) => !handled.current.has(s.id));
+  const busy = flow !== null;
+
+  // Os convites pendentes também vão para o sininho (Aceitar/Recusar). As funções lidas são sempre as
+  // desta renderização, pelo ref, para o sininho não guardar uma versão velha.
+  const actionsRef = useRef({ accept, decline, cancel });
+  actionsRef.current = { accept, decline, cancel };
+  const outgoing = flow && flow.role === "host" && flow.phase === "waiting" ? { partner: flow.partner, title: flow.room.title } : null;
+  useEffect(() => {
+    publishNetplayInvites({
+      invites: pending,
+      outgoing,
+      busy,
+      accept: (session) => actionsRef.current.accept(session),
+      decline: (session) => actionsRef.current.decline(session),
+      cancelOutgoing: () => actionsRef.current.cancel(),
+    });
+  });
+  useEffect(() => () => publishNetplayInvites({ invites: [], outgoing: null, busy: false, accept: () => {}, decline: () => {}, cancelOutgoing: () => {} }), []);
 
   return <>
-    {invite && <InviteDialog session={invite} onAccept={() => void accept(invite)} onDecline={() => decline(invite)} />}
-    {flow && flow.role === "host" && flow.phase === "waiting" && <WaitingDialog flow={flow} secondsLeft={Math.max(0, Math.ceil((INVITE_TTL_MS - (now - flow.createdAt)) / 1000))} onCancel={cancel} />}
+    {pending.map((session) => <InviteCard key={session.id} session={session} busy={busy} onAccept={() => void accept(session)} onDecline={() => decline(session)} />)}
+    {flow && flow.role === "host" && flow.phase === "waiting" && <WaitingCard flow={flow} onCancel={cancel} />}
     {flow && flow.phase !== "waiting" && <NetplayStatus flow={flow} />}
     {notice && <NoticeDialog notice={notice} onClose={() => setNotice(null)} />}
   </>;
 }
 
 /**
- * Convite recebido: avatar de quem convidou, "<nome> convidou você para jogar" grande em ciano, o
- * jogo e os dois botões largos. A barrinha embaixo do jogo esvazia até o convite expirar.
+ * Cartão do convite no chat da sala. Não bloqueia a tela: o jogador continua usando o Client enquanto
+ * o convite não é respondido. Fora da sala não há chat, então o convite fica só no sininho.
  */
-function InviteDialog({ session, onAccept, onDecline }: { session: NetplaySession; onAccept: () => void; onDecline: () => void }) {
-  const { t } = useI18n();
-  const ref = useDialogFocus(true, onDecline);
-  const profiles = usePublicProfiles([session.hostUid]);
-  // Medido uma vez por convite (o NetplayCenter re-renderiza todo segundo e a barrinha pularia).
-  const elapsed = useMemo(() => Math.min(INVITE_TTL_MS, Math.max(0, Date.now() - session.createdAt)), [session.id]);
-  return (
-    <div className="controller-dialog-backdrop">
-      <div ref={ref} role="alertdialog" aria-modal="true" aria-labelledby="netplay-invite-title" aria-describedby="netplay-invite-text" tabIndex={-1} className="netplay-invite">
-        <header className="netplay-invite-head">
-          <img className="netplay-invite-avatar" src={avatarOf(profiles, session.hostUid)} alt="" />
-          <h2 id="netplay-invite-title">{t("{name} convidou você para jogar", { name: session.hostName })}</h2>
-        </header>
-        <div className="netplay-invite-body">
-          <p className="netplay-invite-game">{t("{game} em dupla", { game: session.title })}</p>
-          <p id="netplay-invite-text" className="netplay-invite-text">{t("Treino online: não vale ranking nem gasta ficha. Você é o jogador 2.")}</p>
-          <span className="netplay-invite-timer" aria-hidden="true"><i style={{ animationDuration: `${INVITE_TTL_MS}ms`, animationDelay: `-${elapsed}ms` }} /></span>
-        </div>
-        <footer className="netplay-invite-actions">
-          <button type="button" className="netplay-invite-decline" onClick={onDecline}>{t("Recusar")}</button>
-          <button type="button" className="netplay-invite-accept" onClick={onAccept}>{t("Aceitar e jogar")}</button>
-        </footer>
+function ChatCard({ id, title, children, actions }: { id: string; title: string; children: ReactNode; actions: ReactNode }) {
+  const slot = typeof document !== "undefined" ? document.getElementById("netplay-chat-slot") : null;
+  if (!slot) return null;
+  return createPortal(
+    <section className="netplay-chat-card" role="status" aria-labelledby={id}>
+      <div className="netplay-chat-card-text">
+        <h3 id={id}>{title}</h3>
+        {children}
       </div>
-    </div>
+      <div className="netplay-chat-card-actions">{actions}</div>
+    </section>,
+    slot,
   );
 }
 
-function WaitingDialog({ flow, secondsLeft, onCancel }: { flow: Flow; secondsLeft: number; onCancel: () => void }) {
+/** Convite recebido: aceitar ou recusar no chat. Espera até ser respondido; com o jogo aberto, só fica pendente. */
+function InviteCard({ session, busy, onAccept, onDecline }: { session: NetplaySession; busy: boolean; onAccept: () => void; onDecline: () => void }) {
   const { t } = useI18n();
-  const ref = useDialogFocus(true, onCancel);
   return (
-    <div className="controller-dialog-backdrop">
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby="netplay-wait-title" tabIndex={-1} className="controller-dialog close-room-dialog netplay-dialog">
-        <header>
-          <div>
-            <h2 id="netplay-wait-title">{t("Convite enviado para {name}", { name: flow.partner })}</h2>
-            <p>{t("Esperando {name} aceitar para jogar {game} em dupla ({seconds} s).", { name: flow.partner, game: flow.room.title, seconds: String(secondsLeft) })}</p>
-          </div>
-        </header>
-        <footer>
-          <span />
-          <button type="button" className="secondary-action" onClick={onCancel}>{t("Cancelar convite")}</button>
-        </footer>
-      </div>
-    </div>
+    <ChatCard
+      id={`netplay-invite-${session.id}`}
+      title={t("{name} convidou você para jogar {game} em dupla", { name: session.hostName, game: session.title })}
+      actions={<>
+        <button type="button" className="netplay-chat-decline" onClick={onDecline}>{t("Recusar")}</button>
+        <button type="button" className="netplay-chat-accept" onClick={onAccept} disabled={busy} title={busy ? t("Termine a partida atual para aceitar") : undefined}>{t("Aceitar e jogar")}</button>
+      </>}>
+      <p>{busy ? t("Você está em outra partida. O convite continua aqui até você terminar.") : t("Treino online: não vale ranking nem gasta ficha. Você é o jogador 2.")}</p>
+    </ChatCard>
+  );
+}
+
+/** Convite enviado: espera a resposta e pode ser cancelado, sem travar o Client. */
+function WaitingCard({ flow, onCancel }: { flow: Flow; onCancel: () => void }) {
+  const { t } = useI18n();
+  return (
+    <ChatCard
+      id="netplay-wait-title"
+      title={t("Convite enviado para {name}", { name: flow.partner })}
+      actions={<button type="button" className="netplay-chat-decline" onClick={onCancel}>{t("Cancelar convite")}</button>}>
+      <p>{t("Esperando {name} aceitar para jogar {game} em dupla.", { name: flow.partner, game: flow.room.title })}</p>
+    </ChatCard>
   );
 }
 

@@ -40,7 +40,15 @@
         "installerHooks": "windows/hooks.nsh",
         "installerIcon": "icons/icon.ico",
         "headerImage": "installer/header.bmp",
-        "sidebarImage": "installer/sidebar.bmp"
+        "sidebarImage": "installer/sidebar.bmp",
+        "languages": [
+          "English",
+          "PortugueseBR"
+        ],
+        "customLanguageFiles": {
+          "English": "windows/English.nsh",
+          "PortugueseBR": "windows/PortugueseBR.nsh"
+        }
       }
     },
     "android": {

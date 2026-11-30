@@ -29,7 +29,7 @@ import { isSupported } from "../data/validation";
 import RankedPanel, { useRankedLive } from "./RankedPanel";
 import EventsCarousel from "./EventsCarousel";
 import { avatarOf, usePublicProfiles } from "../data/publicProfile";
-import { netplayCertified } from "../data/netplay";
+import { CHAT_SLOT_EVENT, netplayCertified } from "../data/netplay";
 import { inviteToPlay } from "./NetplayCenter";
 import PlayerContextMenu from "./PlayerContextMenu";
 
@@ -122,10 +122,14 @@ export function GameArt({ room, className = "", decorative = false, children }: 
 /** Aviso do andamento/desfecho da última run do jogo. */
 function RunOutcome({ run, onOpenRanking }: { run: SessionRun; onOpenRanking: () => void }) {
   const { t } = useI18n();
-  if (run.status === "recording") return null;
+  // Partida que começou com o servidor fora do ar: vale mesmo assim.
+  if (run.status === "recording") return run.offline
+    ? <p className="room-banner" role="status">{t("O servidor do ShmupX não respondeu, mas esta partida vale: o placar fica salvo no seu PC e vai para o ranking online assim que o servidor voltar.")}</p>
+    : null;
   const tone = run.status === "submitted" ? "success" : run.status === "failed" ? "warning" : "";
   const text =
     run.status === "analyzing" ? t("Analisando a gameplay da última run. O resultado aparece aqui quando terminar.")
+    : run.status === "saved_local" ? t("Placar salvo no seu ranking local. O servidor não respondeu agora: a run vai para o ranking online assim que ele voltar.")
     : run.status === "submitted" ? (run.online === false
       ? t("Run salva no seu ranking local. Ela ficou abaixo do seu recorde, que continua no ranking online.")
       : t("Novo recorde! A run entrou no ranking online (em revisão) e no seu ranking local."))
@@ -200,6 +204,8 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
     const data = podiumRanking.data;
     if (data && data.jogo_id === room.id) keepPodium(podiumPlaces(data.entradas), Date.parse(data.atualizado_em) || 0);
   }, [podiumRanking.data, room.id, keepPodium]);
+  // O chat da sala acabou de aparecer: os convites de dupla pendentes podem entrar nele.
+  useEffect(() => { window.dispatchEvent(new Event(CHAT_SLOT_EVENT)); }, []);
   useEffect(() => {
     if (lastRun?.status !== "submitted" || !lastRun.podium || lastRun.gameId !== room.id) return;
     // O pódio chegou agora, calculado pelo backend no envio: vale mais que o ranking já mostrado.
@@ -388,6 +394,8 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
         {lastRun && <RunOutcome run={lastRun} onOpenRanking={onOpenRanking} />}
 
         <div className="room-chat-panel">
+          {/* Convites de dupla (NetplayCenter) aparecem aqui, sem bloquear a sala. */}
+          <div id="netplay-chat-slot" className="netplay-chat-slot" />
           <div className="room-chat-filters" role="tablist" aria-label={t("Filtro do chat")}>
             <button type="button" role="tab" aria-selected={filter === "everyone"} onClick={() => setFilter("everyone")}>
               <IconPlayers /> {t("Para todos")}

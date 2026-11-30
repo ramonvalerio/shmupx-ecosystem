@@ -16,7 +16,7 @@ use crate::routes::ranking_publico;
 use crate::services::destaques::{self, DepoisDoEnvio};
 use crate::services::gameplays::{self, Detalhes, Resultado, RunEncerrada, RunIniciada, RunSubmetida};
 use crate::services::youtube::YouTube;
-use crate::services::{estatisticas, jogo_aberto, placar, recordes, titulos, usuarios, versoes};
+use crate::services::{estatisticas, jogo_aberto, placar, recordes, sincronizacao, titulos, usuarios, versoes};
 
 /// O jogador vem sempre da credencial (`Extension<FirebaseUser>`), nunca do payload: ID token do
 /// Firebase (Client de PC) ou token do MiSTer (`middleware::jogador`, ADR 008).
@@ -29,6 +29,7 @@ where
         .route("/api/runs/start", post(iniciar_run))
         .route("/api/runs/end", post(encerrar_run))
         .route("/api/runs", post(submeter_run))
+        .route("/api/runs/sync", post(sincronizar_run))
         .route("/api/runs/destaque", post(destaque_enviado))
         .route("/api/mister/playing", post(jogo_aberto_no_mister))
         .route_layer(middleware::from_fn(exigir_jogador))
@@ -210,6 +211,98 @@ async fn submeter_run(
         depois.posicao = destaques::posicao_fora_do_recorde(&firestore, &usuario.uid, &payload.jogo_id, modo.as_deref(), marca).await;
     }
     Ok(Json(RespostaEnvio { run, online, depois }))
+}
+
+#[derive(Debug, Deserialize)]
+struct SincronizarRunPayload {
+    /// Id da run no ranking local do Client (offline: gerado pelo Client; paga: o id do servidor).
+    id_local: String,
+    /// Jogada com o servidor fora do ar (sem ficha debitada no início).
+    offline: bool,
+    jogo_id: String,
+    #[serde(default)]
+    modo: Option<String>,
+    /// Fim da partida, pelo relógio do PC (ms desde a época Unix).
+    jogada_em_ms: i64,
+    score_bruto: i64,
+    #[serde(default)]
+    vidas_perdidas: Option<i32>,
+    #[serde(default)]
+    continues_usados: Option<i32>,
+    #[serde(default)]
+    rota: Option<String>,
+    #[serde(default)]
+    bombas_usadas: Option<i32>,
+    #[serde(default)]
+    nave: Option<String>,
+    #[serde(default)]
+    sobrevivencia_ms: Option<i32>,
+    #[serde(default)]
+    estagio: Option<i32>,
+    #[serde(default)]
+    zerou: Option<bool>,
+}
+
+/// `POST /api/runs/sync`: uma run do ranking local que ainda não chegou ao servidor (jogada com o
+/// servidor fora do ar, ou paga mas sem o resultado). Ver `services::sincronizacao`. Depois, o mesmo
+/// que o envio normal: só o recorde fica no ranking online.
+async fn sincronizar_run(
+    Extension(firestore): Extension<Arc<Firestore>>,
+    Extension(youtube): Extension<Option<Arc<YouTube>>>,
+    Extension(usuario): Extension<FirebaseUser>,
+    Json(payload): Json<SincronizarRunPayload>,
+) -> Result<Json<RespostaEnvio>, AppError> {
+    if let Some(motivo) = usuarios::bloqueio(&firestore, &usuario.uid).await? {
+        return Err(AppError::forbidden(motivo));
+    }
+    let jogada_em = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(payload.jogada_em_ms)
+        .ok_or_else(|| AppError::bad_request("jogada_em_ms inválido"))?;
+    let run = sincronizacao::RunLocal {
+        id_local: payload.id_local,
+        offline: payload.offline,
+        jogo_id: payload.jogo_id.clone(),
+        modo: payload.modo.filter(|m| !m.is_empty()),
+        jogada_em,
+        resultado: Resultado {
+            score_bruto: payload.score_bruto,
+            vidas_perdidas: payload.vidas_perdidas,
+            continues_usados: payload.continues_usados,
+            rota: payload.rota,
+            bombas_usadas: payload.bombas_usadas,
+            nave: payload.nave,
+            sobrevivencia_ms: payload.sobrevivencia_ms,
+            estagio: payload.estagio,
+            zerou: payload.zerou,
+        },
+    };
+    let marca = placar::Marca {
+        score: run.resultado.score_bruto,
+        sobrevivencia_ms: run.resultado.sobrevivencia_ms.map(i64::from),
+        mortes: run.resultado.vidas_perdidas.map(i64::from),
+        bombas: run.resultado.bombas_usadas.map(i64::from),
+        um_credito: run.resultado.zerou == Some(true) && run.resultado.continues_usados.unwrap_or(0) == 0,
+        estagio: run.resultado.estagio.map(i64::from),
+    };
+    if run.offline && gameplays::id_valido(&run.jogo_id) {
+        estatisticas::garantir(&firestore, &usuario.uid, &run.jogo_id).await;
+    }
+    let feito = sincronizacao::sincronizar(&firestore, &usuario.uid, &run, chrono::Utc::now()).await?;
+    if let sincronizacao::Sincronizada::Registrada { offline_nova: true, .. } = &feito {
+        estatisticas::run_comecou(&firestore, &usuario.uid, &run.jogo_id, jogada_em).await;
+    }
+    let run_id = feito.run_id().to_string();
+    // Só o recorde fica no ranking online (a run atual contra o que está no banco).
+    let online = recordes::manter_so_os_recordes(&firestore, &usuario.uid, &run.jogo_id, &run_id)
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("recordes: run sincronizada {run_id}: {e:?}");
+            true
+        });
+    let mut depois = destaques::depois_do_envio(&firestore, youtube.as_deref(), &usuario.uid, &run_id, &run.jogo_id).await;
+    if depois.posicao.is_none() && !online {
+        depois.posicao = destaques::posicao_fora_do_recorde(&firestore, &usuario.uid, &run.jogo_id, run.modo.as_deref(), marca).await;
+    }
+    Ok(Json(RespostaEnvio { run: RunSubmetida { run_id, status: "needs_review" }, online, depois }))
 }
 
 /// A live de uma run, no canal do jogador, e o que vai no título dela.

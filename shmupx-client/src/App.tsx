@@ -16,7 +16,7 @@ import { useRoomPresence } from "./data/useRoomPresence";
 import NetplayCenter from "./components/NetplayCenter";
 import { roomJoinedAt } from "./data/roomSession";
 import { useCatalog } from "./data/useCatalog";
-import { applyRunAnalysis, applyRunHighlight, mergePendingRuns, type PendingRun, type RunAnalysisEvent, type RunHighlightEvent, type SessionRun } from "./types/submission";
+import { applyRunAnalysis, applyRunHighlight, applyRunSynced, mergePendingRuns, type PendingRun, type RunAnalysisEvent, type RunHighlightEvent, type RunSyncedEvent, type SessionRun } from "./types/submission";
 import { useDialogFocus } from "./components/useDialogFocus";
 import { takePendingRunEvent, takePendingRunMode } from "./data/gameModes";
 import { useRemoteLaunchHost } from "./data/useRemoteLaunchHost";
@@ -71,6 +71,8 @@ export default function App() {
   const rooms = useCatalog(auth.state.status === "signed-in");
   // O listener da Steam é registrado uma vez; a ref evita que ele enxergue um catálogo antigo.
   const roomsRef = useRef(rooms);
+  // Jogos cuja run acabou de começar offline (`run://offline` antes da resposta do início).
+  const offlineStartsRef = useRef(new Set<string>());
   roomsRef.current = rooms;
 
   // Runs "Não enviada" guardadas (vídeo no disco): aparecem no ranking local para analisar de novo.
@@ -164,7 +166,8 @@ export default function App() {
     const startRun = (roomId: string, pid: number, steamAppId: number | null, rom: string | null = null) => {
       invoke<number>("iniciar_corrida_safe", { jogoId: roomId, jogoPid: pid, steamAppId, modo: takePendingRunMode(roomId), evento: takePendingRunEvent(roomId), rom })
         .then((nativePid) => {
-          const run: SessionRun = { id: crypto.randomUUID(), nativePid, gameId: roomId, startedAt: Date.now(), status: "recording" };
+          const offline = offlineStartsRef.current.delete(roomId);
+          const run: SessionRun = { id: crypto.randomUUID(), nativePid, gameId: roomId, startedAt: Date.now(), status: "recording", offline };
           setRuns((current) => [run, ...current]);
           setStartErrors(({ [roomId]: _, ...rest }) => rest);
           remoteRef.current.runStarted(roomId);
@@ -205,6 +208,24 @@ export default function App() {
       setRuns((current) => current.map((run) => run.nativePid === event.payload.pid && run.gameId === jogoId && run.status === "recording" ? { ...run, endedAt, status: "expired" } : run));
     });
 
+    // Servidor fora do ar no início: a run vale offline (a sala avisa). O evento pode chegar antes da
+    // run existir aqui (a resposta do início ainda não voltou): fica guardado para ela.
+    const unlistenOffline = listen<{ jogo_id: string }>("run://offline", (event) => {
+      const gameId = event.payload.jogo_id;
+      offlineStartsRef.current.add(gameId);
+      setRuns((current) => {
+        const index = current.findIndex((run) => run.gameId === gameId && run.status === "recording");
+        if (index < 0) return current;
+        offlineStartsRef.current.delete(gameId);
+        return current.map((run, i) => i === index ? { ...run, offline: true } : run);
+      });
+    });
+
+    // Run pendente (offline ou com envio falhando) que chegou ao ranking online depois.
+    const unlistenSynced = listen<RunSyncedEvent>("run://sincronizada", (event) => {
+      setRuns((current) => applyRunSynced(current, event.payload));
+    });
+
     const unlistenAnalysis = listen<RunAnalysisEvent>("run://analysis", (event) => {
       setRuns((current) => applyRunAnalysis(current, event.payload, Date.now()));
       // Run aceita com posição no ranking: a tela final do motor (janela ainda aberta) a mostra.
@@ -218,6 +239,8 @@ export default function App() {
 
     return () => {
       unlistenAnalysis.then((unlisten) => unlisten());
+      unlistenOffline.then((unlisten) => unlisten());
+      unlistenSynced.then((unlisten) => unlisten());
       unlistenHighlight.then((unlisten) => unlisten());
       unlistenLaunched.then((unlisten) => unlisten());
       unlistenEmulator.then((unlisten) => unlisten());

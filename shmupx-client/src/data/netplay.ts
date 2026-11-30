@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { addDoc, collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, updateDoc, where, type Timestamp } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp, updateDoc, where, writeBatch, type Timestamp } from "firebase/firestore";
 import { invoke } from "@tauri-apps/api/core";
 import { db } from "../auth/firebase";
 import type { GameRoom } from "../types/room";
@@ -45,8 +45,9 @@ export interface NetplaySession {
   reason?: string;
 }
 
-/** O convite vale por 1 minuto. */
-export const INVITE_TTL_MS = 60_000;
+/** Convite sem prazo: fica pendente até ser aceito, recusado, cancelado ou substituído por outro convite. */
+/** Evento da janela: a sala com o chat foi montada (os convites aparecem nela). */
+export const CHAT_SLOT_EVENT = "shmupx:netplay-chat-slot";
 /** Depois de aceito, o anfitrião tem esse tempo para abrir o motor. */
 export const READY_TTL_MS = 45_000;
 
@@ -92,8 +93,18 @@ function randomKey(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Convida `guest` para jogar o jogo da sala em dupla. */
+/**
+ * Convida `guest` para jogar o jogo da sala em dupla. Antes, cancela os convites do anfitrião que
+ * ainda estão pendentes (de qualquer jogador): um convite novo substitui os anteriores.
+ */
 export async function createInvite(host: { uid: string; name: string }, guest: { uid: string; name: string }, room: GameRoom): Promise<string> {
+  const pending = await getDocs(query(collection(db, COLLECTION), where("hostUid", "==", host.uid), where("active", "==", true)));
+  const stale = pending.docs.filter((d) => d.data().status === "invited");
+  if (stale.length > 0) {
+    const batch = writeBatch(db);
+    for (const d of stale) batch.update(d.ref, { status: "canceled", active: false, reason: "replaced", updatedAt: serverTimestamp() });
+    await batch.commit().catch((error) => console.warn("dupla: falha ao cancelar convites anteriores:", error));
+  }
   const ref = await addDoc(collection(db, COLLECTION), {
     hostUid: host.uid,
     hostName: host.name.slice(0, 64),
@@ -179,4 +190,28 @@ export function setNetplayPartner(next: NetplayPartner | null) {
 }
 export function useNetplayPartner(): NetplayPartner | null {
   return useSyncExternalStore((listener) => { partnerListeners.add(listener); return () => partnerListeners.delete(listener); }, () => partner);
+}
+
+/**
+ * Convites recebidos pendentes, para o sininho também mostrar Aceitar/Recusar. O NetplayCenter (no App)
+ * publica; o sininho lê. `busy` = este Client já está numa dupla (o convite espera, sem aceitar).
+ */
+export interface NetplayInvites {
+  invites: NetplaySession[];
+  /** Convite enviado por este jogador, ainda sem resposta. */
+  outgoing: { partner: string; title: string } | null;
+  busy: boolean;
+  accept: (session: NetplaySession) => void;
+  decline: (session: NetplaySession) => void;
+  cancelOutgoing: () => void;
+}
+const noInvites: NetplayInvites = { invites: [], outgoing: null, busy: false, accept: () => {}, decline: () => {}, cancelOutgoing: () => {} };
+let invites: NetplayInvites = noInvites;
+const inviteListeners = new Set<() => void>();
+export function publishNetplayInvites(next: NetplayInvites) {
+  invites = next;
+  inviteListeners.forEach((listener) => listener());
+}
+export function useNetplayInvites(): NetplayInvites {
+  return useSyncExternalStore((listener) => { inviteListeners.add(listener); return () => inviteListeners.delete(listener); }, () => invites);
 }

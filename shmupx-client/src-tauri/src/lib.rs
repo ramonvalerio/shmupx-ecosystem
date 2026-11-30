@@ -137,6 +137,9 @@ pub fn run() {
             live::ytdlp::usar_empacotado(app.path().resource_dir().ok());
             input::spawn_listener(app.handle().clone());
             portatil::limpar_atualizacoes();
+            // Runs do ranking local que ainda não chegaram ao servidor (jogadas offline ou com o envio
+            // falhando): vão para o ranking online quando ele responder.
+            capture::sincronizar::iniciar(app.handle().clone());
 
             inicio::abriu();
             Ok(())

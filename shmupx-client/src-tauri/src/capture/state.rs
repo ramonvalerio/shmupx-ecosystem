@@ -25,6 +25,8 @@ pub struct RunHandle {
     pub steam_app_id: Option<u32>,
     /// Modo escolhido no Play Ranked (`highscore`, `caravan-sprint`...).
     pub modo: Option<String>,
+    /// Começou com o servidor fora do ar: `run_id` é local e a ficha é cobrada na sincronização.
+    pub offline: bool,
 }
 
 /// Fila das análises: uma por vez (são pesadas), em ordem de chegada (o `Mutex` do Tokio é
