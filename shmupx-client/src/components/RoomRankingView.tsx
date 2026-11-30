@@ -302,10 +302,10 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
   const updatedAt = timeOf(ranking.data?.atualizado_em);
   const modeLabel = t(MODE_LABEL[mode]);
 
-  /** Nick (handle do perfil público) em destaque; o nome de exibição embaixo. */
+  /** Só o nick (handle do perfil público): o nome completo da conta não aparece no ranking. */
   function identity(record: RankRecord) {
     const handle = handleOf(record.uid);
-    return { nick: handle || record.name, real: handle && handle !== record.name ? record.name : undefined };
+    return { nick: handle || record.name, real: undefined as string | undefined };
   }
 
   function statusOf(record: RankRecord): { label: string; tone: string } {

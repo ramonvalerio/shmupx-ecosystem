@@ -25,6 +25,7 @@ import { publishPlaying, setAccountPlaying, setClientMisterGame, useClientMister
 import { liveActive, useLive } from "./data/useLive";
 import { runLibrarySync } from "./data/librarySync";
 import { loadRomList, setPublishedRooms, useRomList } from "./data/emulatorLibrary";
+import { useMyHandle } from "./data/publicProfile";
 import { RomDownloadDialog } from "./components/RomDownloadDialog";
 import { publishPlacement } from "./data/playerCard";
 
@@ -71,6 +72,7 @@ export default function App() {
   const rooms = useCatalog(auth.state.status === "signed-in");
   // O listener da Steam é registrado uma vez; a ref evita que ele enxergue um catálogo antigo.
   const roomsRef = useRef(rooms);
+  const myHandle = useMyHandle();
   roomsRef.current = rooms;
 
   // Runs "Não enviada" guardadas (vídeo no disco): aparecem no ranking local para analisar de novo.
@@ -248,7 +250,9 @@ export default function App() {
   if (auth.state.status !== "signed-in") return <LoginScreen auth={auth} />;
   // Banida ou desativada no Users Manager do Lab: só o aviso, no lugar do Client.
   if (moderation.banned || moderation.disabled) return <AccountBlockedScreen banned={moderation.banned} email={firebaseAuth.currentUser?.email} onSignOut={auth.signOut} />;
-  const profileName = auth.state.profile.displayName;
+  // Para os outros jogadores, só o nick: o nome completo da conta não vai ao chat, à presença nem
+  // ao convite de dupla (vazio até o perfil público ser lido; o chat espera por ele).
+  const publicName = myHandle ?? "";
   const profileUid = auth.state.profile.uid;
 
   return (
@@ -266,9 +270,9 @@ export default function App() {
       renderRoom={(room, actions) => (
         <LiveRoomView
           room={room}
-          author={{ uid: profileUid, displayName: profileName }}
+          author={{ uid: profileUid, displayName: publicName }}
           isRecording={recordingRoomId === room.id}
-          playerName={profileName}
+          playerName={publicName}
           onOpenRanking={actions.openRanking}
           onShowCollection={actions.showCollection}
           lastRun={runs.find((run) => run.gameId === room.id)}
@@ -280,7 +284,7 @@ export default function App() {
     <RomDownloadDialog rooms={rooms} />
 
       {/* Treino em dupla online: convites (clique direito num jogador › Convidar para jogar) e a conexão. */}
-      <NetplayCenter me={{ uid: profileUid, name: profileName }} rooms={rooms} />
+      <NetplayCenter me={{ uid: profileUid, name: publicName }} rooms={rooms} />
 
       {expiredRoom && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">

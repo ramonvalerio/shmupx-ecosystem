@@ -161,7 +161,7 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
   const liveVideoId = live.state.status === "live" ? videoIdFromUrl(live.state.watch_url) : null;
   // Jogo aberto na conta (aqui, no MiSTer ou pelo celular): aparece na lista de jogadores das salas.
   const accountPlaying = useAccountPlaying();
-  usePresenceHeartbeat(profile, openRoomIds, section === "collection" ? activeRoomId : null, recordingRoomId,
+  usePresenceHeartbeat({ uid: profile.uid, displayName: myPublic.profile?.handle ?? "" }, openRoomIds, section === "collection" ? activeRoomId : null, recordingRoomId,
     liveVideoId && live.state.game_id ? { roomId: live.state.game_id, videoId: liveVideoId } : null, presenceMode === "away",
     accountPlaying ? { gameId: accountPlaying.gameId, title: accountPlaying.title, kind: accountPlaying.kind } : null, presenceMode === "invisible");
   // Fechar a aba sai da sala (chat e lista de jogadores): pede confirmação, o × é fácil de clicar sem querer.
@@ -487,12 +487,12 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
                 </StageView>
                 {(shownView === ranking || visitedViews.includes(ranking)) && (
                   <StageView hidden={shownView !== ranking} shown={isLibrary}>
-                    <RoomRankingView room={room} runs={runs} uid={profile.uid} playerName={profile.displayName} />
+                    <RoomRankingView room={room} runs={runs} uid={profile.uid} playerName={myPublic.profile?.handle ?? ""} />
                   </StageView>
                 )}
                 {(shownView === events || visitedViews.includes(events)) && (
                   <StageView hidden={shownView !== events} shown={isLibrary}>
-                    <RoomRankingView room={room} runs={runs} uid={profile.uid} playerName={profile.displayName} events />
+                    <RoomRankingView room={room} runs={runs} uid={profile.uid} playerName={myPublic.profile?.handle ?? ""} events />
                   </StageView>
                 )}
               </Fragment>

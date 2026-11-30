@@ -146,7 +146,8 @@ export function usePresenceHeartbeat(me: { uid: string; displayName: string }, o
   const lastMode = useLastRankedMode(playingId);
   const playingMode: RankedMode | null = playingKind && playingKind !== "training" && lastMode ? (lastMode === "caravan" ? "caravan" : "highscore") : null;
   useEffect(() => {
-    if (!me.uid || !rooms) return;
+    // Sem o nick (nome público) ainda, não confirma a presença: o nome completo nunca vai à sala.
+    if (!me.uid || !rooms || !me.displayName) return;
     const ids = rooms.split("\n");
     let viewers = 0;
     const beat = async () => {

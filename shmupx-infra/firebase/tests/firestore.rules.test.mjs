@@ -24,7 +24,7 @@ beforeEach(async () => {
     const store = context.firestore();
     const rows = {
       "users/alice": { displayName: "Alice", locale: "en", createdAt: now, updatedAt: now },
-      "publicProfiles/alice": { displayName: "Alice" },
+      "publicProfiles/alice": { handle: "alice_x" },
       "games/earthion": { title: "Earthion", published: true },
       "games/draft": { title: "Draft", published: false },
       "events/cup": { published: true, startsAt: now },
@@ -157,6 +157,9 @@ test("room chat: players read and post in published rooms only, as themselves", 
   await assertSucceeds(getDocs(recent(alice, "earthion")));
   await assertFails(getDocs(recent(alice, "draft")));
   await assertSucceeds(setDoc(doc(alice, "rooms/earthion/messages/m1"), message()));
+  // O nome público é o nick; o nome completo (Client antigo) ainda vale na transição.
+  await assertSucceeds(setDoc(doc(alice, "rooms/earthion/messages/m1n"), message({ authorName: "alice_x" })));
+  await assertFails(setDoc(doc(alice, "rooms/earthion/messages/m1o"), message({ authorName: "outro_nick" })));
   await assertFails(setDoc(doc(alice, "rooms/draft/messages/m2"), message()));
   await assertFails(setDoc(doc(alice, "rooms/earthion/messages/m3"), message({ authorId: "bob" })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/messages/m4"), message({ authorName: "Admin" })));
@@ -210,6 +213,7 @@ test("room presence: each player writes only their own entry, with profile name 
   await assertSucceeds(getDocs(collection(alice, "rooms/earthion/presence")));
   await assertFails(getDocs(collection(alice, "rooms/draft/presence")));
   await assertSucceeds(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence()));
+  await assertSucceeds(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ name: "alice_x" })));
   await assertSucceeds(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ state: "playing" })));
   await assertSucceeds(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ state: "away" })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ state: "offline" })));

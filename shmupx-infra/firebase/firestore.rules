@@ -60,12 +60,20 @@ service cloud.firestore {
     // Sem visibilidade no chat: não lê nem posta (e o Client esconde as mensagens dele dos outros).
     function outOfChat() { return moderationFlag('chatHidden'); }
     function mayChat() { return notBlocked() && !moderationFlag('muted') && !outOfChat(); }
+    // Nome público do jogador no chat e na presença: o nick (publicProfiles/{uid}.handle), nunca o
+    // nome completo da conta. Transição: os Clients até a 0.1.33 ainda mandam o displayName (as telas
+    // novas mostram o nick pelo uid de qualquer jeito); sai quando todos estiverem na 0.1.34+.
+    function myPublicName(name) {
+      return name == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName
+        || (exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid))
+            && name == get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.get('handle', ''));
+    }
     function validMessage(data) {
       return data.keys().hasAll(['authorId', 'authorName', 'text', 'createdAt'])
         && data.keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt'])
         && data.authorId == request.auth.uid
         && data.authorName is string
-        && data.authorName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName
+        && myPublicName(data.authorName)
         && data.text is string
         && data.text.size() >= 1 && data.text.size() <= 500
         && data.createdAt == request.time;
@@ -83,7 +91,7 @@ service cloud.firestore {
     function validPresence(data) {
       return data.keys().hasAll(['name', 'state', 'lastSeen'])
         && data.keys().hasOnly(['name', 'state', 'lastSeen', 'liveVideoId', 'liveViewers', 'playingGameId', 'playingTitle', 'playingKind', 'playingWith', 'playingMode', 'joinedAt', 'net'])
-        && data.name == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName
+        && myPublicName(data.name)
         && data.state in ['online', 'away', 'playing', 'live']
         && data.lastSeen == request.time
         && (data.state == 'live') == data.keys().hasAll(['liveVideoId', 'liveViewers'])

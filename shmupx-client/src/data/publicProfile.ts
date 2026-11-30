@@ -95,6 +95,25 @@ export function usePublicProfiles(uids: string[]): Map<string, PublicInfo> {
   return cache;
 }
 
+/**
+ * Nome público de um jogador: só o nick (`publicProfiles/{uid}.handle`). O nome completo da conta é
+ * para avisos e e-mail, nunca para os outros jogadores verem. Sem nick ainda: "Jogador".
+ */
+export function nickOf(profiles: Map<string, PublicInfo>, uid: string | undefined): string {
+  return (uid && profiles.get(uid)?.handle) || "Jogador";
+}
+
+/** Meu nick (o meu nome público), quando o perfil público já foi lido (`useMyPublicProfile`). */
+export function useMyHandle(): string | null {
+  const [handle, setHandle] = useState(() => latest?.handle ?? null);
+  useEffect(() => {
+    const onChange = (event: Event) => setHandle((event as CustomEvent<MyPublicProfile>).detail.handle);
+    window.addEventListener(EVENT, onChange);
+    return () => window.removeEventListener(EVENT, onChange);
+  }, []);
+  return handle;
+}
+
 /** Avatar de um jogador (ou o padrão). */
 export function avatarOf(profiles: Map<string, PublicInfo>, uid: string | undefined): string {
   return (uid && profiles.get(uid)?.avatar) || DEFAULT_AVATAR;

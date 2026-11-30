@@ -5,7 +5,7 @@ import { linkParts } from "../data/chatLinks";
 import type { ChatMessage } from "../types/room";
 import type { ChatStatus } from "../data/useRoomChat";
 import { censor } from "../data/profanity";
-import { avatarOf, usePublicProfiles } from "../data/publicProfile";
+import { avatarOf, nickOf, usePublicProfiles } from "../data/publicProfile";
 import { REPORT_REASONS, reportMessage, useBlockedAuthors, type ReportReason } from "../data/chatSafety";
 
 interface ChatFeedProps {
@@ -143,6 +143,8 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
         const bot = Boolean(message.local) && message.author === "RobotX";
         const mine = Boolean(playerId && message.authorId === playerId);
         const authorId = message.authorId;
+        // Quem escreveu: o nick do perfil público (mensagens antigas guardavam o nome completo).
+        const author = authorId ? nickOf(profiles, authorId) : message.author;
         // Mensagem de quem o jogador bloqueou: só um aviso, com o caminho para desbloquear.
         if (authorId && !mine && blocked.has(authorId)) {
           return (
@@ -161,12 +163,12 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
             <span className="chat-avatar" aria-hidden="true">{bot ? "RX" : <img className="avatar-img" src={avatarOf(profiles, message.authorId)} alt="" />}</span>
             <div className="chat-body">
               <header>
-                <strong>{message.author}{mine ? ` ${t("(você)")}` : ""}</strong>
+                <strong>{author}{mine ? ` ${t("(você)")}` : ""}</strong>
                 {bot && <small className="chat-tag">{t("BOT")}</small>}
                 {bot && <small className="chat-tag is-private">🔒 {t("Reservado para você")}</small>}
                 <time dateTime={message.timestamp}>{horario(message.timestamp, locale)}</time>
                 {actionable && (
-                  <button type="button" className="chat-more" aria-expanded={Boolean(open)} aria-label={t("Denunciar ou bloquear {author}", { author: message.author })} title={t("Denunciar ou bloquear")}
+                  <button type="button" className="chat-more" aria-expanded={Boolean(open)} aria-label={t("Denunciar ou bloquear {author}", { author })} title={t("Denunciar ou bloquear")}
                     onClick={() => setPanel(open ? null : { id: message.id, stage: "menu" })}>⋯</button>
                 )}
               </header>
@@ -177,7 +179,7 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
                 <div className="chat-actions" role="group" aria-label={t("Denunciar ou bloquear")}>
                   {open.stage === "menu" && <>
                     <button type="button" onClick={() => setPanel({ id: message.id, stage: "report" })}>{t("Denunciar mensagem")}</button>
-                    <button type="button" onClick={() => setPanel({ id: message.id, stage: "block" })}>{t("Bloquear {author}", { author: message.author })}</button>
+                    <button type="button" onClick={() => setPanel({ id: message.id, stage: "block" })}>{t("Bloquear {author}", { author })}</button>
                     <button type="button" className="is-quiet" onClick={() => setPanel(null)}>{t("Cancelar")}</button>
                   </>}
                   {open.stage === "report" && <>
@@ -186,7 +188,7 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
                     <button type="button" className="is-quiet" onClick={() => setPanel(null)}>{t("Cancelar")}</button>
                   </>}
                   {open.stage === "block" && <>
-                    <span className="chat-actions-label">{t("Bloquear {author}? Você deixa de ver as mensagens dessa pessoa no chat, no PC e no celular.", { author: message.author })}</span>
+                    <span className="chat-actions-label">{t("Bloquear {author}? Você deixa de ver as mensagens dessa pessoa no chat, no PC e no celular.", { author })}</span>
                     <button type="button" onClick={() => void confirmBlock(message)}>{t("Bloquear")}</button>
                     <button type="button" className="is-quiet" onClick={() => setPanel(null)}>{t("Cancelar")}</button>
                   </>}

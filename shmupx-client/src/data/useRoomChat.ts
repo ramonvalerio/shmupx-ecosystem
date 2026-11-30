@@ -94,6 +94,12 @@ export function useRoomChat(roomId: string, author: { uid: string; displayName: 
         setError(message);
         throw new Error(message);
       }
+      // O nick (nome público) ainda não chegou: o perfil público é lido logo ao abrir.
+      if (!author.displayName) {
+        const message = "Carregando o seu nick. Tente de novo em instantes.";
+        setError(message);
+        throw new Error(message);
+      }
       // Palavrões viram `*` antes de gravar: todo mundo recebe a mensagem já limpa.
       const trimmed = censor(text.trim().slice(0, MAX_MESSAGE_LENGTH)).text;
       if (!trimmed) return;

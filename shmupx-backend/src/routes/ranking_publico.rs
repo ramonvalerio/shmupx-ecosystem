@@ -265,7 +265,10 @@ fn partida(run_id: String, campos: &Campos) -> Option<Partida> {
     })
 }
 
-/// Nome de exibição: `publicProfiles/{uid}` quando existir, senão o `displayName` do perfil.
+/// Nome público dos jogadores: só o nick (`publicProfiles/{uid}.handle`), no ranking, no pódio da
+/// sala, nos títulos das lives e nos vídeos de destaque. O nome completo da conta
+/// (`users/{uid}.displayName`) é para avisos e e-mail e nunca sai aqui: quem ainda não tem nick (nunca
+/// abriu um Client que o cria) ganha um agora, sugerido a partir dele (`perfil::garantir`).
 pub(crate) async fn nomes_dos_jogadores<'a>(
     fs: &Firestore,
     uids: impl Iterator<Item = &'a str>,
@@ -274,20 +277,23 @@ pub(crate) async fn nomes_dos_jogadores<'a>(
     if uids.is_empty() {
         return Ok(HashMap::new());
     }
-    let caminhos: Vec<String> =
-        uids.iter().flat_map(|uid| [format!("publicProfiles/{uid}"), format!("users/{uid}")]).collect();
+    let caminhos: Vec<String> = uids.iter().map(|uid| format!("publicProfiles/{uid}")).collect();
     let lidos = fs.ler_varios(&caminhos).await?;
-    Ok(uids
-        .into_iter()
-        .filter_map(|uid| {
-            let nome = [format!("publicProfiles/{uid}"), format!("users/{uid}")]
-                .iter()
-                .find_map(|c| lidos.get(c).and_then(|campos| ler_texto(campos, "displayName")))
-                .map(|n| n.trim().to_string())
-                .filter(|n| !n.is_empty())?;
-            Some((uid.to_string(), nome))
-        })
-        .collect())
+    let mut nomes = HashMap::new();
+    for uid in uids {
+        let nick = lidos.get(&format!("publicProfiles/{uid}")).and_then(|campos| ler_texto(campos, "handle"));
+        let nick = match nick {
+            Some(nick) => Some(nick),
+            None => {
+                let nome = fs.ler_documento(&format!("users/{uid}")).await.ok().flatten().and_then(|c| ler_texto(&c, "displayName"));
+                crate::services::perfil::garantir(fs, uid, nome.as_deref(), None).await.ok().map(|p| p.handle)
+            }
+        };
+        if let Some(nick) = nick.filter(|n| !n.is_empty()) {
+            nomes.insert(uid.to_string(), nick);
+        }
+    }
+    Ok(nomes)
 }
 
 pub(crate) fn nome_ou_padrao(nomes: &HashMap<String, String>, uid: &str) -> String {

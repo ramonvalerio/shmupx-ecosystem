@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { db } from "../auth/firebase";
 import type { GameRoom } from "../types/room";
 import { useEmulatorLibrary } from "../data/emulatorLibrary";
+import { nickOf, usePublicProfiles } from "../data/publicProfile";
 import {
   createInvite, finishSession, launchNetplay, noInvites, prepareSide, publishNetplayInvites, READY_TTL_MS, setNetplayPartner, updateSession, useNetplayInvites, watchSessions,
   type NetplayEngineEvent, type NetplaySession, type NetplaySide,
@@ -337,11 +338,13 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string; name: 
 export function NetplayInviteCards() {
   const { t } = useI18n();
   const { invites, outgoing, busy, accept, decline, cancelOutgoing } = useNetplayInvites();
+  // Quem convidou: o nick do perfil público (convites antigos guardavam o nome completo).
+  const profiles = usePublicProfiles(invites.map((s) => s.hostUid));
   return <>
     {invites.map((session) => (
       <section key={session.id} className="netplay-chat-card" role="status" aria-labelledby={`netplay-invite-${session.id}`}>
         <div className="netplay-chat-card-text">
-          <h3 id={`netplay-invite-${session.id}`}>{t("{name} convidou você para jogar {game} em dupla", { name: session.hostName, game: session.title })}</h3>
+          <h3 id={`netplay-invite-${session.id}`}>{t("{name} convidou você para jogar {game} em dupla", { name: nickOf(profiles, session.hostUid), game: session.title })}</h3>
           <p>{busy ? t("Você está em outra partida. O convite continua aqui até você terminar.") : t("Treino online: não vale ranking nem gasta ficha. Você é o jogador 2.")}</p>
         </div>
         <div className="netplay-chat-card-actions">
