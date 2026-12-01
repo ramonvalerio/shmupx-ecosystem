@@ -1,0 +1,4 @@
+# Arquivos que o gcloud não envia ao Cloud Build
+.git
+target
+tests

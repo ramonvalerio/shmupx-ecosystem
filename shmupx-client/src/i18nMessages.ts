@@ -665,6 +665,47 @@ const NETPLAY_ENGLISH: Record<string, string> = {
 };
 for (const [key, value] of Object.entries(NETPLAY_ENGLISH)) ENGLISH[key] ??= value;
 
+// Assistir à ranked de outro jogador no próprio ShmupX Emulator (modo telespectador).
+const WATCH_ENGLISH: Record<string, string> = {
+  "Clique duas vezes para assistir à partida de {name}": "Double-click to watch {name}'s match",
+  "Dá para assistir": "Can be watched",
+  "Feche o seu jogo para assistir": "Close your game to watch",
+  "A partida de {name} abre no ShmupX Emulator deste computador, e só um jogo fica aberto por vez.": "{name}'s match opens in the ShmupX Emulator on this computer, and only one game can be open at a time.",
+  "Feche o seu jogo (Parar jogo).": "Close your game (Stop game).",
+  "Depois, clique duas vezes em {name} de novo.": "Then double-click {name} again.",
+  "Não dá para assistir a {name} agora": "{name} can't be watched right now",
+  "Só dá para assistir às partidas Ranked jogadas no ShmupX Emulator. Partidas no MiSTer, na Steam ou no Training não aparecem aqui.": "Only Ranked matches played in the ShmupX Emulator can be watched. Matches on MiSTer, on Steam or in Training don't show up here.",
+  "Se {name} acabou de terminar a partida, espere começar outra e clique duas vezes de novo.": "If {name} just finished the match, wait for the next one to start and double-click again.",
+  "A partida de {name} está começando": "{name}'s match is starting",
+  "Ainda não deu tempo de a partida chegar até aqui.": "The match hasn't reached this computer yet.",
+  "Espere uns 15 segundos e clique duas vezes no jogador de novo.": "Wait about 15 seconds and double-click the player again.",
+  "Não conseguimos conectar à partida": "We couldn't connect to the match",
+  "A partida de {name} não chegou até este computador.": "{name}'s match didn't reach this computer.",
+  "Confira se este computador está conectado à internet.": "Check that this computer is connected to the internet.",
+  "Depois, clique duas vezes no jogador de novo.": "Then double-click the player again.",
+  "Você precisa de {game} para assistir": "You need {game} to watch",
+  "A partida é refeita no seu ShmupX Emulator, com o seu jogo. O ROM de {game} não está na pasta de ROMs deste computador.": "The match is replayed in your ShmupX Emulator, with your own game. The {game} ROM isn't in this computer's ROMs folder.",
+  "Se ele está em outra pasta, use “Selecionar pasta de ROMs” em Importar jogos › ShmupX Emulator.": "If it's in another folder, use “Select ROMs folder” in Import games › ShmupX Emulator.",
+  "Versões diferentes do ShmupX": "Different ShmupX versions",
+  "Você e {name} estão com versões diferentes do ShmupX Emulator. Para assistir, as duas têm que ser iguais.": "You and {name} have different versions of the ShmupX Emulator. To watch, both must be the same.",
+  "Se você já está na mais nova, {name} precisa atualizar.": "If you already have the newest one, {name} needs to update.",
+  "O seu {game} é diferente do de {name}": "Your {game} is different from {name}'s",
+  "Para assistir, o ROM do jogo tem que ser exatamente o mesmo nos dois computadores.": "To watch, the game ROM must be exactly the same on both computers.",
+  "Troque o ROM de {game} na sua pasta de ROMs pela versão que o ShmupX usa e tente outra vez.": "Replace the {game} ROM in your ROMs folder with the version ShmupX uses and try again.",
+  "Não deu para assistir": "Couldn't watch",
+  "Algo impediu a partida de {name} de abrir aqui.": "Something kept {name}'s match from opening here.",
+  "Feche a janela do ShmupX Emulator, se ela abriu, e clique duas vezes no jogador de novo.": "Close the ShmupX Emulator window if it opened, and double-click the player again.",
+  "Abrindo a partida de {name}…": "Opening {name}'s match…",
+  "Conectando à partida de {name}…": "Connecting to {name}'s match…",
+  "Alcançando a partida de {name} ao vivo…": "Catching up to {name}'s match live…",
+  "Esperando a partida de {name} continuar…": "Waiting for {name}'s match to continue…",
+  "A partida de {name} terminou.": "{name}'s match has ended.",
+  "Assistindo à partida de {name} no ShmupX Emulator.": "Watching {name}'s match in the ShmupX Emulator.",
+  "Fechar a janela": "Close the window",
+  "Parar de assistir": "Stop watching",
+};
+for (const [key, value] of Object.entries(WATCH_ENGLISH)) ENGLISH[key] ??= value;
+
 // Ficha em inglês é "coin" (não "credit", que nos modos de jogo é o crédito do arcade).
 for (const [key, value] of Object.entries(ENGLISH)) {
   if (/ficha/i.test(key) && !/cr[ée]dito/i.test(key)) ENGLISH[key] = value.replace(/\b(C|c)redit(s?)\b/g, (_match, c: string, plural: string) => `${c === "C" ? "C" : "c"}oin${plural}`);

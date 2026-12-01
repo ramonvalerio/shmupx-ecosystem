@@ -21,6 +21,8 @@ import { useNetplayPartner } from "../data/netplay";
 import { useLastRankedMode } from "../data/gameModes";
 import { stopGame as stopPlaying, useStoppingGame } from "../data/stopGame";
 import { openWatchWindow } from "./WatchWindow";
+import WatchMatchNotice from "./WatchMatchNotice";
+import { showWatchProblem, useActiveCasts, watchMatch } from "../data/watchMatch";
 import { useGameLauncher } from "./useGameLauncher";
 import { formatLastPlayed, formatPlayTime, useGameStats } from "../data/useGameStats";
 import { useGameRanking } from "../data/useRanking";
@@ -329,6 +331,15 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
   // Clique direito num jogador › Convidar para jogar (treino em dupla online no ShmupX Emulator).
   const [playerMenu, setPlayerMenu] = useState<{ x: number; y: number; player: (typeof sorted)[number] } | null>(null);
   const closePlayerMenu = useCallback(() => setPlayerMenu(null), []);
+  // Dois cliques em quem joga a ranked no ShmupX Emulator: a partida abre no ShmupX Emulator deste
+  // PC, em modo telespectador (sem vídeo, como no Fightcade).
+  const casts = useActiveCasts(room.id);
+  const watchable = (player: (typeof sorted)[number]) => !player.you && !player.live && casts.has(player.id);
+  const startWatch = (player: (typeof sorted)[number]) => {
+    const who = { uid: player.id, name: player.name };
+    if (gameOpen) showWatchProblem(room, who, "game-open");
+    else void watchMatch(room, who);
+  };
   const inviteBlocked = (player: (typeof sorted)[number]): string | null =>
     !netplayCertified(room) ? t("{game} ainda não tem treino em dupla", { game: room.title })
     : !launcher.owns("emulator") ? t("Você precisa ter {game} no ShmupX Emulator", { game: room.title })
@@ -392,6 +403,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
         {liveError && <p className="room-banner warning" role="alert">{t(liveError)}</p>}
         {launcher.banners}
         {launcher.dialogs}
+        <WatchMatchNotice />
         {startError && <p className="room-banner warning" role="alert">{t("A gravação não começou: {reason}", { reason: startError })}</p>}
         {lastRun && <RunOutcome run={lastRun} onOpenRanking={onOpenRanking} />}
 
@@ -434,10 +446,12 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
         </label>
         <ul>
           {sorted.map((player) => (
-            <li key={player.id} className={`room-player ${player.you ? "is-you" : ""} ${player.live ? "is-live" : ""} ${playerMenu?.player.id === player.id ? "is-menu-open" : ""}`}
-              title={player.live ? t("Clique duas vezes para assistir à live de {name}", { name: player.name }) : undefined}
+            <li key={player.id} className={`room-player ${player.you ? "is-you" : ""} ${player.live ? "is-live" : ""} ${watchable(player) ? "is-watchable" : ""} ${playerMenu?.player.id === player.id ? "is-menu-open" : ""}`}
+              title={player.live ? t("Clique duas vezes para assistir à live de {name}", { name: player.name })
+                : watchable(player) ? t("Clique duas vezes para assistir à partida de {name}", { name: player.name }) : undefined}
               onContextMenu={player.you ? undefined : (event) => { event.preventDefault(); setPlayerMenu({ x: event.clientX, y: event.clientY, player }); }}
-              onDoubleClick={player.live ? () => void openWatchWindow(room.id, player.id, player.name, t("{name} · ao vivo · {game}", { name: player.name, game: room.title })) : undefined}>
+              onDoubleClick={player.live ? () => void openWatchWindow(room.id, player.id, player.name, t("{name} · ao vivo · {game}", { name: player.name, game: room.title }))
+                : watchable(player) ? () => startWatch(player) : undefined}>
               <span className="room-player-avatar" aria-hidden="true"><img className="avatar-img" src={avatarOf(avatars, player.you ? playerId : player.id)} alt="" /></span>
               <span className="room-player-info">
                 <strong>
@@ -452,6 +466,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
                   ? <small className="room-player-game" title={t("Jogando {game}", { game: player.game.title })}>
                       ▶ {t("Jogando {game}", { game: player.game.title })}
                       {player.game.kind && <span className={`room-player-kind is-${player.game.kind}`}>{t(KIND_LABEL[player.game.kind])}{player.game.mode && ` ${MODE_LABEL[player.game.mode]}`}</span>}
+                      {watchable(player) && <span className="room-player-watch" aria-label={t("Dá para assistir")}>👁</span>}
                     </small>
                   // Sem jogo aberto: online, "Disponível para jogar" (verde); ausente ou offline, o status.
                   : player.status === "away" || player.status === "offline"

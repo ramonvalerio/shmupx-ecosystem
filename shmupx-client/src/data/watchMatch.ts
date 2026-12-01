@@ -1,0 +1,130 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { GameRoom } from "../types/room";
+import { readEmulatorLibrary, romsFor } from "./emulatorLibrary";
+import { emulatorVideoForLaunch } from "./emulatorSettings";
+import { logFailure } from "./launchFailure";
+
+/**
+ * Assistir à ranked de outro jogador no próprio ShmupX Emulator (modo telespectador), como no
+ * Fightcade: sem vídeo, o motor refaz a partida com os controles de quem joga (Rust `transmissao`).
+ * Só a ranked jogada no ShmupX Emulator do PC é transmitida; no MiSTer e na Steam, não.
+ */
+
+/** Quem da sala está transmitindo a ranked agora (consultado a cada 15 s enquanto a sala está aberta). */
+export function useActiveCasts(roomId: string): Set<string> {
+  const [uids, setUids] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    const check = () => invoke<string[]>("transmissao_ativas", { jogoId: roomId })
+      .then((list) => { if (!cancelled) setUids((old) => sameSet(old, list) ? old : new Set(list)); })
+      .catch(() => undefined);
+    void check();
+    const timer = window.setInterval(check, 15_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [roomId]);
+  return uids;
+}
+
+function sameSet(a: Set<string>, list: string[]) {
+  return a.size === list.length && list.every((x) => a.has(x));
+}
+
+/** O que impediu de assistir, do ponto de vista de quem assiste. */
+export type WatchProblem = "game-open" | "not-casting" | "starting" | "offline" | "rom-missing" | "version" | "rom-different" | "failed";
+
+export interface WatchState {
+  uid: string;
+  name: string;
+  game: string;
+  /** opening: abrindo; waiting: janela aberta, esperando a partida; watching: ao vivo; catchup: alcançando;
+   *  buffering: conexão lenta; ended: quem joga terminou; problem: não deu. */
+  status: "opening" | "waiting" | "watching" | "catchup" | "buffering" | "ended" | "problem";
+  pid?: number;
+  problem?: WatchProblem;
+  /** ROM que falta para assistir (problem rom-missing). */
+  rom?: string;
+}
+
+let state: WatchState | null = null;
+const listeners = new Set<() => void>();
+function set(next: WatchState | null) {
+  state = next;
+  listeners.forEach((listener) => listener());
+}
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+
+/** A partida assistida agora (ou o último problema), para o aviso da sala. */
+export function useWatchState(): WatchState | null {
+  return useSyncExternalStore(subscribe, () => state);
+}
+
+export function dismissWatch() {
+  set(null);
+}
+
+/** Erro do Rust (`ASSISTIR_*`) para o problema mostrado ao jogador. */
+function problemOf(error: unknown): { problem: WatchProblem; rom?: string } {
+  const text = String(error);
+  if (text.startsWith("ASSISTIR_NAO_TRANSMITE")) return { problem: "not-casting" };
+  if (text.startsWith("ASSISTIR_COMECANDO")) return { problem: "starting" };
+  if (text.startsWith("ASSISTIR_SEM_CONEXAO")) return { problem: "offline" };
+  if (text.startsWith("ASSISTIR_SEM_ROM:")) return { problem: "rom-missing", rom: text.slice("ASSISTIR_SEM_ROM:".length) };
+  if (text.includes("atualize o ShmupX Client")) return { problem: "version" };
+  return { problem: "failed" };
+}
+
+/** Abre a partida de `player` no ShmupX Emulator deste PC, em janela. */
+export async function watchMatch(room: GameRoom, player: { uid: string; name: string }) {
+  if (state && state.status === "opening") return;
+  set({ uid: player.uid, name: player.name, game: room.title, status: "opening" });
+  try {
+    const pid = await invoke<number>("transmissao_assistir", {
+      uid: player.uid,
+      roms: romsFor(room),
+      pasta: readEmulatorLibrary()?.root || null,
+      motorVideo: emulatorVideoForLaunch(),
+    });
+    if (state?.uid === player.uid) set({ ...state, status: "waiting", pid });
+  } catch (error) {
+    const { problem, rom } = problemOf(error);
+    if (problem === "failed") logFailure("assistir", String(error));
+    set({ uid: player.uid, name: player.name, game: room.title, status: "problem", problem, rom });
+  }
+}
+
+/** Não dá para assistir (ex.: o próprio jogo aberto): mostra o motivo sem abrir nada. */
+export function showWatchProblem(room: GameRoom, player: { uid: string; name: string }, problem: WatchProblem) {
+  set({ uid: player.uid, name: player.name, game: room.title, status: "problem", problem });
+}
+
+/** Fecha a janela da partida assistida. */
+export function stopWatching() {
+  void invoke("transmissao_parar_assistir").catch(() => undefined);
+  set(null);
+}
+
+interface CastEvent { pid: number; evento: { event?: string; reason?: string } }
+
+// Eventos do motor de quem assiste (`SHMUPX_CAST`): o aviso da sala acompanha a partida.
+if (isTauri()) {
+  void listen<CastEvent>("transmissao://evento", ({ payload }) => {
+    if (!state || state.pid !== payload.pid) return;
+    const event = payload.evento.event;
+    if (event === "synced" || event === "playing" || event === "live") set({ ...state, status: "watching" });
+    else if (event === "catchup") set({ ...state, status: "catchup" });
+    else if (event === "buffering") set({ ...state, status: "buffering" });
+    else if (event === "ended") set({ ...state, status: "ended" });
+    else if (event === "summary") set(null);
+    else if (event === "error") {
+      const reason = payload.evento.reason ?? "";
+      const problem: WatchProblem = reason === "version_mismatch" ? "version"
+        : reason === "rom_mismatch" || reason === "game_mismatch" || reason === "state_mismatch" ? "rom-different"
+        : "failed";
+      if (problem === "failed") logFailure("assistir", `motor: ${reason}`);
+      set({ ...state, status: "problem", problem });
+    }
+  });
+}

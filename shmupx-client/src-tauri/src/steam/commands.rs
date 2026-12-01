@@ -197,6 +197,9 @@ pub async fn inicializar_jogo_emulador(
     let escolhida = super::emulador::pasta_escolhida(&app);
     let padrao = super::emulador::pasta_padrao_de_roms(&app);
     let treino = treino.unwrap_or(false);
+    // Ranked: o motor grava a partida para quem assiste (modo telespectador); a pasta só é usada se
+    // o motor tiver a opção.
+    let transmitir = if treino { None } else { super::transmissao::preparar_envio(&app) };
     // ShmupX Engine: partida valendo ranking abre com as travas do modo ranking; treino, sem elas.
     let motor = super::emulador::motor(&app)
         .map(|m| super::emulador::Motor {
@@ -209,6 +212,7 @@ pub async fn inicializar_jogo_emulador(
             idioma: idioma.filter(|i| i == "pt" || i == "en"),
             dupla: dupla.filter(|_| treino),
             sistema: sistema.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()),
+            transmitir: transmitir.clone(),
             ..m
         });
     // Ranked de jogo validado só pela memória (sem script de vídeo): só com o ROM mapeado (outra
@@ -272,6 +276,15 @@ pub async fn inicializar_jogo_emulador(
                 live.encerrar();
             } else {
                 live.jogo_trocado();
+            }
+        }
+    }
+    // Ranked transmitida: o Client manda a partida para o relay até o motor fechar o jogo.
+    match aberto.transmitindo.clone() {
+        Some(pasta) => super::transmissao::iniciar_envio(app.clone(), pasta, jogo_id.clone(), aberto.id),
+        None => {
+            if let Some(pasta) = &transmitir {
+                let _ = std::fs::remove_dir_all(pasta);
             }
         }
     }

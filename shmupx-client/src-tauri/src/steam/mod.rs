@@ -17,6 +17,7 @@ pub mod sessao_motor;
 pub mod telemetria;
 pub mod treino;
 pub mod trailer;
+pub mod transmissao;
 pub mod tv_janela;
 pub mod tv_mister;
 

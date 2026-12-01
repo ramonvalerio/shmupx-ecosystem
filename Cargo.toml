@@ -9,7 +9,7 @@ members = [
     "shmupx-mobile/src-tauri",
     "shmupx-mister-link",
 ]
-exclude = ["shmupx-backend", "shmupx-mister"]
+exclude = ["shmupx-backend", "shmupx-cast", "shmupx-mister"]
 
 [profile.dev]
 debug = "line-tables-only"

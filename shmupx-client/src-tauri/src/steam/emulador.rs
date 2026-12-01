@@ -320,6 +320,12 @@ pub struct Motor {
     /// Jogo de console (`roms.json`, campo `system`): o sistema do MAME (`snes`, `genesis`…) que
     /// abre o cartucho (`<sistema> -cart <rom>.zip`). `None`: jogo de arcade, aberto pelo nome do ROM.
     pub sistema: Option<String>,
+    /// Ranked transmitida para quem assiste (`-shmupx_cast_out`): a pasta onde o motor grava a
+    /// partida (`transmissao`). Motor antigo, sem a opção: a partida abre sem transmissão.
+    pub transmitir: Option<PathBuf>,
+    /// Modo telespectador (`-shmupx_cast_in`): a pasta com a partida que chega de quem joga. Sempre
+    /// num processo novo, em janela, sem os controles do jogador.
+    pub assistir: Option<PathBuf>,
 }
 
 /// Como o ShmupX Engine mostra o jogo no PC (Configurações › Emulador). Valores ausentes ficam
@@ -570,10 +576,10 @@ const OPCAO_NETPLAY: &str = "shmupx_netplay";
 
 /// O executável do motor conhece a opção (o nome dela está no binário)? Um motor antigo recusaria
 /// a opção desconhecida e não abriria o jogo. Lido uma vez por executável (caminho, tamanho e data).
-fn motor_conhece_opcao(exe: &Path, opcao: &str) -> bool {
+pub(crate) fn motor_conhece_opcao(exe: &Path, opcao: &str) -> bool {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    const OPCOES: [&str; 2] = [OPCAO_NETPLAY, OPCAO_SEM_BORDA];
+    const OPCOES: [&str; 4] = [OPCAO_NETPLAY, OPCAO_SEM_BORDA, super::transmissao::OPCAO_ENVIO, super::transmissao::OPCAO_ASSISTIR];
     type Chave = (PathBuf, u64, Option<std::time::SystemTime>);
     static LIDOS: OnceLock<Mutex<HashMap<Chave, Vec<&'static str>>>> = OnceLock::new();
     let Ok(meta) = std::fs::metadata(exe) else { return false };
@@ -612,7 +618,7 @@ pub fn motor(app: &AppHandle) -> Option<Motor> {
     }
     let exe = pastas.into_iter().map(|p| p.join(MOTOR_EXE)).find(|e| e.is_file())?;
     let dados = app.path().app_data_dir().ok()?.join("engine");
-    Some(Motor { exe, dados, ranking: false, video: VideoDoMotor::default(), controles: vec![], caravan_segundos: None, cartao_jogador: None, posicao_arquivo: None, idioma: None, dupla: None, sistema: None })
+    Some(Motor { exe, dados, ranking: false, video: VideoDoMotor::default(), controles: vec![], caravan_segundos: None, cartao_jogador: None, posicao_arquivo: None, idioma: None, dupla: None, sistema: None, transmitir: None, assistir: None })
 }
 
 /// Nome curto de ROM (`sonicwi2`, `md_xxx`): vai como argumento do emulador, então só
@@ -662,6 +668,8 @@ pub struct JogoAberto {
     pub rom: String,
     /// A partida anterior, quando o jogo foi trocado no motor que já estava aberto (mesma janela).
     pub trocou_de: Option<u32>,
+    /// A pasta que o motor grava para quem assiste (ranked transmitida).
+    pub transmitindo: Option<PathBuf>,
 }
 
 /// Abre o jogo no ShmupX Emulator com o primeiro ROM da lista que o jogador tem. Em tela cheia;
@@ -675,11 +683,11 @@ pub fn abrir(escolhida: Option<&str>, informada: Option<&str>, padrao: Option<&P
     let motor = motor.ok_or(SEM_EMULADOR)?;
     let Resolvida { inst, manual, .. } = resolver(escolhida, informada);
     let lancamento = preparar_lancamento(motor, &pastas_para_ler(&inst, padrao, manual), &roms, janela)?;
-    if !lancamento.dupla && !lancamento.tv_mister {
+    if !lancamento.dupla && !lancamento.tv_mister && !lancamento.assistir {
         match super::sessao_motor::trocar(&lancamento) {
             Ok(Some((id, anterior))) => {
                 log::info!("emulador: {} na mesma janela do ShmupX Emulator (partida {anterior} -> {id})", lancamento.rom);
-                return Ok(JogoAberto { id, rom: lancamento.rom, trocou_de: Some(anterior) });
+                return Ok(JogoAberto { id, rom: lancamento.rom, trocou_de: Some(anterior), transmitindo: lancamento.transmitindo });
             }
             Ok(None) => {}
             Err(e) => log::warn!("emulador: troca de jogo no motor aberto: {e}"),
@@ -693,8 +701,9 @@ pub fn abrir(escolhida: Option<&str>, informada: Option<&str>, padrao: Option<&P
     // Um motor só: o que estava aberto (sem aceitar a troca, na dupla online ou na TV do MiSTer)
     // fecha antes.
     super::sessao_motor::fechar_aberto();
+    let transmitindo = lancamento.transmitindo.clone();
     let (id, rom) = abrir_processo(motor, lancamento)?;
-    Ok(JogoAberto { id, rom, trocou_de: None })
+    Ok(JogoAberto { id, rom, trocou_de: None, transmitindo })
 }
 
 /// Opções do motor que mudam de um jogo para outro (`preparar_lancamento` e
@@ -705,6 +714,8 @@ const OPCOES_DA_PARTIDA: &[&str] = &[
     "window", "monitor", "switchres", OPCAO_SEM_BORDA, "video", "bgfx_screen_chains", "screen", "ctrlrpath", "ctrlr",
     // Vertical e Inverter tela (TV do MiSTer): o giro do jogo anterior não fica no novo.
     "autoror", "autorol", "flipx", "flipy",
+    // Transmissão da partida: cada partida grava na pasta dela (o motor antigo ignora o padrao=).
+    super::transmissao::OPCAO_ENVIO, super::transmissao::OPCAO_ASSISTIR,
 ];
 
 /// Variáveis do plugin do ShmupX que mudam de um jogo para outro (Caravan, tela final do ranked).
@@ -726,6 +737,10 @@ pub struct Lancamento {
     /// fecha a conexão com o core Groovy (`CMD_CLOSE`) e a do jogo novo não volta: a TV ficava na
     /// tela de espera do Groovy. No MiSTer não há janela no PC para manter.
     pub tv_mister: bool,
+    /// Modo telespectador: sempre num processo novo (a partida vem do arquivo da transmissão).
+    pub assistir: bool,
+    /// Transmitindo: a pasta que o motor grava (`-shmupx_cast_out`), quando o motor tem a opção.
+    pub transmitindo: Option<PathBuf>,
 }
 
 impl Lancamento {
@@ -802,6 +817,18 @@ fn preparar_lancamento(motor: &Motor, pastas: &[PathBuf], roms: &[String], janel
         }
         args.extend(dupla.argumentos());
     }
+    // Transmissão da partida: quem joga a ranked grava para quem assiste (motor sem a opção: a
+    // partida abre sem transmissão); quem assiste refaz a partida que chega.
+    let transmitindo = motor.transmitir.clone().filter(|_| motor.ranking && motor.assistir.is_none() && motor_conhece_opcao(&motor.exe, super::transmissao::OPCAO_ENVIO));
+    if let Some(pasta) = &transmitindo {
+        args.extend([format!("-{}", super::transmissao::OPCAO_ENVIO), pasta.to_string_lossy().into_owned()]);
+    }
+    if let Some(pasta) = &motor.assistir {
+        if !motor_conhece_opcao(&motor.exe, super::transmissao::OPCAO_ASSISTIR) {
+            return Err("este ShmupX Emulator ainda não assiste partidas; atualize o ShmupX Client".to_string());
+        }
+        args.extend([format!("-{}", super::transmissao::OPCAO_ASSISTIR), pasta.to_string_lossy().into_owned()]);
+    }
     // Caravan: o plugin do ShmupX desenha o contador e o resultado no fim do tempo.
     if let Some(segundos) = motor.caravan_segundos.filter(|_| motor.ranking) {
         ambiente.push(("SHMUPX_CARAVAN_SEGUNDOS".into(), segundos.to_string()));
@@ -840,7 +867,7 @@ fn preparar_lancamento(motor: &Motor, pastas: &[PathBuf], roms: &[String], janel
         Ok(extra) => args.extend(extra),
         Err(e) => log::warn!("emulador: {e}"),
     }
-    Ok(Lancamento { rom: rom.clone(), sistema, args, ambiente, pasta_do_motor, ranking: motor.ranking, dupla: dupla.is_some(), tv_mister: motor.video.mister().is_some() })
+    Ok(Lancamento { rom: rom.clone(), sistema, args, ambiente, pasta_do_motor, ranking: motor.ranking, dupla: dupla.is_some(), tv_mister: motor.video.mister().is_some(), assistir: motor.assistir.is_some(), transmitindo })
 }
 
 /// Abre o motor num processo novo. Os eventos do plugin (`SHMUPX {...}`) saem na saída padrão; a
@@ -859,7 +886,7 @@ fn abrir_processo(motor: &Motor, lancamento: Lancamento) -> Result<(u32, String)
     comando.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut filho = comando.spawn().map_err(erro_ao_abrir)?;
     let pid = filho.id();
-    super::sessao_motor::registrar(pid, filho.stdin.take(), lancamento.dupla || lancamento.tv_mister);
+    super::sessao_motor::registrar(pid, filho.stdin.take(), lancamento.dupla || lancamento.tv_mister || lancamento.assistir);
     if let Some(saida) = filho.stdout.take() {
         super::telemetria::acompanhar(pid, saida);
     }
@@ -946,6 +973,8 @@ mod tests {
             ranking: true,
             dupla: false,
             tv_mister: false,
+            assistir: false,
+            transmitindo: None,
         };
         let linha = lancamento.comando_trocar().unwrap();
         assert!(linha.starts_with("trocar\trom=ket\t"));

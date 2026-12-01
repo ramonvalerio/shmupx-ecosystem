@@ -248,6 +248,16 @@ pub fn acompanhar(pid: u32, saida: impl Read + Send + 'static) {
                 super::dupla::repassar_evento(pid, &linha);
                 continue;
             }
+            // Transmissão da partida (quem joga e quem assiste).
+            if linha.starts_with("SHMUPX_CAST ") {
+                if linha.contains("\"error\"") || linha.contains("\"desync\"") {
+                    log::warn!("motor {pid}: {linha}");
+                } else {
+                    log::info!("motor {pid}: {linha}");
+                }
+                super::transmissao::repassar_evento(pid, &linha);
+                continue;
+            }
             if !linha.starts_with("SHMUPX ") {
                 continue;
             }

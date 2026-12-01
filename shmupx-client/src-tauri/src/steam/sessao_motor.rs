@@ -287,6 +287,8 @@ mod neste_pc {
             idioma: None,
             dupla: None,
             sistema: None,
+            transmitir: None,
+            assistir: None,
         };
         let primeiro = abrir(Some(&roms), None, None, &["sonicwi2".into()], true, Some(&motor)).expect("primeiro jogo");
         let (hwnd1, titulo1) = esperar_janela(primeiro.id);

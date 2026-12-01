@@ -95,6 +95,9 @@ pub fn run() {
             steam::trailer::steam_trailer,
             steam::commands::mister_procurar,
             steam::treino::treino_parar,
+            steam::transmissao::transmissao_assistir,
+            steam::transmissao::transmissao_parar_assistir,
+            steam::transmissao::transmissao_ativas,
             session::commands::definir_token_autenticacao,
             session::commands::limpar_token_autenticacao,
             session::notificacoes::notificacoes_listar,
@@ -136,6 +139,8 @@ pub fn run() {
             )?;
             // Treino em dupla: os eventos do motor (`SHMUPX_NETPLAY`) vão para a interface.
             steam::dupla::registrar_app(app.handle());
+            // Transmissão da partida: os eventos do motor de quem assiste (`SHMUPX_CAST`) vão para a interface.
+            steam::transmissao::registrar_app(app.handle());
             // Interface nova publicada para esta versão: entra agora (se já baixada) e é procurada.
             interface::iniciar(app.handle());
 

@@ -372,6 +372,11 @@
 }
 @media (prefers-reduced-motion: reduce) { .live-badge { animation: none; } }
 .room-player.is-live:hover { background: #fd485114; }
+/* Partida ranked no ShmupX Emulator que dá para assistir (modo telespectador): dois cliques. */
+.room-player.is-watchable { cursor: pointer; }
+.room-player.is-watchable:hover { background: #3fd98b12; }
+.room-player-watch { margin-left: 6px; font-size: 11px; }
+.watch-banner { justify-content: space-between; }
 
 /* Janela da live de um jogador */
 .watch-window { height: 100vh; display: flex; flex-direction: column; background: #000; color: #f0fcff; }
