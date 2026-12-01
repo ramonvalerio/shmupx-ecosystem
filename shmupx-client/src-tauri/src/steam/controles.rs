@@ -176,7 +176,9 @@ fn campo(valor: &serde_json::Value, nome: &str) -> Option<String> {
 fn argumentos_da_captura(dados: &Path) -> Vec<String> {
     let cfg: PathBuf = dados.join("captura");
     [
-        "___empty", "-video", "none", "-sound", "none", "-noswitchres",
+        // `-window`: sem ele o motor fica em "tela cheia" e, com o foco, prende o cursor na janela vazia
+        // (100x100 perto do canto superior esquerdo) até alguns cliques.
+        "___empty", "-window", "-video", "none", "-sound", "none", "-noswitchres",
         // Lê os controles com o Client em foco; o teclado pelo DirectInput, que também lê em segundo plano.
         "-background_input", "-keyboardprovider", "dinput",
         "-skip_gameinfo", "-plugin", "shmupx",
