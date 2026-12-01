@@ -675,7 +675,7 @@ pub fn abrir(escolhida: Option<&str>, informada: Option<&str>, padrao: Option<&P
     let motor = motor.ok_or(SEM_EMULADOR)?;
     let Resolvida { inst, manual, .. } = resolver(escolhida, informada);
     let lancamento = preparar_lancamento(motor, &pastas_para_ler(&inst, padrao, manual), &roms, janela)?;
-    if !lancamento.dupla {
+    if !lancamento.dupla && !lancamento.tv_mister {
         match super::sessao_motor::trocar(&lancamento) {
             Ok(Some((id, anterior))) => {
                 log::info!("emulador: {} na mesma janela do ShmupX Emulator (partida {anterior} -> {id})", lancamento.rom);
@@ -685,7 +685,13 @@ pub fn abrir(escolhida: Option<&str>, informada: Option<&str>, padrao: Option<&P
             Err(e) => log::warn!("emulador: troca de jogo no motor aberto: {e}"),
         }
     }
-    // Um motor só: o que estava aberto (sem aceitar a troca, ou na dupla online) fecha antes.
+    // TV do MiSTer: o jogo novo assume a TV antes de o motor anterior fechar, para o fim dele não
+    // tirar o MiSTer do core Groovy.
+    if lancamento.tv_mister {
+        super::tv_mister::assumir();
+    }
+    // Um motor só: o que estava aberto (sem aceitar a troca, na dupla online ou na TV do MiSTer)
+    // fecha antes.
     super::sessao_motor::fechar_aberto();
     let (id, rom) = abrir_processo(motor, lancamento)?;
     Ok(JogoAberto { id, rom, trocou_de: None })
@@ -697,6 +703,8 @@ pub fn abrir(escolhida: Option<&str>, informada: Option<&str>, padrao: Option<&P
 const OPCOES_DA_PARTIDA: &[&str] = &[
     "rompath", "cfg_directory", "nvram_directory", "snapshot_directory", "skip_gameinfo", "shmupx_ranked",
     "window", "monitor", "switchres", OPCAO_SEM_BORDA, "video", "bgfx_screen_chains", "screen", "ctrlrpath", "ctrlr",
+    // Vertical e Inverter tela (TV do MiSTer): o giro do jogo anterior não fica no novo.
+    "autoror", "autorol", "flipx", "flipy",
 ];
 
 /// Variáveis do plugin do ShmupX que mudam de um jogo para outro (Caravan, tela final do ranked).
@@ -714,6 +722,10 @@ pub struct Lancamento {
     pub ranking: bool,
     /// Treino em dupla online: sempre num processo novo (a conexão é do processo).
     pub dupla: bool,
+    /// Imagem na TV do MiSTer (nogpu): sempre num processo novo. Trocado no mesmo processo, o motor
+    /// fecha a conexão com o core Groovy (`CMD_CLOSE`) e a do jogo novo não volta: a TV ficava na
+    /// tela de espera do Groovy. No MiSTer não há janela no PC para manter.
+    pub tv_mister: bool,
 }
 
 impl Lancamento {
@@ -828,7 +840,7 @@ fn preparar_lancamento(motor: &Motor, pastas: &[PathBuf], roms: &[String], janel
         Ok(extra) => args.extend(extra),
         Err(e) => log::warn!("emulador: {e}"),
     }
-    Ok(Lancamento { rom: rom.clone(), sistema, args, ambiente, pasta_do_motor, ranking: motor.ranking, dupla: dupla.is_some() })
+    Ok(Lancamento { rom: rom.clone(), sistema, args, ambiente, pasta_do_motor, ranking: motor.ranking, dupla: dupla.is_some(), tv_mister: motor.video.mister().is_some() })
 }
 
 /// Abre o motor num processo novo. Os eventos do plugin (`SHMUPX {...}`) saem na saída padrão; a
@@ -847,7 +859,7 @@ fn abrir_processo(motor: &Motor, lancamento: Lancamento) -> Result<(u32, String)
     comando.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut filho = comando.spawn().map_err(erro_ao_abrir)?;
     let pid = filho.id();
-    super::sessao_motor::registrar(pid, filho.stdin.take(), lancamento.dupla);
+    super::sessao_motor::registrar(pid, filho.stdin.take(), lancamento.dupla || lancamento.tv_mister);
     if let Some(saida) = filho.stdout.take() {
         super::telemetria::acompanhar(pid, saida);
     }
@@ -933,11 +945,13 @@ mod tests {
             pasta_do_motor: PathBuf::new(),
             ranking: true,
             dupla: false,
+            tv_mister: false,
         };
         let linha = lancamento.comando_trocar().unwrap();
         assert!(linha.starts_with("trocar\trom=ket\t"));
         assert!(linha.ends_with('\n'));
         assert!(linha.contains("\tpadrao=shmupx_ranked\t"), "a opção do jogo anterior volta ao padrão");
+        assert!(linha.contains("\tpadrao=autoror\t") && linha.contains("\tpadrao=flipy\t"), "o giro do jogo anterior volta ao padrão");
         assert!(linha.contains("\targ=-rompath\targ=D:\\roms\targ=-shmupx_ranked\t"));
         assert!(linha.contains("\tenv=SHMUPX_IDIOMA=en"));
         // A variável que o jogo novo não usa vai vazia: não fica a do jogo anterior.

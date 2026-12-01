@@ -29,7 +29,8 @@ const PRAZO_PARA_FECHAR: Duration = Duration::from_secs(5);
 struct Aberto {
     pid: u32,
     entrada: Option<ChildStdin>,
-    dupla: bool,
+    /// Não troca de jogo (dupla online, TV do MiSTer): o próximo jogo abre outro processo.
+    sem_troca: bool,
     /// Partida que está na tela.
     atual: u32,
     /// Partida pedida no `trocar`, até o motor fechar a atual.
@@ -60,10 +61,10 @@ fn avisar() {
 }
 
 /// O motor `pid` acabou de abrir (com a entrada padrão dele, se houver).
-pub fn registrar(pid: u32, entrada: Option<ChildStdin>, dupla: bool) {
+pub fn registrar(pid: u32, entrada: Option<ChildStdin>, sem_troca: bool) {
     let mut e = travar();
     e.pids.insert(pid, pid);
-    e.aberto = Some(Aberto { pid, entrada, dupla, atual: pid, pendente: None, resposta: None });
+    e.aberto = Some(Aberto { pid, entrada, sem_troca, atual: pid, pendente: None, resposta: None });
 }
 
 /// PID do motor da partida `id` (`None`: não é uma partida do motor).
@@ -146,7 +147,7 @@ pub fn trocar(lancamento: &Lancamento) -> Result<Option<(u32, u32)>, String> {
     let Some(linha) = lancamento.comando_trocar() else { return Ok(None) };
     let aviso = &estado().1;
     let mut e = travar();
-    let Some(pid) = e.aberto.as_ref().filter(|a| !a.dupla && a.entrada.is_some() && a.pendente.is_none()).map(|a| a.pid) else { return Ok(None) };
+    let Some(pid) = e.aberto.as_ref().filter(|a| !a.sem_troca && a.entrada.is_some() && a.pendente.is_none()).map(|a| a.pid) else { return Ok(None) };
     if !super::detector::processo_vivo_real(pid) {
         e.aberto = None;
         return Ok(None);

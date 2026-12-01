@@ -15,6 +15,7 @@ pub mod sessao_motor;
 pub mod telemetria;
 pub mod treino;
 pub mod trailer;
+pub mod tv_mister;
 
 pub use commands::inicializar_jogo_steam;
 pub use detector::is_steam_running;

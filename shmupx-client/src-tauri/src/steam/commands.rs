@@ -244,7 +244,9 @@ pub async fn inicializar_jogo_emulador(
         Ok(aberto) => aberto,
         Err(e) => {
             log::warn!("emulador: {e}");
-            if let Some((host, usuario, senha)) = &mister {
+            // Sem abrir o jogo novo: o MiSTer volta ao menu, a não ser que o jogo anterior continue
+            // aberto na TV (a falha veio antes de fechá-lo).
+            if let Some((host, usuario, senha)) = mister.as_ref().filter(|_| !super::tv_mister::em_uso()) {
                 let (usuario, senha) = (shmupx_mister_link::usuario_ou_padrao(usuario.as_deref()), shmupx_mister_link::senha_ou_padrao(senha.as_deref()));
                 if let Err(e) = super::mister_ssh::sair_do_groovy(host, usuario, senha).await {
                     log::warn!("nogpu: o MiSTer em {host} não voltou ao menu: {e}");
@@ -253,18 +255,10 @@ pub async fn inicializar_jogo_emulador(
             return Err(e);
         }
     };
-    // Fim da partida (o motor fechou): o MiSTer sai do core Groovy e volta ao menu.
+    // TV do MiSTer: sair do jogo pelo MiSTer fecha o jogo no PC; o motor fechar tira o MiSTer do
+    // Groovy, a não ser que outro jogo já tenha assumido a TV.
     if let Some((host, usuario, senha)) = mister {
-        let pid = aberto.id;
-        tauri::async_runtime::spawn(async move {
-            while super::detector::processo_vivo_real(pid) {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            }
-            let (usuario, senha) = (shmupx_mister_link::usuario_ou_padrao(usuario.as_deref()), shmupx_mister_link::senha_ou_padrao(senha.as_deref()));
-            if let Err(e) = super::mister_ssh::sair_do_groovy(&host, usuario, senha).await {
-                log::warn!("nogpu: o MiSTer em {host} não voltou ao menu: {e}");
-            }
-        });
+        super::tv_mister::vigiar(aberto.id, host, usuario, senha);
     }
     // Jogo trocado no ShmupX Emulator aberto (mesma janela): a run do jogo anterior termina agora,
     // antes de a do jogo novo começar.

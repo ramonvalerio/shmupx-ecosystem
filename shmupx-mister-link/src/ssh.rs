@@ -312,10 +312,37 @@ echo "o core Groovy não abriu a rede"; exit 7
     ssh.exigir(script, None, "abrir o core Groovy").await.map(|_| ())
 }
 
-/// Sai do core Groovy (fim da partida no PC) e volta ao menu do MiSTer, com o programa oficial.
+/// Sai do core Groovy (fim da partida no PC) e volta ao menu do MiSTer, com o programa oficial. Só
+/// com o Groovy ainda aberto: se o jogador já saiu dele pelo MiSTer (e talvez abriu outro core),
+/// não mexe.
 pub async fn sair_do_groovy(host: &str, usuario: &str, senha: &str) -> Result<(), String> {
     let ssh = Ssh::conectar(host, usuario, senha).await?;
-    ssh.exigir("timeout 5 sh -c \"echo 'load_core /media/fat/menu.rbf' > /dev/MiSTer_cmd\"", None, "voltar ao menu").await.map(|_| ())
+    let comando = format!("if {GROOVY_ABERTO}; then timeout 5 sh -c \"echo 'load_core /media/fat/menu.rbf' > /dev/MiSTer_cmd\"; fi");
+    ssh.exigir(&comando, None, "voltar ao menu").await.map(|_| ())
+}
+
+/// Sai com código 0 se o core Groovy está aberto (o servidor de rede dele, na porta UDP 32100).
+const GROOVY_ABERTO: &str = "netstat -uln 2>/dev/null | grep -q ':32100 '";
+
+/// Confere, durante a partida no PC com a imagem na TV do MiSTer, se o core Groovy continua aberto
+/// (o jogador pode sair do jogo pelo menu do MiSTer). Uma conexão SSH só para a partida toda: cada
+/// conferência é um comando leve, sem login novo, para não pesar no MiSTer enquanto ele mostra o jogo.
+pub struct VigiaGroovy {
+    ssh: Ssh,
+}
+
+impl VigiaGroovy {
+    pub async fn conectar(host: &str, usuario: &str, senha: &str) -> Result<Self, String> {
+        Ok(Self { ssh: Ssh::conectar(host, usuario, senha).await? })
+    }
+
+    /// O core Groovy continua aberto? `Err`: o SSH caiu (quem chama conecta de novo).
+    pub async fn groovy_aberto(&self) -> Result<bool, String> {
+        let (codigo, _) = tokio::time::timeout(Duration::from_secs(5), self.ssh.executar(GROOVY_ABERTO, None))
+            .await
+            .map_err(|_| "o MiSTer não respondeu à conferência do core Groovy".to_string())??;
+        Ok(codigo == 0)
+    }
 }
 
 /// O aparelho em `host` é um MiSTer que aceita este usuário e senha (tem `/media/fat`)?
@@ -340,10 +367,15 @@ mod tests {
         assert!(portas.contains(":32100 "), "{portas}");
         // Já aberto: abrir de novo não recarrega o core.
         abrir_groovy(&host, "root", "1").await.expect("de novo");
+        let vigia = VigiaGroovy::conectar(&host, "root", "1").await.expect("vigia");
+        assert!(vigia.groovy_aberto().await.expect("conferência"), "Groovy aberto");
         sair_do_groovy(&host, "root", "1").await.expect("menu");
         tokio::time::sleep(Duration::from_secs(5)).await;
         let (_, nome) = ssh.executar("cat /tmp/CORENAME", None).await.unwrap();
         assert_eq!(nome.trim(), "MENU");
+        assert!(!vigia.groovy_aberto().await.expect("conferência"), "Groovy fechado");
+        // Fora do Groovy, sair dele não mexe no MiSTer.
+        sair_do_groovy(&host, "root", "1").await.expect("sem Groovy");
     }
 
     #[test]
