@@ -17,6 +17,11 @@ use crate::services::notificacoes::{textos_da_versao, Destinatario};
 
 pub mod fila;
 
+/// Avisos de versão por e-mail aos jogadores. **Pausados por enquanto** (decisão do dono do
+/// projeto): o aviso fica só no sininho do Client e a fila não envia nada. Para voltar, `true`.
+/// Não afeta o token do MiSTer nem o pedido de troca de nick.
+pub const AVISOS_DE_VERSAO: bool = false;
+
 const CAMINHO_ENVIO: &str = "/v2/email/outbound-emails";
 /// Tentativas por destinatário quando o SES limita a taxa (HTTP 429) ou falha temporariamente.
 const TENTATIVAS: u32 = 4;

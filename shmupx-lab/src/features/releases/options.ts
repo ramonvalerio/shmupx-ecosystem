@@ -43,6 +43,9 @@ export function noticePreview(version: string, title: string, mandatory: boolean
 export const toLines = (items: string[]) => items.join("\n");
 export const fromLines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
+/** Avisos de versão por e-mail pausados (temporário; igual a `AVISOS_DE_VERSAO` no backend). */
+export const EMAIL_AVISOS_PAUSADOS = true;
+
 /** Resumo do envio dos e-mails para a tela. */
 export function emailLabel(release: ClientRelease): string | null {
   const status = release.email_status;

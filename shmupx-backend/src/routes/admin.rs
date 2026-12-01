@@ -282,7 +282,7 @@ async fn agendar_versao(
         )));
     }
 
-    if !payload.send_email {
+    if !payload.send_email || !crate::services::email::AVISOS_DE_VERSAO {
         versoes::registrar_emails(&firestore, &agendada.version, "skipped", 0).await?;
         return Ok(Json(versoes::obter(&firestore, &agendada.version).await?));
     }
