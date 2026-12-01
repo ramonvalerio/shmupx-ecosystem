@@ -8,13 +8,16 @@ pub mod controles;
 pub mod detector;
 pub mod dupla;
 pub mod emulador;
+pub mod groovy;
 pub mod mister;
 pub mod mister_ssh;
+pub mod monitor;
 pub mod roms_auto;
 pub mod sessao_motor;
 pub mod telemetria;
 pub mod treino;
 pub mod trailer;
+pub mod tv_janela;
 pub mod tv_mister;
 
 pub use commands::inicializar_jogo_steam;
