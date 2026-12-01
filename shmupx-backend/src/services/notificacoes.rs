@@ -241,6 +241,18 @@ fn novo_token() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
+/// Token do link "parar de receber" do jogador; cria e grava um quando ele ainda não tem.
+pub async fn garantir_token(fs: &Firestore, uid: &str, jogador: &Campos) -> Result<String, AppError> {
+    if let Some(t) = ler_texto(jogador, CAMPO_TOKEN) {
+        return Ok(t);
+    }
+    let t = novo_token();
+    let mut campos = Campos::new();
+    campos.insert(CAMPO_TOKEN.into(), texto(&t));
+    fs.gravar(&format!("players/{uid}"), campos, &[CAMPO_TOKEN]).await?;
+    Ok(t)
+}
+
 /// E-mails que aceitam avisos: verificados e com a preferência ligada. Jogadores registrados
 /// antes do token ganham um agora.
 pub async fn destinatarios(fs: &Firestore) -> Result<Vec<Destinatario>, AppError> {
@@ -250,16 +262,7 @@ pub async fn destinatarios(fs: &Firestore) -> Result<Vec<Destinatario>, AppError
             continue;
         }
         let Some(email) = ler_texto(&c, "email") else { continue };
-        let token = match ler_texto(&c, CAMPO_TOKEN) {
-            Some(t) => t,
-            None => {
-                let t = novo_token();
-                let mut campos = Campos::new();
-                campos.insert(CAMPO_TOKEN.into(), texto(&t));
-                fs.gravar(&format!("players/{uid}"), campos, &[CAMPO_TOKEN]).await?;
-                t
-            }
-        };
+        let token = garantir_token(fs, &uid, &c).await?;
         lista.push(Destinatario { uid, email, token });
     }
     lista.sort_by(|a, b| a.email.cmp(&b.email));

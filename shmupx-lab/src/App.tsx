@@ -15,6 +15,7 @@ import { useUsers } from "./features/users/useUsers";
 import { useReports } from "./features/users/useReports";
 import { useAdminCatalog } from "./features/catalog/useAdminCatalog";
 import ReleasesView from "./features/releases/ReleasesView";
+import EmailView from "./features/email/EmailView";
 import { useReleases } from "./features/releases/useReleases";
 import ValidationView from "./features/validation/ValidationView";
 import { useValidationEnvironment } from "./features/validation/useValidation";
@@ -61,7 +62,7 @@ function Lab({ onSwitchEnvironment }: { onSwitchEnvironment?: () => void }) {
   const validation = useValidationEnvironment(signedIn && (view === "validation" || view === "releases"));
   const releases = useReleases(signedIn && view === "releases", validation.environment?.scripts);
   // Jogadores: no Users Manager e no Coins Manager (escolher quem recebe as fichas).
-  const users = useUsers(signedIn && (view === "users" || view === "coins"));
+  const users = useUsers(signedIn && (view === "users" || view === "coins" || view === "email"));
   const reports = useReports(signedIn && view === "users");
   const [coinsFor, setCoinsFor] = useState<string | null>(null);
   const clearCoinsFor = useCallback(() => setCoinsFor(null), []);
@@ -99,6 +100,8 @@ function Lab({ onSwitchEnvironment }: { onSwitchEnvironment?: () => void }) {
         <EventsView games={catalog.games} />
       ) : view === "coins" ? (
         <CoinsView users={users.users} usersLoading={users.loading} preselectedUid={coinsFor} onPreselectedUsed={clearCoinsFor} />
+      ) : view === "email" ? (
+        <EmailView users={users.users} usersLoading={users.loading} />
       ) : view === "users" ? (
         <UsersView
           users={users.users}

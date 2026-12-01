@@ -488,3 +488,54 @@ export function saveEvent(id: string, input: LabEventInput): Promise<LabEvent> {
 export async function deleteEvent(id: string): Promise<void> {
   await adminRequest<{ id: string }>(`/api/admin/events/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
+
+/** Um envio à mão registrado no histórico do menu Email. */
+export interface EmailHistoryItem {
+  id: string;
+  subject: string;
+  /** `all`, `users` ou `me`. */
+  audience: string;
+  requested: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  by: string;
+  at?: string;
+  error?: string;
+}
+
+export interface EmailPanel {
+  /** Disparo geral: avisos de versão e envio à mão. Desligado por padrão. */
+  enabled: boolean;
+  updated_at?: string;
+  updated_by?: string;
+  /** O backend tem o SES configurado; sem isso nada sai. */
+  configured: boolean;
+  /** Jogadores que aceitam avisos por e-mail ("todos"). */
+  recipients: number;
+  max_per_send: number;
+  history: EmailHistoryItem[];
+}
+
+export interface EmailSendResult {
+  requested: number;
+  sent: number;
+  failed: number;
+  skipped: { uid: string; reason: string }[];
+  stopped: boolean;
+  error?: string;
+}
+
+export type EmailAudience = "all" | "users" | "me";
+
+export function getEmailPanel(): Promise<EmailPanel> {
+  return adminRequest<EmailPanel>("/api/admin/email");
+}
+
+export function setEmailEnabled(enabled: boolean): Promise<{ enabled: boolean; updated_at?: string; updated_by?: string }> {
+  return adminRequest("/api/admin/email/enabled", { method: "PUT", body: JSON.stringify({ enabled }) });
+}
+
+export function sendEmail(input: { audience: EmailAudience; uids?: string[]; subject: string; body: string }): Promise<EmailSendResult> {
+  return adminRequest<EmailSendResult>("/api/admin/email/send", { method: "POST", body: JSON.stringify(input) });
+}

@@ -19,7 +19,7 @@ import { buildInstaller, formatSize, getClientNotes, getLocalInstaller, onInstal
 import type { ScriptInfo } from "../../lib/validation";
 import { getAmbiente } from "../../auth/firebase";
 import { formatDateTime, errorMessage } from "../../lib/format";
-import { EMAIL_AVISOS_PAUSADOS, emailLabel, fromLines, LEADS, noticePreview, STATUS_LABEL, STATUS_TONE, toLines } from "./options";
+import { emailLabel, fromLines, LEADS, noticePreview, STATUS_LABEL, STATUS_TONE, toLines } from "./options";
 
 interface ReleaseEditorProps {
   /** Versão em edição; `null` cria uma nova (com a versão sugerida). */
@@ -69,7 +69,7 @@ export default function ReleaseEditor({ release, suggestedVersion, scripts, onCl
   const editable = isNew || release.status === "draft";
   const autoItems = release?.auto ?? [];
   const [autoUpdate, setAutoUpdate] = useState(Boolean(release?.installer));
-  const [sendEmail, setSendEmail] = useState(!EMAIL_AVISOS_PAUSADOS);
+  const [sendEmail, setSendEmail] = useState(true);
   const [local, setLocal] = useState<LocalInstaller | null>(null);
   // Build do instalador pelo Lab: as últimas linhas da saída, o erro e quando começou.
   const [build, setBuild] = useState<{ running: boolean; lines: string[]; error: string | null; startedAt: number } | null>(null);
@@ -486,12 +486,12 @@ export default function ReleaseEditor({ release, suggestedVersion, scripts, onCl
                   label="Atualizar os Clients automaticamente"
                   description={release?.installer ? "Na liberação, o Client baixa a versão sozinho e pede para reiniciar." : "Envie o instalador para liberar esta opção."}
                 />
-                {!EMAIL_AVISOS_PAUSADOS && <Switch
+                <Switch
                   checked={sendEmail}
                   onChange={setSendEmail}
                   label="Enviar e-mail aos jogadores"
-                  description="Só para quem aceita avisos por e-mail. Desligado, o aviso fica só no sininho do Client."
-                />}
+                  description="Só para quem aceita avisos por e-mail, e só com o disparo ligado no menu Email. Desligado, o aviso fica só no sininho do Client."
+                />
                 {confirming ? (
                   <div className="flex items-center gap-2 rounded-md border border-amber-400/20 bg-amber-500/5 p-3">
                     <IconAlert className="flex-shrink-0 text-amber-300" />

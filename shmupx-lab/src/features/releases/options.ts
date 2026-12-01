@@ -43,14 +43,12 @@ export function noticePreview(version: string, title: string, mandatory: boolean
 export const toLines = (items: string[]) => items.join("\n");
 export const fromLines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
 
-/** Avisos de versão por e-mail pausados (temporário; igual a `AVISOS_DE_VERSAO` no backend). */
-export const EMAIL_AVISOS_PAUSADOS = true;
-
 /** Resumo do envio dos e-mails para a tela. */
 export function emailLabel(release: ClientRelease): string | null {
   const status = release.email_status;
   if (!status) return null;
   if (status === "not_configured") return "E-mail não configurado no backend (RESEND_API_KEY/EMAIL_FROM): só o aviso no Client.";
+  if (status === "paused") return "Disparo de e-mails desligado no menu Email na hora de agendar: só o aviso no Client.";
   if (status === "skipped") return "Sem e-mail (desligado ao agendar): só o aviso no Client.";
   if (status === "sending") return "Enviando e-mails…";
   if (status === "sent") return `${release.emails_sent ?? 0} e-mail(s) enviado(s).`;

@@ -16,11 +16,7 @@ use crate::services::versoes::Versao;
 use crate::services::notificacoes::{textos_da_versao, Destinatario};
 
 pub mod fila;
-
-/// Avisos de versão por e-mail aos jogadores. **Pausados por enquanto** (decisão do dono do
-/// projeto): o aviso fica só no sininho do Client e a fila não envia nada. Para voltar, `true`.
-/// Não afeta o token do MiSTer nem o pedido de troca de nick.
-pub const AVISOS_DE_VERSAO: bool = false;
+pub mod painel;
 
 const CAMINHO_ENVIO: &str = "/v2/email/outbound-emails";
 /// Tentativas por destinatário quando o SES limita a taxa (HTTP 429) ou falha temporariamente.
@@ -72,6 +68,13 @@ impl Ses {
         let link = link_de_descadastro(&d.uid, &d.token);
         let (assunto, html, texto) = mensagem_da_versao(versao, &link);
         self.enviar_um(&corpo_do_envio(&self.remetente, &d.email, &assunto, &html, &texto, Some(&link))).await
+    }
+
+    /// Mensagem escrita no Lab (menu Email) a um endereço. Com `descadastro`, leva o link
+    /// "parar de receber" no rodapé e nos cabeçalhos.
+    pub async fn enviar_mensagem(&self, para: &str, assunto: &str, corpo: &str, descadastro: Option<&str>) -> Result<(), String> {
+        let (assunto, html, texto) = mensagem_livre(assunto, corpo, descadastro);
+        self.enviar_um(&corpo_do_envio(&self.remetente, para, &assunto, &html, &texto, descadastro)).await
     }
 
     async fn enviar_todos(&self, corpos: impl Iterator<Item = String>) -> Result<usize, FalhaNoEnvio> {
@@ -234,9 +237,40 @@ pub fn mensagem_da_versao(versao: &Versao, link_descadastro: &str) -> (String, S
     (titulo, html, texto)
 }
 
+/// Assunto, HTML e texto puro de uma mensagem escrita à mão: parágrafos separados por linha em
+/// branco, quebras de linha mantidas, tudo escapado.
+pub fn mensagem_livre(assunto: &str, corpo: &str, link_descadastro: Option<&str>) -> (String, String, String) {
+    let corpo = corpo.replace("\r\n", "\n");
+    let mut html = String::from("<div style=\"font-family:system-ui,sans-serif;max-width:560px\">");
+    for paragrafo in corpo.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+        html.push_str(&format!("<p>{}</p>", escapar(paragrafo).replace('\n', "<br>")));
+    }
+    let mut texto = format!("{}\n", corpo.trim());
+    if let Some(link) = link_descadastro {
+        html.push_str(&format!(
+            "<p style=\"color:#777;font-size:12px\">Você recebe este e-mail porque joga no ShmupX. <a href=\"{}\" style=\"color:#777\">Não quero mais receber estes e-mails</a>.</p>",
+            escapar(link)
+        ));
+        texto.push_str(&format!("\nVocê recebe este e-mail porque joga no ShmupX.\nPara não receber mais, abra: {link}\n"));
+    }
+    html.push_str("</div>");
+    (assunto.to_string(), html, texto)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mensagem_livre_escapa_separa_paragrafos_e_so_poe_rodape_com_link() {
+        let (assunto, html, texto) = mensagem_livre("Oi", "Olá <b>você</b>\nlinha 2\n\nSegundo & último", None);
+        assert_eq!(assunto, "Oi");
+        assert!(html.contains("<p>Olá &lt;b&gt;você&lt;/b&gt;<br>linha 2</p><p>Segundo &amp; último</p>"));
+        assert!(!html.contains("Não quero mais"));
+        let (_, html, texto_com) = mensagem_livre("Oi", "texto", Some("https://x/u?a=1&b=2"));
+        assert!(html.contains("href=\"https://x/u?a=1&amp;b=2\"") && texto_com.contains("https://x/u?a=1&b=2"));
+        assert!(texto.starts_with("Olá <b>você</b>"));
+    }
 
     #[test]
     fn mensagem_escapa_o_conteudo_e_tem_as_secoes() {

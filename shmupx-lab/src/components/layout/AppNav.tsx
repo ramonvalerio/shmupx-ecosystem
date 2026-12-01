@@ -1,8 +1,8 @@
 import type { ComponentType, SVGProps } from "react";
-import { IconCalendar, IconCatalog, IconCoins, IconLogout, IconMonitor, IconPlans, IconRelease, IconRom, IconUsers, IconValidation } from "../ui/Icons";
+import { IconCalendar, IconCatalog, IconCoins, IconLogout, IconMail, IconMonitor, IconPlans, IconRelease, IconRom, IconUsers, IconValidation } from "../ui/Icons";
 import { getAmbiente } from "../../auth/firebase";
 
-export type LabView = "client" | "plans" | "releases" | "users" | "coins" | "events" | "catalog" | "roms" | "validation";
+export type LabView = "client" | "plans" | "releases" | "users" | "coins" | "events" | "email" | "catalog" | "roms" | "validation";
 
 type NavItem = { id: LabView; label: string; icon: ComponentType<SVGProps<SVGSVGElement>> };
 
@@ -22,6 +22,7 @@ const SECTIONS: { title: string; items: NavItem[] }[] = [
       { id: "users", label: "Users", icon: IconUsers },
       { id: "coins", label: "Coins", icon: IconCoins },
       { id: "events", label: "Events", icon: IconCalendar },
+      { id: "email", label: "Email", icon: IconMail },
     ],
   },
   {

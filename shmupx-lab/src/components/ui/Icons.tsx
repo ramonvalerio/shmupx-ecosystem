@@ -59,6 +59,9 @@ export const IconLogout = (p: SVGProps<SVGSVGElement>) => (
 export const IconRelease = (p: SVGProps<SVGSVGElement>) => (
   <Icon {...p}><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" /><circle cx="7.5" cy="7.5" r="1.5" /></Icon>
 );
+export const IconMail = (p: SVGProps<SVGSVGElement>) => (
+  <Icon {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></Icon>
+);
 export const IconBell = (p: SVGProps<SVGSVGElement>) => (
   <Icon {...p}><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" /></Icon>
 );

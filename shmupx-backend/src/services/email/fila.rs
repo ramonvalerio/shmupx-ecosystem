@@ -320,13 +320,17 @@ async fn processar_pendentes(fs: &Firestore, ses: &Ses) -> Result<(), AppError> 
 pub async fn acordar(fs: Arc<Firestore>, ses: Option<Arc<Ses>>) {
     static ULTIMA: AtomicI64 = AtomicI64::new(0);
     static OCUPADO: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let Some(ses) = ses.filter(|_| super::AVISOS_DE_VERSAO) else { return };
+    let Some(ses) = ses else { return };
     let agora = Utc::now().timestamp();
     let ultima = ULTIMA.load(Ordering::Relaxed);
     if agora - ultima < INTERVALO_SEGUNDOS || ULTIMA.compare_exchange(ultima, agora, Ordering::Relaxed, Ordering::Relaxed).is_err() {
         return;
     }
     let Ok(_vez) = OCUPADO.try_lock() else { return };
+    // Interruptor do menu Email do Lab: desligado, a fila espera (nada se perde; segue ao ligar).
+    if !super::painel::ativo(&fs).await {
+        return;
+    }
     if let Err(e) = processar_pendentes(&fs, &ses).await {
         eprintln!("email: falha ao conferir a fila de e-mails: {e:?}");
     }

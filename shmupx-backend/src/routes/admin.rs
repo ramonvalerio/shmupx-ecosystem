@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+mod email;
+
 use axum::extract::Path;
 use axum::middleware;
 use axum::routing::{delete, get, post, put};
@@ -51,6 +53,9 @@ where
         .route("/api/admin/plans/{id}", put(salvar_plano).delete(excluir_plano))
         .route("/api/admin/roms", get(listar_roms))
         .route("/api/admin/roms/{id}", put(salvar_rom).delete(excluir_rom))
+        .route("/api/admin/email", get(email::ver_painel))
+        .route("/api/admin/email/enabled", put(email::ligar_ou_desligar))
+        .route("/api/admin/email/send", post(email::enviar))
         .route("/api/admin/events", get(listar_eventos))
         .route("/api/admin/events/{id}", put(salvar_evento).delete(excluir_evento))
         .route_layer(middleware::from_fn(exigir_usuario_firebase))
@@ -282,8 +287,13 @@ async fn agendar_versao(
         )));
     }
 
-    if !payload.send_email || !crate::services::email::AVISOS_DE_VERSAO {
+    if !payload.send_email {
         versoes::registrar_emails(&firestore, &agendada.version, "skipped", 0).await?;
+        return Ok(Json(versoes::obter(&firestore, &agendada.version).await?));
+    }
+    // Interruptor do menu Email: desligado, o aviso fica só no sininho do Client.
+    if !crate::services::email::painel::ativo(&firestore).await {
+        versoes::registrar_emails(&firestore, &agendada.version, "paused", 0).await?;
         return Ok(Json(versoes::obter(&firestore, &agendada.version).await?));
     }
     let Some(email) = email else {
