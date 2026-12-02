@@ -52,7 +52,7 @@ const COLLECTION = "netplaySessions";
  * Jogos liberados para a dupla (ids do Lab): passam no SyncTest e no teste entre dois motores
  * (shmupx-engine/docs/NETPLAY.md). Só eles mostram o "Convidar para jogar", e só com o ROM no `roms.json`.
  */
-export const NETPLAY_GAMES = new Set<string>(["aero-fighters-2", "battle-garegga", "carrier-air-wing", "dodonpachi", "batsugun", "grind-stormer", "andro-dunos", "raiden-dx", "samurai-aces", "zed-blade"]);
+export const NETPLAY_GAMES = new Set<string>(["aero-fighters-2", "battle-garegga", "carrier-air-wing", "dodonpachi", "batsugun", "grind-stormer", "andro-dunos", "raiden-dx", "samurai-aces", "zed-blade", "ketsui", "dodonpachi-dai-ou-jou"]);
 
 export function netplayCertified(room: GameRoom): boolean {
   return NETPLAY_GAMES.has(room.id) && romsFor(room).length > 0;
