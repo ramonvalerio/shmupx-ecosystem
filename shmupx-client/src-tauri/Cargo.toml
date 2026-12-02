@@ -1,6 +1,6 @@
 [package]
 name = "shmupx-client"
-version = "0.1.35"
+version = "0.1.36"
 description = "ShmupX Client"
 authors = ["ShmupX"]
 license = ""
