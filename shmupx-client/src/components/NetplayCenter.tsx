@@ -316,7 +316,7 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
   const busy = flow !== null;
   const outgoing = flow && flow.role === "host" && flow.phase === "waiting" ? { partner: nameOf(flow), title: flow.room.title } : null;
 
-  // Convites para o chat da sala e o sininho (`NetplayInviteCards`): publicados só quando mudam. As
+  // Convites para o sininho (`NetplayInviteCards`) e o chat da sala (`ChatFeed`): publicados só quando mudam. As
   // ações passam pelo ref, então leem sempre o estado atual.
   const actionsRef = useRef({ accept, decline, cancel });
   actionsRef.current = { accept, decline, cancel };
@@ -340,7 +340,7 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
 }
 
 /**
- * Os convites de dupla como cartões, no chat da sala e no sininho: o recebido (Aceitar/Recusar; com o
+ * Os convites de dupla como cartões, no sininho: o recebido (Aceitar/Recusar; com o
  * jogo aberto, fica pendente) e o enviado (Cancelar). Não bloqueiam a tela.
  */
 export function NetplayInviteCards() {

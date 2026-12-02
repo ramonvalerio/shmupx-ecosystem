@@ -7,6 +7,7 @@ import type { ChatStatus } from "../data/useRoomChat";
 import { censor } from "../data/profanity";
 import { avatarOf, nickOf, usePublicProfiles } from "../data/publicProfile";
 import { REPORT_REASONS, reportMessage, useBlockedAuthors, type ReportReason } from "../data/chatSafety";
+import { useNetplayInvites, type NetplaySession } from "../data/netplay";
 
 interface ChatFeedProps {
   messages: ChatMessage[];
@@ -18,7 +19,11 @@ interface ChatFeedProps {
   roomId?: string;
   /** Texto quando não há mensagens (a visão "Só RobotX" tem o seu). */
   emptyText?: string;
+  /** Convites de dupla recebidos aparecem no meio das mensagens, só para este jogador (o convidado). */
+  showInvites?: boolean;
 }
+
+const NO_INVITES: NetplaySession[] = [];
 
 /** Menu aberto numa mensagem: escolher a ação, o motivo da denúncia ou confirmar o bloqueio. */
 type Panel = { id: string; stage: "menu" | "report" | "block" | "busy" } | { id: string; stage: "done"; text: string; failed?: boolean };
@@ -52,7 +57,7 @@ function ChatText({ text }: { text: string }) {
 // (presença, contagem da live) e a lista é a parte mais pesada dela.
 export default memo(ChatFeed);
 
-function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyText }: ChatFeedProps) {
+function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyText, showInvites }: ChatFeedProps) {
   const { t, locale } = useI18n();
   const feedRef = useRef<HTMLDivElement>(null);
   // Rolagem: o jogador está no fim (as novas aparecem sozinhas) ou leu mais acima (fica onde está).
@@ -60,9 +65,12 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
   const savedTop = useRef(0);
   const placed = useRef(false);
   const count = useRef(0);
-  count.current = messages.length;
+  const netplay = useNetplayInvites();
+  const invites = showInvites ? netplay.invites : NO_INVITES;
+  const inviteKey = invites.map((s) => s.id).join(",");
+  count.current = messages.length + invites.length;
   // Avatar de cada autor (perfil público), atualizado quando alguém troca.
-  const profiles = usePublicProfiles(messages.map((m) => m.authorId ?? ""));
+  const profiles = usePublicProfiles([...messages.map((m) => m.authorId ?? ""), ...invites.map((s) => s.hostUid)]);
   const { blocked, block, unblock } = useBlockedAuthors(playerId);
   const [panel, setPanel] = useState<Panel | null>(null);
 
@@ -88,6 +96,17 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
       feed.scrollTo({ top: feed.scrollHeight, behavior: "smooth" });
     }
   }, [messages, playerId]);
+
+  // Convite novo para este jogador: o chat desce até ele, mesmo se estava lendo mais acima.
+  const seenInvites = useRef("");
+  useLayoutEffect(() => {
+    const feed = feedRef.current;
+    const previous = new Set(seenInvites.current.split(","));
+    seenInvites.current = inviteKey;
+    if (!feed || feed.clientHeight === 0 || !inviteKey.split(",").some((id) => id && !previous.has(id))) return;
+    feed.scrollTo({ top: feed.scrollHeight, behavior: placed.current ? "smooth" : "auto" });
+    placed.current = true;
+  }, [inviteKey]);
 
   // Voltando para a sala (a tela estava escondida) ou mudando o tamanho da janela: o chat fica como
   // estava, no fim ou no ponto em que o jogador parou de ler.
@@ -133,12 +152,32 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
     }
   }
 
+  // Cada convite entra na ordem do tempo, antes da primeira mensagem mais nova que ele (ou no fim).
+  const invitesAt = new Map<number, NetplaySession[]>();
+  for (const session of invites) {
+    const index = messages.findIndex((m) => Date.parse(m.timestamp) >= session.createdAt);
+    const at = index < 0 ? messages.length : index;
+    invitesAt.set(at, [...(invitesAt.get(at) ?? []), session]);
+  }
+
   return (
     <div ref={feedRef} className="chat-feed" aria-live="polite" aria-busy={status === "loading"} onScroll={onScroll}>
       {status === "loading" && <p className="empty-state">{t("Carregando o chat da sala…")}</p>}
       {status === "error" && <p className="empty-state" role="alert">{t(error ?? "Não foi possível conectar ao chat da sala.")}</p>}
-      {status === "ready" && messages.length === 0 && <p className="empty-state">{emptyText ?? t("Nenhuma mensagem ainda. Diga oi para a sala!")}</p>}
-      {messages.map((message) => {
+      {status === "ready" && messages.length === 0 && invites.length === 0 && <p className="empty-state">{emptyText ?? t("Nenhuma mensagem ainda. Diga oi para a sala!")}</p>}
+      {messages.map((message, index) => <Fragment key={message.id}>
+        {(invitesAt.get(index) ?? []).map(renderInvite)}
+        {renderMessage(message)}
+      </Fragment>)}
+      {(invitesAt.get(messages.length) ?? []).map(renderInvite)}
+    </div>
+  );
+
+  function renderInvite(session: NetplaySession) {
+    return <InviteMessage key={session.id} session={session} profiles={profiles} busy={netplay.busy} accept={netplay.accept} decline={netplay.decline} />;
+  }
+
+  function renderMessage(message: ChatMessage) {
         // Só a resposta gerada neste PC é do RobotX: um jogador chamado "RobotX" não vira bot.
         const bot = Boolean(message.local) && message.author === "RobotX";
         const mine = Boolean(playerId && message.authorId === playerId);
@@ -202,7 +241,40 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
             </div>
           </article>
         );
-      })}
-    </div>
+  }
+}
+
+/**
+ * Convite de dupla recebido, como mensagem de quem convidou: só o convidado vê (o resto da sala não),
+ * com Recusar e Aceitar e jogar. Com o jogo aberto, fica pendente até a partida acabar.
+ */
+function InviteMessage({ session, profiles, busy, accept, decline }: {
+  session: NetplaySession;
+  profiles: ReturnType<typeof usePublicProfiles>;
+  busy: boolean;
+  accept: (session: NetplaySession) => void;
+  decline: (session: NetplaySession) => void;
+}) {
+  const { t, locale } = useI18n();
+  const host = nickOf(profiles, session.hostUid);
+  return (
+    <article className="chat-message is-invite" aria-labelledby={`chat-invite-${session.id}`}>
+      <span className="chat-avatar" aria-hidden="true"><img className="avatar-img" src={avatarOf(profiles, session.hostUid)} alt="" /></span>
+      <div className="chat-body">
+        <header>
+          <strong>{host}</strong>
+          <small className="chat-tag is-private">🔒 {t("Só você vê")}</small>
+          <time dateTime={new Date(session.createdAt).toISOString()}>{horario(new Date(session.createdAt).toISOString(), locale)}</time>
+        </header>
+        <div className="chat-invite">
+          <p id={`chat-invite-${session.id}`} className="chat-invite-title">{t("{name} convidou você para jogar {game} em dupla", { name: host, game: session.title })}</p>
+          <p className="chat-invite-text">{busy ? t("Você está em outra partida. O convite continua aqui até você terminar.") : t("Treino online: não vale ranking nem gasta ficha. Você é o jogador 2.")}</p>
+          <div className="netplay-chat-card-actions">
+            <button type="button" className="netplay-chat-decline" onClick={() => decline(session)}>{t("Recusar")}</button>
+            <button type="button" className="netplay-chat-accept" onClick={() => accept(session)} disabled={busy} title={busy ? t("Termine a partida atual para aceitar") : undefined}>{t("Aceitar e jogar")}</button>
+          </div>
+        </div>
+      </div>
+    </article>
   );
 }
