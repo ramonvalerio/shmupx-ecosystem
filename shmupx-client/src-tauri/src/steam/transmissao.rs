@@ -754,6 +754,7 @@ mod tests {
             tokio::time::sleep(Duration::from_secs(25)).await;
             let entries = room_entries(std::slice::from_ref(&game)).await.expect("room snapshot");
             let entry = entries.into_iter().find(|e| e.uid == "playertest").expect("player listed in the room");
+            assert_eq!(transmissao_ativas(vec![game.clone()]).await, vec!["playertest".to_string()], "live broadcast shown in the room");
             let base = format!("{}/v1/b/playertest/{}/", objects(), entry.session);
             let m = manifest(&base).await.unwrap().expect("manifest");
             let start = segments(&base, 0, m.segments).await.unwrap();
@@ -778,6 +779,7 @@ mod tests {
             stop.store(true, Ordering::Relaxed);
             let _ = viewer.kill();
             let _ = download.await;
+            assert!(transmissao_ativas(vec![game.clone()]).await.is_empty(), "ended broadcast gone from the room");
         });
         let events = std::fs::read_to_string(&viewer_out).unwrap();
         println!("{events}");
