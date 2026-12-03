@@ -512,6 +512,21 @@ export interface EmailSendResult {
 
 export type EmailAudience = "all" | "users" | "me";
 
+export interface BroadcastConfig {
+  enabled: boolean;
+  games: string[];
+  updated_at?: string;
+  updated_by?: string;
+}
+
+export function getBroadcastConfig(): Promise<BroadcastConfig> {
+  return adminRequest<BroadcastConfig>("/api/admin/broadcast");
+}
+
+export function setBroadcastConfig(input: { enabled: boolean; games: string[] }): Promise<BroadcastConfig> {
+  return adminRequest<BroadcastConfig>("/api/admin/broadcast", { method: "PUT", body: JSON.stringify(input) });
+}
+
 export function getEmailPanel(): Promise<EmailPanel> {
   return adminRequest<EmailPanel>("/api/admin/email");
 }

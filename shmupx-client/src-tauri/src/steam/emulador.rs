@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Debug, Default, Serialize)]
 pub struct BibliotecaEmulador {
@@ -30,6 +30,40 @@ pub fn ler(pasta: &Path, emulador: bool) -> BibliotecaEmulador {
     roms.sort();
     roms.dedup();
     BibliotecaEmulador { found, root: Some(pasta.to_string_lossy().into_owned()), roms, emulador }
+}
+
+pub fn vigiar_roms(app: AppHandle) {
+    use notify::{EventKind, RecursiveMode, Watcher};
+    std::thread::spawn(move || {
+        let (aviso, avisos) = std::sync::mpsc::channel::<bool>();
+        let vigia = notify::recommended_watcher(move |evento: notify::Result<notify::Event>| {
+            let Ok(evento) = evento else { return };
+            if matches!(evento.kind, EventKind::Access(_)) {
+                return;
+            }
+            for caminho in &evento.paths {
+                let nome = caminho.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if nome == super::roms_auto::NOME_DA_LISTA {
+                    let _ = aviso.send(true);
+                } else if nome.ends_with(".zip") {
+                    let _ = aviso.send(false);
+                }
+            }
+        });
+        let mut vigia = match vigia {
+            Ok(vigia) => vigia,
+            Err(e) => return log::warn!("roms: não deu para vigiar a pasta: {e}"),
+        };
+        if let Err(e) = vigia.watch(&crate::pastas::roms(), RecursiveMode::NonRecursive) {
+            return log::warn!("roms: não deu para vigiar a pasta: {e}");
+        }
+        while let Ok(mut lista) = avisos.recv() {
+            while let Ok(outra) = avisos.recv_timeout(std::time::Duration::from_secs(1)) {
+                lista |= outra;
+            }
+            let _ = app.emit("roms://pasta", lista);
+        }
+    });
 }
 
 /// ShmupX Engine (motor de emulação próprio, GroovyMAME): onde está o executável e onde ficam os

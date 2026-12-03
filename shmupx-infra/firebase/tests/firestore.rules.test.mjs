@@ -31,6 +31,9 @@ beforeEach(async () => {
       "events/private": { published: false, startsAt: now },
       "plans/pro": { name: "Pro", active: true },
       "plans/old": { name: "Old", active: false },
+      "config/broadcast": { enabled: false, games: ["ddonpach"] },
+      "config/other": { secret: true },
+      "broadcasts/alice": { game: "ddonpach", key: "upload-key", ended: false },
       "gameplays/run-a": { ownerId: "alice", status: "approved", createdAt: now },
       "gameplays/run-b": { ownerId: "bob", status: "analyzing", createdAt: now },
       "playerStats/alice_earthion": { ownerId: "alice", gameId: "earthion", credits: 3, seconds: 900 },
@@ -93,6 +96,16 @@ test("catalog and events require published filters", async () => {
   await assertSucceeds(getDocs(query(collection(store, "events"), where("published", "==", true), orderBy("startsAt"), limit(50))));
   await assertFails(getDocs(collection(store, "games")));
   await assertFails(getDoc(doc(store, "games/draft")));
+});
+
+test("broadcast: players read the kill switch; nobody writes it or reads relay records", async () => {
+  const store = db("alice");
+  await assertSucceeds(getDoc(doc(store, "config/broadcast")));
+  await assertFails(getDoc(doc(db(), "config/broadcast")));
+  await assertFails(setDoc(doc(store, "config/broadcast"), { enabled: true, games: [] }));
+  await assertFails(getDoc(doc(store, "config/other")));
+  await assertFails(getDoc(doc(store, "broadcasts/alice")));
+  await assertFails(setDoc(doc(store, "broadcasts/alice"), { game: "ddonpach" }));
 });
 
 test("plans: only active plans are readable and nobody writes from the client", async () => {
