@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+mod broadcast;
 mod email;
 
 use axum::extract::Path;
@@ -52,6 +53,7 @@ where
         .route("/api/admin/plans/{id}", put(salvar_plano).delete(excluir_plano))
         .route("/api/admin/roms", get(listar_roms))
         .route("/api/admin/roms/{id}", put(salvar_rom).delete(excluir_rom))
+        .route("/api/admin/broadcast", get(broadcast::read).put(broadcast::write))
         .route("/api/admin/email", get(email::ver_painel))
         .route("/api/admin/email/enabled", put(email::ligar_ou_desligar))
         .route("/api/admin/email/send", post(email::enviar))
