@@ -1,7 +1,9 @@
 """Libera uma versão do ShmupX Client para Windows: envia ao S3 o instalador e o ShmupX Portable, cria
 releases/{v} liberada e o aviso no sininho. O AppImage do Linux entra depois (publicar_linux.py).
 Uso: python publicar_windows.py 0.1.N notas.json [--obrigatoria]
-notas.json: {"titulo": "...", "features": ["..."], "fixes": ["..."]} (texto para o jogador)."""
+notas.json: {"titulo": "...", "features": ["..."], "fixes": ["..."]} (texto para o jogador).
+O ShmupX Portable saiu do produto (commit 990e135): só o instalador é publicado; o Portable entra se o
+arquivo existir, para versões que voltarem a tê-lo."""
 import datetime, hashlib, json, os, subprocess, sys, urllib.error, urllib.request
 
 RAIZ = "https://firestore.googleapis.com/v1/projects/shmupx-project-id/databases/(default)/documents"
@@ -18,7 +20,9 @@ TOKEN = os.environ.get("T") or subprocess.run(["gcloud", "auth", "print-access-t
 
 SETUP = f"{NSIS}/ShmupX_{versao}_x64-setup.exe"
 PORTABLE = f"{PORTATIL}/ShmupX-Portable-{versao}.exe"
-ARQUIVOS = {SETUP: f"ShmupX-Setup-{versao}.exe", PORTABLE: f"ShmupX-Portable-{versao}.exe"}
+ARQUIVOS = {SETUP: f"ShmupX-Setup-{versao}.exe"}
+if os.path.isfile(PORTABLE):
+    ARQUIVOS[PORTABLE] = f"ShmupX-Portable-{versao}.exe"
 
 
 def s(v): return {"stringValue": v}
@@ -37,9 +41,11 @@ def pedir(metodo, caminho, corpo=None):
 
 
 assert os.path.isfile(SETUP) and os.path.isfile(SETUP + ".sig"), "falta o instalador ou a assinatura"
-assert os.path.isfile(PORTABLE) and os.path.isfile(PORTABLE + ".sha256"), "falta o Portable ou o SHA-256"
-sha_portatil = open(PORTABLE + ".sha256", encoding="utf-8").read().split()[0].lower()
-assert sha_portatil == hashlib.sha256(open(PORTABLE, "rb").read()).hexdigest(), "o SHA-256 do Portable não confere"
+sha_portatil = None
+if PORTABLE in ARQUIVOS:
+    assert os.path.isfile(PORTABLE + ".sha256"), "falta o SHA-256 do Portable"
+    sha_portatil = open(PORTABLE + ".sha256", encoding="utf-8").read().split()[0].lower()
+    assert sha_portatil == hashlib.sha256(open(PORTABLE, "rb").read()).hexdigest(), "o SHA-256 do Portable não confere"
 try:
     atual = pedir("GET", f"releases/{versao}").get("fields", {})
 except urllib.error.HTTPError as e:
@@ -62,7 +68,7 @@ sig = open(SETUP + ".sig", encoding="utf-8").read().strip()
 campos = {
     "version": s(versao), "title": s(TITULO), "mandatory": b(obrigatoria),
     "installer": m({"url": s(SITE + ARQUIVOS[SETUP]), "signature": s(sig), "size": i(os.path.getsize(SETUP))}),
-    "portable": m({"url": s(SITE + ARQUIVOS[PORTABLE]), "sha256": s(sha_portatil), "size": i(os.path.getsize(PORTABLE))}),
+    **({"portable": m({"url": s(SITE + ARQUIVOS[PORTABLE]), "sha256": s(sha_portatil), "size": i(os.path.getsize(PORTABLE))})} if sha_portatil else {}),
     "status": s("scheduled"), "lead": s("urgent"), "scheduledAt": t(agora), "releaseAt": t(agora),
     "features": lista(FEATURES), "fixes": lista(FIXES), "rules": lista([]), "scripts": lista([]),
     "auto": atual.get("auto", m({})), "autoUpdate": b(True), "notesOnly": b(False),
