@@ -51,7 +51,7 @@ pub async fn iniciar_corrida_safe(
     let pela_memoria = steam_app_id.is_none()
         && jogo_pid.is_some()
         && rom.as_deref().is_some_and(crate::steam::telemetria::rom_pela_memoria);
-    let manter_video = super::destino::gravar_gameplays(&app) && live_broadcast.is_none();
+    let manter_video = super::destino::gravar_gameplays() && live_broadcast.is_none();
     let gravar = !pela_memoria || manter_video;
     if gravar && !ffmpeg::is_ffmpeg_available() {
         return Err("FFmpeg não encontrado: reinstale o ShmupX Client".into());
@@ -75,10 +75,9 @@ pub async fn iniciar_corrida_safe(
             (None, None, jogo_pid)
         }
         None => {
-            // Pasta escolhida em Configurações › Armazenamento (padrão: dados do app). Cada run
-            // preserva seu vídeo mesmo se outra começar durante a análise. O nome é local (a
+            // Pasta `recordings`, ao lado do Client. Cada run preserva seu vídeo mesmo se outra começar durante a análise. O nome é local (a
             // gravação começa antes de o backend devolver o id da run).
-            let data_dir = super::destino::pasta_das_gravacoes(&app)?;
+            let data_dir = super::destino::pasta_das_gravacoes()?;
             let carimbo = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())
@@ -399,7 +398,7 @@ fn registrar_sem_envio(app: &AppHandle, job: &AnaliseJob, placar: &Placar, falha
 /// Resultado aceito: guarda a run no ranking local, avisa a interface (placar, posição, pódio e se
 /// ficou no ranking online) e decide a live da run: no top 3, vai para o canal oficial da ShmupX.
 fn run_enviada(app: &AppHandle, job: &AnaliseJob, placar: Placar, resposta: backend::SubmeterRunResponse) {
-    pendentes::remover(app, &job.run_id);
+    pendentes::remover(&job.run_id);
     super::ranking_local::registrar(app, entrada_local(job, &placar, resposta.online, false));
     // Vídeo só para a validação ("Gravar gameplays" desmarcado ou live): sai depois do envio.
     if !job.manter_video {
@@ -577,7 +576,7 @@ async fn analisar_e_enviar(app: &AppHandle, job: AnaliseJob) {
     };
     log::warn!("capture: run {} não enviada: {erro}", job.run_id);
     // O vídeo fica: o jogador pode analisar de novo (Ranking da sala › Analisar de novo).
-    pendentes::guardar(app, RunPendente {
+    pendentes::guardar(RunPendente {
         run_id: job.run_id.clone(),
         jogo_id: job.jogo_id.clone(),
         uid: pendentes::uid_do_token(&job.token),
@@ -594,14 +593,14 @@ async fn analisar_e_enviar(app: &AppHandle, job: AnaliseJob) {
 #[tauri::command]
 pub fn runs_pendentes(app: AppHandle, uid: Option<String>) -> Vec<RunPendente> {
     let uid = uid.or_else(|| app.state::<SessionState>().snapshot().token.as_deref().and_then(pendentes::uid_do_token));
-    pendentes::listar(&app, uid.as_deref())
+    pendentes::listar(uid.as_deref())
 }
 
 /// Analisa de novo o vídeo de uma run "Não enviada" e envia o resultado. Entra na mesma fila
 /// das análises; o andamento chega pelo evento `run://analysis` com o `run_id`.
 #[tauri::command]
 pub fn reanalisar_run(app: AppHandle, run_id: String) -> Result<(), String> {
-    let run = pendentes::buscar(&app, &run_id).ok_or("run não encontrada entre as não enviadas")?;
+    let run = pendentes::buscar(&run_id).ok_or("run não encontrada entre as não enviadas")?;
     if !run.video_path.is_file() {
         return Err("o vídeo desta run não está mais no disco".into());
     }
@@ -626,8 +625,8 @@ fn apagar_video(video: &std::path::Path) {
 /// fosse só para a validação ("Gravar gameplays" desmarcado).
 #[tauri::command]
 pub fn descartar_run_pendente(app: AppHandle, run_id: String) {
-    if let Some(run) = pendentes::buscar(&app, &run_id) {
-        pendentes::remover(&app, &run_id);
+    if let Some(run) = pendentes::buscar(&run_id) {
+        pendentes::remover(&run_id);
         if run.temporario {
             apagar_video(&run.video_path);
         }

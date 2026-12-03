@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { markScreenForRestore } from "./estadoLocal";
@@ -24,16 +22,11 @@ export type AutoUpdateState =
  * jogo, gravação ou live em andamento (`busy`): espera acabar. No Windows o instalador roda em modo
  * silencioso (tauri.conf.json › updater.windows.installMode "quiet"), sem a tela do Setup, e reabre
  * o Client no fim.
- *
- * No ShmupX Portable o aviso é o mesmo, mas o pacote é o próximo ShmupX-Portable-<versão>.exe
- * (`portatil_baixar`, SHA-256 conferido no Rust): ao atualizar, ele abre e o Client fecha.
  */
 export function useAutoUpdate(busy: boolean) {
   const [state, setState] = useState<AutoUpdateState>({ status: "idle" });
   const pending = useRef<Update | null>(null);
   const running = useRef(false);
-  const portable = useRef<Promise<boolean> | null>(null);
-  const isPortable = () => (portable.current ??= invoke<boolean>("portatil_ativo").catch(() => false));
   /** O jogador escolheu "Depois": fica só o botão "Reiniciar e atualizar". */
   const [postponed, setPostponed] = useState(false);
 
@@ -46,20 +39,6 @@ export function useAutoUpdate(busy: boolean) {
       let total: number | null = null;
       let received = 0;
       setState({ status: "downloading", version: update.version, progress: null });
-      if (await isPortable()) {
-        const stop = await listen<{ recebido: number; total: number | null }>("portatil://progresso", (event) => {
-          const { recebido, total: size } = event.payload;
-          setState({ status: "downloading", version: update.version, progress: size ? recebido / size : null });
-        });
-        try {
-          await invoke("portatil_baixar", { versao: update.version });
-        } finally {
-          stop();
-        }
-        pending.current = update;
-        setState({ status: "ready", version: update.version, notes: update.body });
-        return;
-      }
       await update.download((event) => {
         if (event.event === "Started") total = event.data.contentLength ?? null;
         if (event.event === "Progress") {
@@ -92,11 +71,6 @@ export function useAutoUpdate(busy: boolean) {
     // A versão nova abre na mesma tela (no Windows o instalador fecha o app antes do relaunch).
     markScreenForRestore();
     try {
-      if (await isPortable()) {
-        // Abre o ShmupX Portable novo (ele descompacta e abre a versão nova) e fecha este.
-        await invoke("portatil_instalar", { versao: update.version });
-        return;
-      }
       await update.install();
       // No Windows o instalador fecha e reabre o app; no Linux o pacote é trocado com o app aberto
       // e é preciso reiniciar para entrar na versão nova.

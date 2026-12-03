@@ -27,11 +27,11 @@ fn vivo(pid: u32) -> bool {
 }
 
 /// Grava o treino, se "Gravar gameplays" estiver marcado. Uma falha só vai para o log: o treino segue.
-async fn gravar(app: &AppHandle, pid: u32, steam_app_id: Option<u32>) -> Option<crate::capture::gravacao::Gravacao> {
-    if !crate::capture::destino::gravar_gameplays(app) || !crate::capture::ffmpeg::is_ffmpeg_available() {
+async fn gravar(pid: u32, steam_app_id: Option<u32>) -> Option<crate::capture::gravacao::Gravacao> {
+    if !crate::capture::destino::gravar_gameplays() || !crate::capture::ffmpeg::is_ffmpeg_available() {
         return None;
     }
-    let pasta = crate::capture::destino::pasta_das_gravacoes(app).inspect_err(|e| log::warn!("treino: sem pasta para gravar: {e}")).ok()?;
+    let pasta = crate::capture::destino::pasta_das_gravacoes().inspect_err(|e| log::warn!("treino: sem pasta para gravar: {e}")).ok()?;
     let carimbo = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
     let video = pasta.join(format!("shmupx_treino_{carimbo}.mp4"));
     match crate::capture::gravacao::iniciar_do_jogo(&video, Some(pid), steam_app_id).await {
@@ -48,8 +48,7 @@ async fn gravar(app: &AppHandle, pid: u32, steam_app_id: Option<u32>) -> Option<
 /// gravação, se houver).
 pub fn acompanhar(app: AppHandle, pid: u32, steam_app_id: Option<u32>) {
     crate::util::travar(treinos()).insert(pid);
-    let gravando = app.clone();
-    let gravacao = tauri::async_runtime::spawn(async move { gravar(&gravando, pid, steam_app_id).await });
+    let gravacao = tauri::async_runtime::spawn(async move { gravar(pid, steam_app_id).await });
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;

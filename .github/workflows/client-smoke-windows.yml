@@ -48,7 +48,7 @@ jobs:
 
       - name: FFmpeg do pacote
         run: |
-          $ff = Join-Path $env:PASTA "ffmpeg\ffmpeg.exe"
+          $ff = Join-Path $env:PASTA "bin\ffmpeg\ffmpeg.exe"
           if (-not (Test-Path $ff)) { $ff = (Get-ChildItem $env:PASTA -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName }
           & $ff -hide_banner -version | Select-Object -First 1
           "exit=$LASTEXITCODE"
@@ -75,7 +75,7 @@ jobs:
           $p = Start-Process $exe -PassThru
           Start-Sleep -Seconds 40
           if ($p.HasExited) { "Client FECHOU sozinho com o código $($p.ExitCode) (0x{0:X})" -f $p.ExitCode; $falhou = $true } else { "Client continua aberto depois de 40 s"; $p.Kill() }
-          $log = Join-Path $env:LOCALAPPDATA "com.shmupx.client\logs\ShmupX.log"
+          $log = Join-Path $env:PASTA "user-data\logs\ShmupX.log"
           if (Test-Path $log) { "--- log do Client"; Get-Content $log -Tail 40 }
           Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue | Select-Object -First 5 TimeCreated, ProviderName, Message | Format-List
           if ($falhou) { throw "o Client não ficou aberto" }

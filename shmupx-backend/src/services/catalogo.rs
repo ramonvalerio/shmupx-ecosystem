@@ -34,7 +34,7 @@ const URL_MAXIMA: usize = 300;
 /// Plataformas do catálogo (as mesmas do Lab antigo). Qualquer outro valor é recusado.
 const PLATAFORMAS: [&str; 9] =
     ["steam", "mister", "megadrive", "neogeo", "arcade", "xbox360", "playstation", "switch", "other"];
-/// Onde o jogo pode ser jogado no ShmupX (mais de uma): Steam, emulador (Fightcade/FBNeo) e MiSTer.
+/// Onde o jogo pode ser jogado no ShmupX (mais de uma): Steam, emulador e MiSTer.
 const ONDE_JOGAR: [&str; 3] = ["steam", "emulator", "mister"];
 /// Formatos competitivos que o jogo suporta: pontuação, 1 crédito e caravana.
 pub(crate) const MODOS: [&str; 3] = ["highscore", "1cc", "caravan"];
@@ -45,7 +45,7 @@ pub(crate) const MODOS: [&str; 3] = ["highscore", "1cc", "caravan"];
 #[serde(deny_unknown_fields)]
 pub struct JogoEntrada {
     pub title: String,
-    /// `0` = jogo sem Steam (Fightcade, emulador): a detecção por Steam simplesmente não casa.
+    /// `0` = jogo sem Steam (emulador): a detecção por Steam simplesmente não casa.
     pub steam_app_id: i64,
     pub max_duration_segundos: i64,
     pub published: bool,

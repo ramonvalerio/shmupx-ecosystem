@@ -1,7 +1,7 @@
 //! Comandos da live e da conexão do YouTube (Configurações › Integrações).
 
 use serde_json::Value;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 
 use super::{conduzir, Abertura, Estado, LiveState};
 use crate::auth::oauth;
@@ -95,16 +95,12 @@ pub async fn live_iniciar(
     if run.0.lock().await.is_some() {
         return Err("Termine a gravação da run antes de começar uma live.".into());
     }
-    let log = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("pasta de dados indisponível: {e}"))?
-        .join("live.ffmpeg.log");
+    let log = crate::pastas::dados().join("live.ffmpeg.log");
     if let Some(pasta) = log.parent() {
         let _ = std::fs::create_dir_all(pasta);
     }
     // A cópia da live (para o destaque do top 3) fica na pasta das gravações.
-    let pasta = crate::capture::destino::pasta_das_gravacoes(&app)?;
+    let pasta = crate::capture::destino::pasta_das_gravacoes()?;
     let estado = live.inner().clone();
     if !estado.reservar() {
         return Err("Já existe uma live em andamento.".into());

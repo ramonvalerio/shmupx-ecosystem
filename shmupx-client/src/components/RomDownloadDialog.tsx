@@ -21,10 +21,8 @@ export function RomDownloadDialog({ rooms }: { rooms: GameRoom[] }) {
   const status = v.stage === "reading"
     ? t("Lendo a lista de ROMs…")
     : finished
-      ? v.noCatalog
-        ? t("Entre na sua conta para baixar os ROMs dos jogos do ShmupX.")
-        : v.noList
-          ? t("Esta pasta não tem o arquivo roms.json, então não há ROMs para baixar.")
+      ? v.noList
+        ? t("A pasta roms não tem o arquivo roms.json, então não há ROMs para baixar.")
         : v.total === 0
           ? t("Todos os ROMs da lista já estão nesta pasta.")
           : t("{done} de {total} ROMs baixados.", { done: String(v.done.length), total: String(v.total) })

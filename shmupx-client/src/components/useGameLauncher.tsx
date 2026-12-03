@@ -5,7 +5,7 @@ import { useI18n } from "../i18n";
 import type { GameMode, GameRoom, PlayOn } from "../types/room";
 import { rankedLaunchFields } from "../data/playerCard";
 import { caravanSecondsOf, misterEntryMatches, playableMode, playModesFor, setPendingRunEvent, setPendingRunMode } from "../data/gameModes";
-import { readEmulatorLibrary, romsFor, systemFor } from "../data/emulatorLibrary";
+import { romsFor, systemFor } from "../data/emulatorLibrary";
 import { emulatorVideoForLaunch } from "../data/emulatorSettings";
 import { readEmulatorControls } from "../data/emulatorControls";
 import { misterAuth, readMisterPlayer, saveMisterPlayer, type MisterMenuGame } from "../data/misterPlayer";
@@ -316,7 +316,7 @@ export function useGameLauncher(room: GameRoom, { onLive, recordingWindowed = fa
           throw failure;
         }
       } else {
-        await invoke("inicializar_jogo_emulador", { jogoId: room.id, roms: romsFor(room), sistema: systemFor(room), pasta: readEmulatorLibrary()?.root || null, treino: forPractice, janela: !forPractice && recordingWindowed, motorVideo: emulatorVideoForLaunch(), motorControles: readEmulatorControls(),
+        await invoke("inicializar_jogo_emulador", { jogoId: room.id, roms: romsFor(room), sistema: systemFor(room), treino: forPractice, janela: !forPractice && recordingWindowed, motorVideo: emulatorVideoForLaunch(), motorControles: readEmulatorControls(),
           ...(await rankedLaunchFields(caravanSecondsOf(room), chosenMode === "caravan", !forPractice)) });
       }
       if (forPractice) setNotice(t("Modo treino: {game} abre sem gastar ficha.", { game: room.title }));

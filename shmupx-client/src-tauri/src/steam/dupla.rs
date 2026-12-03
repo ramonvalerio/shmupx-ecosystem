@@ -70,8 +70,81 @@ impl Dupla {
 /// Abre uma porta UDP, pergunta o endereço público ao STUN e devolve a porta (já fechada, para o
 /// motor abrir) com os endereços: rede local, público e a própria máquina (teste no mesmo PC).
 #[tauri::command]
-pub async fn dupla_preparar() -> Result<PreparoDupla, String> {
+pub async fn dupla_preparar(app: AppHandle) -> Result<PreparoDupla, String> {
+    #[cfg(windows)]
+    if let Some(motor) = super::emulador::motor(&app) {
+        tauri::async_runtime::spawn_blocking(move || firewall::liberar(&motor.exe)).await.map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    let _ = app;
     tauri::async_runtime::spawn_blocking(preparar).await.map_err(|e| e.to_string())?
+}
+
+#[cfg(windows)]
+mod firewall {
+    use std::path::{Path, PathBuf};
+
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+    use crate::inicio::janela;
+
+    const PEDIDO: &str = "Para jogar em dupla online, o Windows precisa liberar o ShmupX Emulator no firewall.\n\nClique em OK e confirme na janela do Windows que vai aparecer. Isso só é pedido uma vez.\n\n\nTo play online co-op, Windows needs to allow ShmupX Emulator through the firewall.\n\nClick OK and confirm in the Windows prompt that appears. You'll only be asked once.";
+
+    fn marca() -> PathBuf {
+        crate::pastas::dados().join("firewall-dupla.txt")
+    }
+
+    pub fn liberar(exe: &Path) {
+        let caminho = exe.to_string_lossy().into_owned();
+        if std::fs::read_to_string(marca()).is_ok_and(|m| m == caminho) {
+            return;
+        }
+        if caminho.contains(['"', '&', '%', '^', '|', '<', '>']) {
+            log::warn!("dupla: caminho do motor com caractere que o netsh não aceita: {caminho}");
+            return;
+        }
+        if janela::mensagem(PEDIDO, janela::MB_OKCANCEL | janela::MB_ICONINFORMATION) != janela::IDOK {
+            return;
+        }
+        let parametros = format!(
+            "/c netsh advfirewall firewall delete rule name=all program=\"{caminho}\" & netsh advfirewall firewall add rule name=\"ShmupX Emulator\" description=\"Dupla online do ShmupX\" dir=in action=allow program=\"{caminho}\" enable=yes profile=any"
+        );
+        match como_administrador("cmd.exe", &parametros) {
+            Ok(0) => {
+                if let Err(e) = std::fs::write(marca(), &caminho) {
+                    log::warn!("dupla: firewall liberado, mas não deu para guardar a marca: {e}");
+                }
+            }
+            Ok(codigo) => log::warn!("dupla: netsh terminou com {codigo}"),
+            Err(e) => log::warn!("dupla: firewall não liberado: {e}"),
+        }
+    }
+
+    fn como_administrador(programa: &str, parametros: &str) -> Result<u32, String> {
+        let (verbo, programa, parametros) = (HSTRING::from("runas"), HSTRING::from(programa), HSTRING::from(parametros));
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS,
+            lpVerb: PCWSTR(verbo.as_ptr()),
+            lpFile: PCWSTR(programa.as_ptr()),
+            lpParameters: PCWSTR(parametros.as_ptr()),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        let mut codigo = 0u32;
+        unsafe {
+            ShellExecuteExW(&mut info).map_err(|e| e.to_string())?;
+            let _ = WaitForSingleObject(info.hProcess, INFINITE);
+            let resultado = GetExitCodeProcess(info.hProcess, &mut codigo);
+            let _ = CloseHandle(info.hProcess);
+            resultado.map_err(|e| e.to_string())?;
+        }
+        Ok(codigo)
+    }
 }
 
 fn preparar() -> Result<PreparoDupla, String> {

@@ -4,7 +4,7 @@ import { useDialogFocus } from "./useDialogFocus";
 import MisterConnect from "./MisterConnect";
 import type { GameRoom } from "../types/room";
 import { saveSteamLibrary, scanSteam } from "../data/steamLibrary";
-import { chooseEmulatorFolder, publish as saveEmulatorLibrary, useEmulatorLibrary } from "../data/emulatorLibrary";
+import { importEmulator, openRomsFolder, useEmulatorLibrary } from "../data/emulatorLibrary";
 import { usePlatformOwnership } from "../data/platforms";
 import type { PlayOn } from "../types/room";
 import DialogClose from "./DialogClose";
@@ -12,7 +12,7 @@ import { errorMessage } from "../data/errorMessage";
 
 const SOURCES = [
   { id: "steam", title: "Steam", icon: "S", detail: "Biblioteca da Steam", short: "Importe os jogos instalados na sua Steam.", cta: "Importar agora", body: "Leia os jogos instalados na Steam deste computador para marcar na coleção os que você tem." },
-  { id: "emulator", title: "Emulador", icon: "E", detail: "ROMs do ShmupX Emulator", short: "Importe os ROMs (.zip) deste computador.", cta: "Escolher pasta de ROMs", body: "Leia os ROMs deste computador para marcar na coleção os jogos que você tem. Eles abrem no ShmupX Emulator." },
+  { id: "emulator", title: "Emulador", icon: "E", detail: "ROMs do ShmupX Emulator", short: "Importe os ROMs (.zip) da pasta roms, ao lado do ShmupX.", cta: "Importar ROMs", body: "Leia os ROMs da pasta roms para marcar na coleção os jogos que você tem. Eles abrem no ShmupX Emulator." },
   { id: "mister", title: "MiSTer FPGA", icon: "M", detail: "Jogos do MiSTer na rede", short: "Importe os jogos do seu MiSTer pela rede.", cta: "Conectar MiSTer", body: "Informe o IP do MiSTer (Menu › Sistema mostra o endereço). Os jogos de arcade, Mega Drive e Neo Geo dele que têm sala no ShmupX ficam marcados na coleção, e as partidas valem para o ranking." },
 ] as const;
 
@@ -62,12 +62,8 @@ export default function ImportGamesDialog({ onClose, onViewCollection, rooms = [
     saveSteamLibrary(result.games.filter((g) => g.installed).map((g) => g.app_id), result.games.length);
     setImportedHere(true);
   });
-  /** Emulador: abre a janela do sistema na pasta dos ROMs e importa a pasta escolhida (cancelar não muda nada). */
-  const pickRomFolder = () => run("emulator", async () => {
-    const result = await chooseEmulatorFolder(t("Pasta de ROMs"));
-    if (!result) return;
-    if (!result.found) throw new Error("Não encontramos ROMs (arquivos .zip) nessa pasta. Escolha a pasta onde estão os ROMs dos seus jogos.");
-    saveEmulatorLibrary({ root: result.root ?? "", roms: result.roms, importedAt: Date.now() });
+  const importRoms = () => run("emulator", async () => {
+    await importEmulator();
     setImportedHere(true);
   });
   const refreshLibrary = (id: PlayOn) => run(id, async () => { await playable.library(id).refresh(rooms); }, true);
@@ -107,7 +103,8 @@ export default function ImportGamesDialog({ onClose, onViewCollection, rooms = [
               {error && <p className="import-card-error" role="alert">{t(error)}</p>}
               <div className="import-card-foot">
                 {item.id === "steam" && !connected && <button type="button" className="import-card-cta" disabled={locked} onClick={() => void importSteamNow()}>{t(busy ? "Importando…" : item.cta)}</button>}
-                {item.id === "emulator" && <button type="button" className="import-card-cta" disabled={locked} onClick={() => void pickRomFolder()}>{t(busy && !refreshing ? "Abrindo…" : connected ? "Alterar pasta" : item.cta)}</button>}
+                {item.id === "emulator" && !connected && <button type="button" className="import-card-cta" disabled={locked} onClick={() => void importRoms()}>{t(busy && !refreshing ? "Importando…" : item.cta)}</button>}
+                {item.id === "emulator" && <button type="button" className="import-card-secondary" onClick={() => void openRomsFolder().catch((error) => setCardError({ id: item.id, message: errorMessage(error) }))}>{t("Abrir pasta de ROMs")}</button>}
                 {item.id === "mister" && <button type="button" className="import-card-cta" disabled={locked} onClick={() => setSourceId(item.id)}>{t(connected ? "Gerenciar" : item.cta)}</button>}
                 {actions}
               </div>

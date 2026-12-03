@@ -13,10 +13,9 @@
 //!    `roms-catalogo.json` nos dados do app, para valer também sem internet. É ele que manda: um jogo
 //!    novo ou um endereço trocado no Lab chega a todos sem o jogador atualizar arquivo nenhum.
 //!
-//! Ao abrir o Client e ao atualizar a biblioteca, os ROMs da lista que o jogador ainda não tem (em
-//! nenhuma pasta lida) são baixados para a pasta de ROMs dele (a escolhida ou a padrão `roms`), com ou
-//! sem `roms.json` nela, só os de jogos publicados pelo Lab (a interface informa os ids) e os que eles
-//! exigem. Um ROM já presente nunca é baixado de novo.
+//! Ao abrir o Client e ao atualizar a biblioteca, os ROMs dos jogos do `roms.json` da pasta `roms`
+//! (e os que eles exigem) que o jogador ainda não tem são baixados para essa pasta. Sem `roms.json`,
+//! nada é baixado. Um ROM já presente nunca é baixado de novo.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -67,7 +66,7 @@ pub struct ResultadoDownload {
     pub falhas: Vec<String>,
     /// Já havia um download em andamento: este pedido não fez nada.
     pub em_andamento: bool,
-    /// Mantido para a interface antiga: o download não depende mais do `roms.json` (sempre `false`).
+    /// Não há `roms.json` na pasta `roms`: nada foi baixado.
     pub sem_lista: bool,
 }
 
@@ -95,7 +94,7 @@ const INTERVALO_PROGRESSO: Duration = Duration::from_millis(120);
 
 static EM_ANDAMENTO: AtomicBool = AtomicBool::new(false);
 
-/// `roms.json` dentro da pasta `roms` (a padrão ou a da instalação portátil).
+/// `roms.json` dentro da pasta `roms`.
 pub fn arquivo_da_lista(pasta_roms: &Path) -> PathBuf {
     pasta_roms.join("roms.json")
 }
@@ -145,9 +144,9 @@ fn do_arquivo(arquivo: &Path) -> BTreeMap<String, Entrada> {
 
 /// A lista padrão, com o `roms.json` do jogador por cima e o catálogo do Lab por cima de tudo. Ler
 /// nunca cria arquivo.
-fn lista(arquivo: &Path, catalogo: Option<&Path>) -> BTreeMap<String, Entrada> {
+fn lista(proprio: BTreeMap<String, Entrada>, catalogo: Option<&Path>) -> BTreeMap<String, Entrada> {
     let mut lista = interpretar(MODELO).unwrap_or_default();
-    lista.extend(do_arquivo(arquivo));
+    lista.extend(proprio);
     if let Some(catalogo) = catalogo {
         lista.extend(do_arquivo(catalogo));
     }
@@ -264,12 +263,11 @@ fn roms_da_lista(lista: &BTreeMap<String, Entrada>) -> BTreeMap<String, RomDoJog
 
 /// Id do jogo → ROM (e sistema): a lista padrão, o `roms.json` da pasta e o catálogo do Lab.
 pub fn roms_dos_jogos(pasta_roms: &Path, catalogo: Option<&Path>) -> BTreeMap<String, RomDoJogo> {
-    roms_da_lista(&lista(&arquivo_da_lista(pasta_roms), catalogo))
+    roms_da_lista(&lista(do_arquivo(&arquivo_da_lista(pasta_roms)), catalogo))
 }
 
-/// Só os jogos publicados (`permitidos`: ids do catálogo, da interface) e as entradas que eles exigem.
-fn so_publicados(mut lista: BTreeMap<String, Entrada>, permitidos: &[String]) -> BTreeMap<String, Entrada> {
-    let mut ficam: Vec<String> = lista.keys().filter(|n| permitidos.contains(n)).cloned().collect();
+fn com_exigidos(mut lista: BTreeMap<String, Entrada>, ids: &[String]) -> BTreeMap<String, Entrada> {
+    let mut ficam: Vec<String> = lista.keys().filter(|n| ids.contains(n)).cloned().collect();
     let mut i = 0;
     while i < ficam.len() {
         if let Some(entrada) = lista.get(&ficam[i]) {
@@ -280,11 +278,6 @@ fn so_publicados(mut lista: BTreeMap<String, Entrada>, permitidos: &[String]) ->
             }
         }
         i += 1;
-    }
-    let fora: Vec<&String> = lista.keys().filter(|n| !ficam.contains(n)).collect();
-    if !fora.is_empty() {
-        // Aviso (o log do Client instalado só guarda avisos e erros): o jogador vê por que não baixou.
-        log::warn!("roms: fora do download (sem jogo publicado no ShmupX): {}", fora.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", "));
     }
     lista.retain(|n, _| ficam.contains(n));
     lista
@@ -345,16 +338,20 @@ async fn baixar(cliente: &reqwest::Client, url: &str, destino: PathBuf, andament
     .map_err(|e| e.to_string())?
 }
 
-/// Baixa para `pasta` os ROMs da lista (a padrão, o `roms.json` da pasta, se houver, e o catálogo do
-/// Lab) que não estão em `tem` (os ROMs já lidos neste PC), só os de jogos publicados (`permitidos`:
-/// ids) e os que eles exigem. Não depende de a pasta ter `roms.json`, e não cria o arquivo.
-/// O andamento vai para `progresso` (sempre termina com a fase `fim`, mesmo sem nada a baixar).
-pub async fn baixar_faltando(pasta: &Path, catalogo: Option<&Path>, tem: &[String], permitidos: &[String], progresso: &(dyn Fn(Progresso) + Sync)) -> ResultadoDownload {
+/// Baixa para `pasta` os ROMs dos jogos do `roms.json` dela (e os que eles exigem) que não estão em
+/// `tem` (os ROMs já lidos neste PC). Os endereços vêm da lista padrão, do `roms.json` e do catálogo
+/// do Lab, nessa ordem. Sem `roms.json`, nada é baixado. O andamento vai para `progresso` (sempre
+/// termina com a fase `fim`, mesmo sem nada a baixar).
+pub async fn baixar_faltando(pasta: &Path, catalogo: Option<&Path>, tem: &[String], progresso: &(dyn Fn(Progresso) + Sync)) -> ResultadoDownload {
     if EM_ANDAMENTO.swap(true, Ordering::SeqCst) {
         return ResultadoDownload { em_andamento: true, ..Default::default() };
     }
     let mut resultado = ResultadoDownload::default();
-    let lista = so_publicados(lista(&arquivo_da_lista(pasta), catalogo), permitidos);
+    let arquivo = arquivo_da_lista(pasta);
+    resultado.sem_lista = !arquivo.is_file();
+    let proprio = do_arquivo(&arquivo);
+    let pedidos: Vec<String> = proprio.keys().cloned().collect();
+    let lista = if pedidos.is_empty() { BTreeMap::new() } else { com_exigidos(lista(proprio, catalogo), &pedidos) };
     let nomes = faltando(&lista, tem);
     let total = nomes.len();
     progresso(Progresso { fase: "inicio", total, ..Default::default() });
@@ -416,7 +413,7 @@ mod tests {
 
     #[test]
     fn rom_vem_do_nome_do_zip() {
-        assert_eq!(rom_da_url("https://archive.org/download/fightcaderoms/sonicwi2.zip").as_deref(), Some("sonicwi2"));
+        assert_eq!(rom_da_url("https://archive.org/download/roms/sonicwi2.zip").as_deref(), Some("sonicwi2"));
         assert_eq!(rom_da_url("https://x/y/DDonPach.ZIP?download=1#a").as_deref(), Some("ddonpach"));
         assert_eq!(rom_da_url("https://x/y/aero-fighters-2.zip"), None);
         assert_eq!(rom_da_url("https://x/y/sonicwi2.7z"), None);
@@ -456,12 +453,23 @@ mod tests {
     }
 
     #[test]
-    fn so_baixa_jogos_publicados_e_o_que_eles_exigem() {
+    fn so_baixa_os_jogos_pedidos_e_o_que_eles_exigem() {
         let lista = de(
             r#"{"aero-fighters-2":{"download":"https://x/sonicwi2.zip","require":["neogeo"]},"neogeo":{"download":"https://x/neogeo.zip"},"kof98":{"download":"https://x/kof98.zip","require":["neogeo"]}}"#,
         );
-        let ficam = so_publicados(lista, &["aero-fighters-2".into()]);
+        let ficam = com_exigidos(lista, &["aero-fighters-2".into()]);
         assert_eq!(ficam.keys().cloned().collect::<Vec<_>>(), ["aero-fighters-2", "neogeo"]);
+    }
+
+    #[tokio::test]
+    async fn sem_roms_json_nada_e_baixado() {
+        let pasta = std::env::temp_dir().join(format!("shmupx-roms-sem-lista-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let fases = std::sync::Mutex::new(Vec::new());
+        let resultado = baixar_faltando(&pasta, None, &[], &|p| fases.lock().unwrap().push((p.fase, p.total))).await;
+        assert!(resultado.sem_lista && resultado.baixados.is_empty() && resultado.falhas.is_empty());
+        assert_eq!(fases.into_inner().unwrap(), [("inicio", 0), ("fim", 0)]);
+        std::fs::remove_dir_all(&pasta).unwrap();
     }
 
     #[test]
@@ -471,7 +479,7 @@ mod tests {
         std::fs::create_dir_all(&roms).unwrap();
         let arquivo = arquivo_da_lista(&roms);
         assert_eq!(arquivo, roms.join("roms.json"));
-        assert_eq!(lista(&arquivo, None).len(), interpretar(MODELO).unwrap().len());
+        assert_eq!(lista(do_arquivo(&arquivo), None).len(), interpretar(MODELO).unwrap().len());
         assert!(!arquivo.exists(), "ler a lista não cria o arquivo");
         // Arquivo antigo (chaves pelo ROM) ou do jogador: a lista padrão continua valendo.
         std::fs::write(&arquivo, r#"{"meu-jogo":{"download":"https://x/meujogo.zip"}}"#).unwrap();
@@ -506,19 +514,19 @@ mod tests {
     async fn baixa_a_lista() {
         let pasta = std::env::temp_dir().join(format!("shmupx-roms-teste-{}", std::process::id())).join("roms");
         std::fs::create_dir_all(&pasta).unwrap();
-        let todos: Vec<String> = interpretar(MODELO).unwrap().keys().cloned().collect();
+        std::fs::write(arquivo_da_lista(&pasta), MODELO).unwrap();
+        let todos = interpretar(MODELO).unwrap().len();
         let fases = std::sync::Mutex::new(Vec::new());
-        let resultado = baixar_faltando(&pasta, None, &[], &todos, &|p| fases.lock().unwrap().push(p.fase)).await;
+        let resultado = baixar_faltando(&pasta, None, &[], &|p| fases.lock().unwrap().push(p.fase)).await;
         assert!(resultado.falhas.is_empty(), "falhas: {:?}", resultado.falhas);
-        assert_eq!(resultado.baixados.len(), todos.len());
+        assert_eq!(resultado.baixados.len(), todos);
         let fases = fases.into_inner().unwrap();
         assert_eq!(fases.first(), Some(&"inicio"));
         assert_eq!(fases.last(), Some(&"fim"));
-        assert_eq!(fases.iter().filter(|f| **f == "arquivo").count(), todos.len());
+        assert_eq!(fases.iter().filter(|f| **f == "arquivo").count(), todos);
         assert!(fases.contains(&"baixando"));
-        let segundo = baixar_faltando(&pasta, None, &resultado.baixados, &todos, &|_| {}).await;
+        let segundo = baixar_faltando(&pasta, None, &resultado.baixados, &|_| {}).await;
         assert!(segundo.baixados.is_empty());
-        assert!(!arquivo_da_lista(&pasta).exists(), "baixar não cria o roms.json");
         std::fs::remove_dir_all(pasta.parent().unwrap()).unwrap();
     }
 }

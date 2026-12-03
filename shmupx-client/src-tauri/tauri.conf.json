@@ -36,7 +36,7 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "perMachine",
+        "installMode": "currentUser",
         "installerHooks": "windows/hooks.nsh",
         "installerIcon": "icons/icon.ico",
         "headerImage": "installer/header.bmp",

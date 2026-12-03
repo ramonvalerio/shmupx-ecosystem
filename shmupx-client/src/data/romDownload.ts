@@ -28,13 +28,11 @@ export interface RomDownloadView {
   done: string[];
   /** Ids dos jogos cujo ROM não deu para baixar (o motivo técnico fica no log). */
   failed: string[];
-  /** Sem o catálogo (não entrou na conta): não dá para saber quais jogos baixar. */
-  noCatalog: boolean;
-  /** A pasta escolhida não tem `roms.json`: nada a baixar. */
+  /** A pasta `roms` não tem `roms.json`: nada a baixar. */
   noList: boolean;
 }
 
-const CLOSED: RomDownloadView = { open: false, stage: "reading", total: 0, index: 0, game: "", rom: "", received: 0, size: null, done: [], failed: [], noCatalog: false, noList: false };
+const CLOSED: RomDownloadView = { open: false, stage: "reading", total: 0, index: 0, game: "", rom: "", received: 0, size: null, done: [], failed: [], noList: false };
 
 let view: RomDownloadView = CLOSED;
 const listeners = new Set<() => void>();
@@ -65,9 +63,9 @@ export function openRomDownload() {
 }
 
 /** Terminou: mostra o resumo (o resultado final do download manda sobre os avisos). */
-export function finishRomDownload(result: { baixados: string[]; falhas: string[]; sem_lista?: boolean }, noCatalog = false) {
+export function finishRomDownload(result: { baixados: string[]; falhas: string[]; sem_lista?: boolean }) {
   if (!view.open) return;
-  set({ ...view, stage: "done", noList: Boolean(result.sem_lista), done: result.baixados, failed: view.failed.length > 0 || result.falhas.length === 0 ? view.failed : result.falhas, noCatalog, total: Math.max(view.total, result.baixados.length + result.falhas.length) });
+  set({ ...view, stage: "done", noList: Boolean(result.sem_lista), done: result.baixados, failed: view.failed.length > 0 || result.falhas.length === 0 ? view.failed : result.falhas, total: Math.max(view.total, result.baixados.length + result.falhas.length) });
 }
 
 /** Fecha a modal e para de ouvir o andamento. */

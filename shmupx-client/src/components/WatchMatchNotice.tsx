@@ -37,8 +37,7 @@ function content(problem: WatchProblem, name: string, game: string, t: Translate
         title: t("Você precisa de {game} para assistir", { game }),
         text: t("A partida é refeita no seu ShmupX Emulator, com o seu jogo. O ROM de {game} não está na pasta de ROMs deste computador.", { game }),
         steps: [
-          t("Coloque o ROM de {game} (arquivo .zip) na sua pasta de ROMs.", { game }),
-          t("Se ele está em outra pasta, use “Selecionar pasta de ROMs” em Importar jogos › ShmupX Emulator."),
+          t("Coloque o ROM de {game} (arquivo .zip) na pasta roms, ao lado do ShmupX.", { game }),
           t("Depois, clique duas vezes no jogador de novo."),
         ],
       };

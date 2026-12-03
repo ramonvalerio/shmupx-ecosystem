@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import { useI18n } from "../i18n";
 import type { GameMode, GameRoom, PlayOn } from "../types/room";
 import { liveActive, liveTakesGame, useLive, useYouTube, type LiveLaunch } from "../data/useLive";
-import { readEmulatorLibrary, romsFor, systemFor } from "../data/emulatorLibrary";
+import { romsFor, systemFor } from "../data/emulatorLibrary";
 import { emulatorVideoForLaunch, readEmulatorSettings } from "../data/emulatorSettings";
 import { readMisterLibrary } from "../data/misterLibrary";
 import { checkMister } from "../data/launchFailure";
@@ -68,7 +68,7 @@ export function useRankedLive(room: GameRoom) {
       if (!(await ensureInstalled(platform))) return;
       const launch: LiveLaunch = platform === "steam"
         ? { platform: "steam", steamAppId: room.steamAppId, semSteam: room.noSteamProtection === true }
-        : { platform: "emulator", roms: romsFor(room), sistema: systemFor(room), pasta: readEmulatorLibrary()?.root || null, motorVideo: emulatorVideoForLaunch(), motorControles: readEmulatorControls(),
+        : { platform: "emulator", roms: romsFor(room), sistema: systemFor(room), motorVideo: emulatorVideoForLaunch(), motorControles: readEmulatorControls(),
           ...(await rankedLaunchFields(caravanSecondsOf(room), mode === "caravan", true)) };
       // O servidor monta o título com o jogador (`Ketsui · HI-SCORE — jogador | ShmupX`); este é o
       // de reserva, para um servidor antigo.

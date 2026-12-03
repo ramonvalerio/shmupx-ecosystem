@@ -78,7 +78,7 @@ export async function installCheck(room: GameRoom, platform: PlayOn): Promise<"o
   }
   if (platform === "emulator") {
     const current = readEmulatorLibrary();
-    const result = await scanEmulator(current?.root || undefined);
+    const result = await scanEmulator();
     // Sem o ShmupX Emulator nesta instalação, nenhum jogo de emulador abre.
     if (result.emulador === false) return "no-app";
     if (!result.found) return "missing";

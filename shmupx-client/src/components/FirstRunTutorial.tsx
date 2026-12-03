@@ -73,7 +73,7 @@ export const TUTORIAL_TOPICS: { id: Exclude<TutorialTopic, "full">; title: strin
 ];
 
 type FlowStep =
-  | "import-open" | "go-collection" | "import-source" | "import-run" | "import-scanning" | "import-folder" | "import-other" | "import-close"
+  | "import-open" | "go-collection" | "import-source" | "import-run" | "import-scanning" | "import-other" | "import-close"
   | "controller-open" | "controller-map"
   | "pick-game" | "pick-mode" | "insert-coin" | "choose-mode" | "launch-problem" | "launching" | "done";
 type StepId = FlowStep | `guide-${number}`;
@@ -177,13 +177,11 @@ function flowStep(id: FlowStep, stage: Stage, topic: TutorialTopic): Omit<StepIn
     case "go-collection": return { code: importing ? "1.1" : stage === "controller" ? "2.1" : "3.1", index: 1, target: "crumb-collection", hand: true, block: true,
       title: "Volte para a coleção", text: "Toque em Minhas coleções para ver os seus jogos." };
     case "import-source": return { code: "1.2", index: 2, target: "import-sources", hand: true, block: true, point: ".import-card:nth-child(2) .import-card-cta",
-      title: "De onde vêm os seus jogos?", text: "Em Steam, toque em Importar agora. Em Emulador, escolha a pasta onde estão os seus ROMs (.zip). O ShmupX importa na hora." };
+      title: "De onde vêm os seus jogos?", text: "Em Steam, toque em Importar agora. Em Emulador, toque em Importar ROMs: o ShmupX lê os ROMs (.zip) da pasta roms, ao lado do ShmupX." };
     case "import-run": return { code: "1.3", index: 3, target: "import-run", hand: true, block: true,
       title: "Leia a sua biblioteca", text: "Toque aqui. O ShmupX procura os jogos sozinho e marca na coleção os que você tem." };
     case "import-scanning": return { code: "1.3", index: 3, target: "import-dialog", hand: false, block: true,
       title: "Procurando os seus jogos…", text: "Aguarde um instante enquanto o ShmupX lê a biblioteca." };
-    case "import-folder": return { code: "1.3", index: 3, target: "import-pick-folder", hand: true, block: true,
-      title: "Mostre onde estão os seus jogos", text: "Não achamos os ROMs sozinhos. Toque em Selecionar pasta de ROMs e escolha a pasta com os arquivos .zip (por exemplo, a pasta de ROMs do Fightcade)." };
     case "import-other": return { code: "1.3", index: 3, target: "import-back", hand: true, block: true,
       title: "Tente outra fonte", text: "Aqui não há jogos do ShmupX neste computador. Toque em Voltar e escolha outra fonte." };
     case "import-close": return { code: "1.4", index: 4, target: "import-close", hand: true, block: true,
@@ -205,7 +203,7 @@ function flowStep(id: FlowStep, stage: Stage, topic: TutorialTopic): Omit<StepIn
     case "choose-mode": return { code: "3.4", index: 4, target: "play-mode-choices", hand: true, block: true, point: ".play-mode-choice.is-training",
       title: "Como você quer jogar?", text: "Training Mode é grátis e não vale ranking: ótimo para começar. Ranked Mode gasta 1 ficha e vale para o ranking." };
     case "launch-problem": return { code: "3.5", index: 5, target: "launch-problem", hand: false, block: true,
-      title: "O jogo não abriu", text: "Siga as dicas da janela. Se os ROMs estão em outra pasta, toque em Selecionar pasta de ROMs e depois tente de novo." };
+      title: "O jogo não abriu", text: "Siga as dicas da janela e depois tente de novo." };
     case "launching": return { code: "3.5", index: 5, target: null, hand: false, block: false,
       title: "Abrindo o jogo…", text: "Quando a janela do jogo aparecer, é só jogar!" };
     case "done": return topic === "import"
@@ -344,7 +342,6 @@ export default function FirstRunTutorial({ topic = "full", rooms, currentRoomId,
     if (dialog) {
       // Escolha das origens: Steam e Emulador importam direto no cartão.
       if (!dialog.dataset.tutorialSource) return dialog.dataset.tutorialImported && ownedCount > 0 ? "import-close" : "import-source";
-      if (findTarget("import-pick-folder")) return "import-folder";
       if (findTarget("import-not-found")) return "import-other";
       if (findTarget("import-scanning")) return "import-scanning";
       if (findTarget("import-run")) return "import-run";

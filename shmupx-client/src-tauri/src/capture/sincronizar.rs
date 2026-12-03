@@ -56,8 +56,7 @@ pub fn iniciar(app: AppHandle) {
 async fn sincronizar_agora(app: &AppHandle) {
     let Some(token) = app.state::<SessionState>().snapshot().token else { return };
     let Some(uid) = pendentes::uid_do_token(&token) else { return };
-    let leitor = app.clone();
-    let Ok(lista) = tauri::async_runtime::spawn_blocking(move || ranking_local::pendentes(&leitor, &uid)).await else { return };
+    let Ok(lista) = tauri::async_runtime::spawn_blocking(move || ranking_local::pendentes(&uid)).await else { return };
     let agora = crate::live::agora_ms();
     let mut resultados = Vec::new();
     for run in lista.iter().filter(|r| r.proxima_tentativa <= agora) {
@@ -108,7 +107,7 @@ async fn sincronizar_agora(app: &AppHandle) {
     let _ = tauri::async_runtime::spawn_blocking(move || {
         ranking_local::aplicar_sincronizacao(&escritor, resultados);
         for id in pagas {
-            pendentes::remover(&escritor, &id);
+            pendentes::remover(&id);
         }
     })
     .await;

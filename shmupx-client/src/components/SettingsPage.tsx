@@ -11,7 +11,7 @@ import type { PlayerProfile } from "../auth/firebase";
 import { useYouTube } from "../data/useLive";
 import YouTubeNoChannelDialog from "./YouTubeNoChannelDialog";
 import { clearSteamLibrary, useSteamLibrary } from "../data/steamLibrary";
-import { romsFor, useEmulatorLibrary } from "../data/emulatorLibrary";
+import { openRomsFolder, romsFor, useEmulatorLibrary } from "../data/emulatorLibrary";
 import type { GameRoom } from "../types/room";
 import { defaultEmulatorSettings, useEmulatorSettings } from "../data/emulatorSettings";
 import GameVideoPanel from "./GameVideoPanel";
@@ -83,11 +83,10 @@ function YouTubeCard() {
 }
 
 /** Uma biblioteca conectada (Steam, ROMs do emulador, Local): situação, contagem e ações. */
-function LibraryRow({ icon, name, connected, soon, games, installed, installedLabel, syncedAt, folder, busy, onConnect, onSync, onDisconnect, onChooseFolder }: {
+function LibraryRow({ icon, name, connected, soon, games, installed, installedLabel, syncedAt, folder, busy, onConnect, onSync, onDisconnect, onOpenFolder }: {
   icon: ReactNode; name: string; connected: boolean; soon?: boolean; games?: number; installed?: number; installedLabel?: string; syncedAt?: number; folder?: string; busy?: boolean;
   onConnect?: () => void; onSync?: () => void; onDisconnect?: () => void;
-  /** Escolher a pasta da biblioteca à mão (ex.: ROMs fora das pastas de costume). */
-  onChooseFolder?: () => void;
+  onOpenFolder?: () => void;
 }) {
   const { t, locale } = useI18n();
   const date = syncedAt ? runDate(syncedAt, locale) : null;
@@ -100,8 +99,9 @@ function LibraryRow({ icon, name, connected, soon, games, installed, installedLa
       </div>
       <div className="library-row-actions">
         {connected
-          ? <><button className="secondary-action" disabled={busy} onClick={onSync}>{t(busy ? "Sincronizando…" : "Sincronizar")}</button>{onChooseFolder && <button className="secondary-action" disabled={busy} onClick={onChooseFolder}>{t("Alterar pasta")}</button>}<button className="secondary-action" disabled={busy} onClick={onDisconnect}>{t("Desconectar")}</button></>
-          : <><button className="secondary-action" disabled={soon || busy} onClick={onConnect} title={soon ? t("A leitura desta biblioteca ainda não está disponível nesta versão.") : undefined}>{t(busy ? "Conectando…" : "Conectar")}</button>{onChooseFolder && <button className="secondary-action" disabled={busy} onClick={onChooseFolder}>{t("Selecionar pasta")}</button>}</>}
+          ? <><button className="secondary-action" disabled={busy} onClick={onSync}>{t(busy ? "Sincronizando…" : "Sincronizar")}</button><button className="secondary-action" disabled={busy} onClick={onDisconnect}>{t("Desconectar")}</button></>
+          : <><button className="secondary-action" disabled={soon || busy} onClick={onConnect} title={soon ? t("A leitura desta biblioteca ainda não está disponível nesta versão.") : undefined}>{t(busy ? "Conectando…" : "Conectar")}</button></>}
+        {onOpenFolder && <button className="secondary-action" onClick={onOpenFolder}>{t("Abrir pasta")}</button>}
       </div>
     </div>
     {connected && <div className="library-row-stats">
@@ -128,22 +128,9 @@ function ConnectedLibraries({ rooms, onImport }: { rooms: GameRoom[]; onImport: 
     setError(null);
     try {
       const result = await emulator.refresh();
-      if (!result.found) setError(t("Não encontramos ROMs neste computador. Se eles estão em outra pasta, clique em “Selecionar pasta” e indique onde."));
+      if (result.roms.length === 0) setError(t("Não há ROMs na pasta roms, ao lado do ShmupX. Copie os ROMs (.zip) para ela e sincronize de novo."));
     } catch (e) {
       setError(errorMessage(e));
-    } finally {
-      setEmuBusy(false);
-    }
-  }
-  /** Pasta de ROMs escolhida à mão: guarda no app e conecta (ou atualiza) a biblioteca. */
-  async function chooseEmulatorFolder() {
-    setEmuBusy(true);
-    setError(null);
-    try {
-      const result = await emulator.chooseFolder(t("Pasta de ROMs"));
-      if (result && !result.found) setError(t("Não encontramos ROMs (arquivos .zip) nessa pasta. Escolha a pasta onde estão os ROMs dos seus jogos."));
-    } catch (e) {
-      setError(t(errorMessage(e)));
     } finally {
       setEmuBusy(false);
     }
@@ -167,7 +154,7 @@ function ConnectedLibraries({ rooms, onImport }: { rooms: GameRoom[]; onImport: 
       <LibraryRow icon={<IconGamepad />} name="Steam" connected={Boolean(steam.library)} games={steam.library?.total} installed={steam.library?.appIds.length} syncedAt={steam.library?.importedAt} busy={busy}
         onConnect={() => void syncSteam()} onSync={() => void syncSteam()} onDisconnect={clearSteamLibrary} />
       <LibraryRow icon={<IconFolder />} name={t("Emulador")} connected={Boolean(emulator.library)} games={emuGames} installed={emulator.library?.roms.length} installedLabel="ROMs" syncedAt={emulator.library?.importedAt} folder={emulator.library?.root} busy={emuBusy}
-        onConnect={() => void syncEmulator()} onSync={() => void syncEmulator()} onDisconnect={emulator.disconnect} onChooseFolder={() => void chooseEmulatorFolder()} />
+        onConnect={() => void syncEmulator()} onSync={() => void syncEmulator()} onDisconnect={emulator.disconnect} onOpenFolder={() => void openRomsFolder().catch((e) => setError(errorMessage(e)))} />
       <LibraryRow icon={<IconFolder />} name={t("Local")} connected={false} soon />
     </div>
     {error && <p className="mode-error" role="alert">{error}</p>}
@@ -209,7 +196,7 @@ export default function SettingsPage({ rooms = [], preferences, onPreferences, s
         {group === "integrations" && <YouTubeCard />}
         {group === "emulator" && <EmulatorSettingsCard rooms={rooms} />}
         {group === "controller" && <><SettingsCard title="Controles do emulador" detail="Clique num botão do gabinete e aperte o botão do seu controle ou uma tecla. Vale para todos os jogos no ShmupX Emulator."><CabinetControlMapper /></SettingsCard></>}
-        {group === "storage" && <SettingsCard title={t("Gravação de gameplays")} detail={t("Grave suas partidas em vídeo e escolha onde guardar.")} tutorial="settings-storage"><StorageSettings /></SettingsCard>}
+        {group === "storage" && <SettingsCard title={t("Gravação de gameplays")} detail={t("Grave suas partidas em vídeo.")} tutorial="settings-storage"><StorageSettings /></SettingsCard>}
       </div>
     </div>
   </div>;

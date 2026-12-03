@@ -90,8 +90,6 @@ pub enum Abertura {
     },
     Emulator {
         roms: Vec<String>,
-        #[serde(default)]
-        pasta: Option<String>,
         #[serde(default, rename = "motorVideo")]
         motor_video: Option<crate::steam::emulador::VideoDoMotor>,
         #[serde(default, rename = "motorControles")]
@@ -518,8 +516,8 @@ pub async fn trocar_jogo(app: &AppHandle, jogo_id: &str, abertura: &Abertura) ->
 async fn abrir_jogo(app: &AppHandle, jogo_id: &str, abertura: &Abertura) -> Result<(), String> {
     let aberto = match abertura.clone() {
         Abertura::Steam { steam_app_id, sem_steam } => crate::steam::commands::inicializar_jogo_steam(app.clone(), steam_app_id, Some(false), Some(sem_steam)).await,
-        Abertura::Emulator { roms, pasta, motor_video, motor_controles, caravan_segundos, cartao_jogador, idioma, sistema } => {
-            crate::steam::commands::inicializar_jogo_emulador(app.clone(), jogo_id.to_string(), roms, pasta, Some(false), Some(false), motor_video, motor_controles, caravan_segundos, cartao_jogador, idioma, None, sistema).await
+        Abertura::Emulator { roms, motor_video, motor_controles, caravan_segundos, cartao_jogador, idioma, sistema } => {
+            crate::steam::commands::inicializar_jogo_emulador(app.clone(), jogo_id.to_string(), roms, Some(false), Some(false), motor_video, motor_controles, caravan_segundos, cartao_jogador, idioma, None, sistema).await
         }
     };
     aberto.map_err(|e| {

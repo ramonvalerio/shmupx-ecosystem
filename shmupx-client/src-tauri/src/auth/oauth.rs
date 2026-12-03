@@ -192,8 +192,6 @@ pub fn abrir_navegador(url: &str) -> Result<(), String> {
         c
     };
 
-    comando
-        .spawn()
-        .map(|_| ())
+    crate::util::abrir_solto(&mut comando)
         .map_err(|e| format!("falha ao abrir o navegador do sistema: {e}"))
 }

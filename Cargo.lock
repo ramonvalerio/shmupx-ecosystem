@@ -5185,6 +5185,7 @@ dependencies = [
  "memchr",
  "minisign-verify",
  "reqwest 0.12.28",
+ "rfd",
  "rodio",
  "serde",
  "serde_json",
@@ -5193,7 +5194,6 @@ dependencies = [
  "sysinfo",
  "tauri",
  "tauri-build",
- "tauri-plugin-dialog",
  "tauri-plugin-log",
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
@@ -5254,15 +5254,6 @@ dependencies = [
  "tauri-plugin-opener",
  "tokio",
  "url",
-]
-
-[[package]]
-name = "shmupx-portable"
-version = "0.1.0"
-dependencies = [
- "tauri-winres",
- "windows 0.62.2",
- "zip",
 ]
 
 [[package]]
@@ -7584,7 +7575,6 @@ checksum = "63e50f7b2212e4635244be3c363b53273d159f2523eb7db3096c1d2861c1b603"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
- "flate2",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
  "libc",

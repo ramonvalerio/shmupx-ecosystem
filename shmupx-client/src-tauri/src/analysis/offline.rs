@@ -6,7 +6,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -118,7 +118,7 @@ fn localizar_motor(app: &AppHandle) -> Result<(Motor, PathBuf), String> {
         None
     };
     let Some(root) = root else {
-        let recursos = app.path().resource_dir().map_err(|e| e.to_string())?;
+        let recursos = crate::pastas::recursos(app).ok_or("pasta de recursos do app indisponível")?;
         let exe = exe_forcado.unwrap_or_else(|| recursos.join(if cfg!(windows) { "validator/shmupx-validator.exe" } else { "validator/shmupx-validator" }));
         return Ok((Motor::Exe(exe), recursos.join("games")));
     };

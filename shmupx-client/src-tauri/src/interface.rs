@@ -72,7 +72,7 @@ struct Registro {
 #[derive(Debug, Clone)]
 enum Fonte {
     Embutida,
-    Cache(PathBuf),
+    Cache(PathBuf, Arc<[u8]>),
 }
 
 struct Ativa {
@@ -127,13 +127,7 @@ impl Assets<Wry> for InterfaceAssets {
             // sem interface baixada: a embutida
             None => g.embutida.get(key),
             Some(Some(Fonte::Embutida)) => g.embutida.get(key),
-            Some(Some(Fonte::Cache(caminho))) => match std::fs::read(&caminho) {
-                Ok(bytes) => Some(Cow::Owned(bytes)),
-                Err(e) => {
-                    log::warn!("interface: {} sumiu do cache ({e}); usando a embutida", caminho.display());
-                    g.embutida.get(key)
-                }
-            },
+            Some(Some(Fonte::Cache(_, bytes))) => Some(Cow::Owned(bytes.to_vec())),
             // a interface baixada não tem este arquivo
             Some(None) => None,
         }
@@ -203,7 +197,7 @@ fn limpar_arquivos() {
     }
     if let Some(ativa) = g.ativa.read().ok().and_then(|a| a.clone()) {
         for fonte in ativa.arquivos.values() {
-            if let Fonte::Cache(caminho) = fonte {
+            if let Fonte::Cache(caminho, _) = fonte {
                 if let Some(nome) = caminho.file_name() {
                     usados.insert(nome.to_string_lossy().into_owned());
                 }
@@ -302,8 +296,8 @@ fn montar(m: &Manifesto) -> Result<Ativa, String> {
             Fonte::Embutida
         } else {
             let caminho = caminho_arquivo(&arquivo.sha256).ok_or("sem pasta")?;
-            match std::fs::metadata(&caminho) {
-                Ok(meta) if meta.len() == arquivo.size => Fonte::Cache(caminho),
+            match std::fs::read(&caminho) {
+                Ok(bytes) if bytes.len() as u64 == arquivo.size && sha256(&bytes) == arquivo.sha256 => Fonte::Cache(caminho, bytes.into()),
                 _ => return Err(format!("falta {chave} no cache")),
             }
         };
@@ -330,8 +324,7 @@ fn built_ativa() -> Option<String> {
 /// Início do Client: a baixada que esperava entra agora; a ativa que não abriu bem duas vezes sai.
 pub fn iniciar(app: &AppHandle) {
     let Some(g) = global() else { return };
-    let Ok(dados) = app.path().app_data_dir() else { return };
-    let _ = g.pasta.set(dados.join("interface"));
+    let _ = g.pasta.set(crate::pastas::dados().join("interface"));
     let _ = g.versao_app.set(app.package_info().version.to_string());
     if let Some(chave) = app
         .config()

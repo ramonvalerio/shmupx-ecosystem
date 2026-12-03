@@ -31,5 +31,5 @@ O Client manda a própria versão em toda chamada (`x-shmupx-client-version`). D
 
 - (+) Mudança de regra ou de script nunca pega o jogador de surpresa, e a antecedência é escolha do admin a cada versão.
 - (+) Uma versão obrigatória garante que todos jogam com os mesmos scripts de validação.
-- Atualização automática: `tauri-plugin-updater` com pacote assinado (chave privada fora do app e do servidor, como na ADR 006), servido pelo backend em `GET /api/client/update/{target}/{arch}/{atual}`. O Lab envia o instalador e o portátil (`PUT /api/admin/releases/{versão}/installer` e `.../portable`; ver spec 004).
+- Atualização automática: `tauri-plugin-updater` com pacote assinado (chave privada fora do app e do servidor, como na ADR 006), servido pelo backend em `GET /api/client/update/{target}/{arch}/{atual}`. O Lab envia o instalador (`PUT /api/admin/releases/{versão}/installer`; ver spec 004).
 - Pendente: publicar junto os scripts incluídos na versão e tirar a lista fixa de scripts aceitos do Client (`src-tauri/scripts-aceitos.json`).

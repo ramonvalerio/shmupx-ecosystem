@@ -4,7 +4,7 @@
 //! - Sem o Microsoft Edge WebView2 (a interface do Client roda nele): o instalador do Client baixa o
 //!   WebView2 durante a instalação, mas sem internet, com proxy ou antivírus esse passo falha em
 //!   silêncio e o Client não abria. Agora ele avisa e instala na hora com o instalador oficial da
-//!   Microsoft que vai junto (`webview2/MicrosoftEdgeWebview2Setup.exe`); se não der, mostra o passo
+//!   Microsoft que vai junto (`bin/webview2/MicrosoftEdgeWebview2Setup.exe`); se não der, mostra o passo
 //!   a passo e abre a página oficial.
 //! - Falha ao abrir (panic): grava o motivo em `logs/ShmupX-falha.txt` e avisa o jogador. Depois que
 //!   o Client abriu, um panic só vai para esse arquivo (o log normal continua com o resto).
@@ -16,10 +16,8 @@ const TITULO: &str = "ShmupX Client";
 /// O Client ainda está abrindo (falha aqui = nenhuma janela na tela).
 static ABRINDO: AtomicBool = AtomicBool::new(true);
 
-/// Pasta dos logs do Client (a mesma do log normal), antes de o Tauri existir.
 fn pasta_dos_logs() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")?;
-    let pasta = std::path::Path::new(&base).join("com.shmupx.client").join("logs");
+    let pasta = crate::pastas::logs();
     std::fs::create_dir_all(&pasta).ok()?;
     Some(pasta)
 }
@@ -34,7 +32,7 @@ fn gravar_falha(texto: &str) -> Option<std::path::PathBuf> {
 }
 
 #[cfg(windows)]
-mod janela {
+pub(crate) mod janela {
     use windows::core::HSTRING;
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE};
     pub use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST};
@@ -59,6 +57,21 @@ pub fn falha_ao_abrir(motivo: &str) {
     }
     #[cfg(not(windows))]
     let _ = arquivo;
+}
+
+pub fn pasta_sem_escrita(pasta: &std::path::Path) {
+    let texto = format!(
+        "O ShmupX precisa de uma pasta com permissão de escrita.\n\nNão foi possível gravar em:\n{0}\n\nMova o ShmupX para uma pasta onde você pode criar arquivos e abra de novo.\n\n\nShmupX needs a writable folder.\n\nCould not write to:\n{0}\n\nMove ShmupX to a folder where you can create files and open it again.",
+        pasta.display()
+    );
+    #[cfg(windows)]
+    janela::mensagem(&texto, janela::MB_OK | janela::MB_ICONERROR);
+    #[cfg(target_os = "linux")]
+    {
+        let _ = rfd::MessageDialog::new().set_title(TITULO).set_description(&texto).set_level(rfd::MessageLevel::Error).set_buttons(rfd::MessageButtons::Ok).show();
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    eprintln!("{texto}");
 }
 
 /// Um panic enquanto o Client abre vira a mensagem de [`falha_ao_abrir`]; depois, só o arquivo.
@@ -99,10 +112,7 @@ pub fn garantir_webview2() -> bool {
     if !instalar {
         return false;
     }
-    let instalador = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|p| p.join("webview2").join("MicrosoftEdgeWebview2Setup.exe")))
-        .filter(|p| p.is_file());
+    let instalador = Some(crate::pastas::raiz().join(crate::pastas::BINARIOS).join("webview2").join("MicrosoftEdgeWebview2Setup.exe")).filter(|p| p.is_file());
     match instalador {
         Some(instalador) => match std::process::Command::new(&instalador).args(["/silent", "/install"]).status() {
             Ok(status) => {

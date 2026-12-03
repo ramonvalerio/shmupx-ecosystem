@@ -1,12 +1,8 @@
 {
   "bundle": {
     "resources": {
-      "bundle/runtime/msvcp140.dll": "msvcp140.dll",
-      "bundle/runtime/msvcp140_1.dll": "msvcp140_1.dll",
-      "bundle/runtime/vcruntime140.dll": "vcruntime140.dll",
-      "bundle/runtime/vcruntime140_1.dll": "vcruntime140_1.dll",
-      "bundle/ytdlp/": "ytdlp/",
-      "bundle/webview2/": "webview2/"
+      "bundle/ytdlp/": "bin/ytdlp/",
+      "bundle/webview2/": "bin/webview2/"
     },
     "windows": {
       "webviewInstallMode": {

@@ -1,14 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import { useI18n } from "../i18n";
 import { RECORD_GAMEPLAY_SOON, setRecordGameplay, useRecordGameplay } from "../data/recordGameplay";
 
 interface Destino {
   gravar: boolean;
   pasta: string;
-  padrao: boolean;
-  indisponivel: string | null;
   disco_livre: number | null;
   disco_total: number | null;
   gravacoes: number;
@@ -26,8 +23,8 @@ function size(bytes: number | null, locale: string): string {
 
 /**
  * Configurações › Armazenamento: "Gravar gameplays" (desmarcado por padrão) e a pasta dos vídeos
- * (escolher, abrir, voltar ao padrão), com o espaço livre do disco e o quanto os vídeos do ShmupX
- * já ocupam nela.
+ * (`recordings`, ao lado do ShmupX), com o espaço livre do disco e o quanto os vídeos do ShmupX já
+ * ocupam nela.
  */
 /** `onShowRuns`: link para a tela de Submissões (fora de uso por enquanto: sem ele, o link some). */
 export default function StorageSettings({ onShowRuns }: { onShowRuns?: () => void }) {
@@ -42,20 +39,6 @@ export default function StorageSettings({ onShowRuns }: { onShowRuns?: () => voi
     catch (failure) { setError(String(failure)); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-
-  async function choose() {
-    const pasta = await open({ directory: true, multiple: false, title: t("Pasta das gravações"), defaultPath: destino?.pasta });
-    if (typeof pasta !== "string") return;
-    await apply(pasta);
-  }
-
-  async function apply(pasta: string | null) {
-    setBusy(true);
-    setError(null);
-    try { setDestino(await invoke<Destino>("gravacoes_definir_destino", { pasta })); }
-    catch (failure) { setError(String(failure)); }
-    finally { setBusy(false); }
-  }
 
   // A sala muda a mesma opção: acompanha o que ela gravar.
   const recordGameplay = useRecordGameplay();
@@ -82,13 +65,9 @@ export default function StorageSettings({ onShowRuns }: { onShowRuns?: () => voi
     {destino && !destino.gravar && <p className="muted">{t("Desmarcado, nada fica gravado. Jogos validados pelo vídeo gravam só para a validação, e o vídeo é apagado em seguida.")}</p>}
     <div className="storage-folder">
       <code title={destino?.pasta}>{destino?.pasta ?? t("Carregando…")}</code>
-      <span className={`play-tag ${destino?.padrao ? "" : "is-owned"}`}>{t(destino?.padrao ? "Padrão" : "Escolhida")}</span>
     </div>
-    {destino?.indisponivel && <p className="mode-error-inline" role="alert">{t("A pasta {pasta} não está disponível agora (disco removido?). As runs estão indo para a pasta padrão.", { pasta: destino.indisponivel })}</p>}
     <div className="storage-actions">
-      <button type="button" className="primary-action" disabled={busy || !isTauri()} onClick={() => void choose()}>{t("Escolher pasta…")}</button>
       <button type="button" className="secondary-action" disabled={!destino} onClick={() => void invoke("gravacoes_abrir_pasta").catch((failure) => setError(String(failure)))}>{t("Abrir pasta")}</button>
-      {destino && !destino.padrao && <button type="button" className="text-action" disabled={busy} onClick={() => void apply(null)}>{t("Voltar à pasta padrão")}</button>}
     </div>
 
     {destino && <dl className="storage-facts">
@@ -101,9 +80,8 @@ export default function StorageSettings({ onShowRuns }: { onShowRuns?: () => voi
         {destino && destino.disco_total ? <span className="storage-bar-runs" style={{ width: `${Math.min(100, (destino.gravacoes_bytes / destino.disco_total) * 100)}%` }} /> : null}
       </div>
     )}
-    {lowSpace && <p className="mode-error-inline">{t("Pouco espaço livre: uma run longa pode não caber. Libere espaço ou escolha outra pasta.")}</p>}
+    {lowSpace && <p className="mode-error-inline">{t("Pouco espaço livre: uma run longa pode não caber. Libere espaço no disco.")}</p>}
     {error && <p className="mode-error-inline" role="alert">{t(error)}</p>}
-    <p className="muted">{t("Vale para as próximas partidas; os vídeos já gravados continuam onde estão.")}</p>
     {onShowRuns && <button type="button" className="text-action" onClick={onShowRuns}>{t("Ver runs desta sessão →")}</button>}
   </div>;
 }

@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import type { GameRoom } from "../types/room";
 import { autoImportSteam } from "./steamLibrary";
-import { autoImportEmulator, setPublishedRooms } from "./emulatorLibrary";
+import { autoImportEmulator } from "./emulatorLibrary";
 
 /**
  * Importação automática das bibliotecas a cada login (inclusive ao abrir o Client já logado): os
- * jogos instalados na Steam e os ROMs deste PC (pasta escolhida, `roms` do Client e Fightcade). O
+ * jogos instalados na Steam e os ROMs da pasta `roms`, ao lado do Client. O
  * MiSTer fica de fora: é lido só ao conectar e no Atualizar de Importe os seus jogos. O estado vai
  * para a barra de baixo do Client.
  */
@@ -30,9 +29,8 @@ function publish(next: LibrarySyncState) {
 }
 
 /** Lê de novo Steam e ROMs. Uma chamada durante outra em andamento espera a mesma. */
-export function runLibrarySync(rooms: GameRoom[]): Promise<void> {
+export function runLibrarySync(): Promise<void> {
   if (!isTauri()) return Promise.resolve();
-  setPublishedRooms(rooms);
   if (running) return running;
   publish({ ...state, running: true });
   running = (async () => {

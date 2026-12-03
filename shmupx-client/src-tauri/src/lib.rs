@@ -14,12 +14,11 @@ pub mod inicio;
 pub mod interface;
 pub mod live;
 pub mod net;
-pub mod portatil;
+pub mod pastas;
 pub mod session;
 pub mod steam;
 mod util;
 
-use tauri::Manager;
 
 #[tauri::command]
 fn app_version() -> &'static str {
@@ -29,11 +28,16 @@ fn app_version() -> &'static str {
 pub fn run() {
     // O que impediria a janela de abrir vira mensagem para o jogador (e o motivo, um arquivo no log).
     inicio::vigiar_panics();
+    if let Err(pasta) = pastas::preparar() {
+        inicio::pasta_sem_escrita(&pasta);
+        return;
+    }
     if !inicio::garantir_webview2() {
         return;
     }
-    // A interface baixada (sem instalador) entra no lugar da embutida, na mesma origem.
     let mut context = tauri::generate_context!();
+    pastas::usar_no_tauri(&mut context);
+    // A interface baixada (sem instalador) entra no lugar da embutida, na mesma origem.
     interface::instalar(&mut context);
     let builder = tauri::Builder::default();
     // Um Client só: abrir o ShmupX de novo (atalho, menu Iniciar) traz a janela que está na bandeja.
@@ -41,7 +45,6 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| bandeja::mostrar(app)));
     let app = builder
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(capture::RunState::default())
         .manage(capture::AnalysisQueue::default())
@@ -54,9 +57,6 @@ pub fn run() {
             interface::interface_aplicar,
             interface::interface_confirmar,
             interface::interface_versao,
-            portatil::portatil_ativo,
-            portatil::portatil_baixar,
-            portatil::portatil_instalar,
             capture::commands::iniciar_corrida_safe,
             capture::commands::finalizar_corrida_manual,
             capture::commands::runs_pendentes,
@@ -64,7 +64,6 @@ pub fn run() {
             capture::commands::descartar_run_pendente,
             capture::ranking_local::ranking_local,
             capture::destino::gravacoes_destino,
-            capture::destino::gravacoes_definir_destino,
             capture::destino::gravacoes_definir_gravar,
             capture::destino::gravacoes_abrir_pasta,
             steam::commands::inicializar_jogo_steam,
@@ -74,12 +73,12 @@ pub fn run() {
             steam::controles::motor_captura_parar,
             steam::commands::steam_biblioteca,
             steam::commands::emulador_biblioteca,
+            steam::commands::emulador_abrir_pasta_roms,
             steam::commands::emulador_monitores,
             steam::commands::emulador_identificar_monitor,
             steam::commands::salvar_cartao_jogador,
             steam::commands::salvar_posicao_jogador,
             steam::commands::imagem_como_data_url,
-            steam::commands::emulador_definir_pasta,
             steam::commands::emulador_lista_roms,
             steam::commands::emulador_baixar_roms,
             steam::commands::mister_biblioteca,
@@ -144,9 +143,9 @@ pub fn run() {
             // Interface nova publicada para esta versão: entra agora (se já baixada) e é procurada.
             interface::iniciar(app.handle());
 
-            capture::ffmpeg::usar_empacotado(app.path().resource_dir().ok());
-            live::ytdlp::usar_empacotado(app.path().resource_dir().ok());
-            portatil::limpar_atualizacoes();
+            let recursos = pastas::recursos(app.handle());
+            capture::ffmpeg::usar_empacotado(recursos.clone());
+            live::ytdlp::usar_empacotado(recursos);
             // Runs do ranking local que ainda não chegaram ao servidor (jogadas offline ou com o envio
             // falhando): vão para o ranking online quando ele responder.
             capture::sincronizar::iniciar(app.handle().clone());

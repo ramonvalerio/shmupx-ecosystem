@@ -2,13 +2,13 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { GameRoom } from "../types/room";
-import { readEmulatorLibrary, romsFor } from "./emulatorLibrary";
+import { romsFor } from "./emulatorLibrary";
 import { emulatorVideoForLaunch } from "./emulatorSettings";
 import { logFailure } from "./launchFailure";
 
 /**
- * Assistir à ranked de outro jogador no próprio ShmupX Emulator (modo telespectador), como no
- * Fightcade: sem vídeo, o motor refaz a partida com os controles de quem joga (Rust `transmissao`).
+ * Assistir à ranked de outro jogador no próprio ShmupX Emulator (modo telespectador): sem vídeo,
+ * o motor refaz a partida com os controles de quem joga (Rust `transmissao`).
  * Só a ranked jogada no ShmupX Emulator do PC é transmitida; no MiSTer e na Steam, não.
  */
 
@@ -84,7 +84,6 @@ export async function watchMatch(room: GameRoom, player: { uid: string; name: st
     const pid = await invoke<number>("transmissao_assistir", {
       uid: player.uid,
       roms: romsFor(room),
-      pasta: readEmulatorLibrary()?.root || null,
       motorVideo: emulatorVideoForLaunch(),
     });
     if (state?.uid === player.uid) set({ ...state, status: "waiting", pid });

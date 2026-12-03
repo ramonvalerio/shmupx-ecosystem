@@ -6,7 +6,7 @@
 
 ## Contexto
 
-Dois jogadores na mesma sala querem jogar o jogo em dupla (jogador 1 e jogador 2), cada um no seu PC. A dupla tem que ser robusta (sem desync), fluida e com o controle local com o mesmo atraso do jogo offline. O ShmupX não depende mais do Fightcade, então a rede fica no próprio motor.
+Dois jogadores na mesma sala querem jogar o jogo em dupla (jogador 1 e jogador 2), cada um no seu PC. A dupla tem que ser robusta (sem desync), fluida e com o controle local com o mesmo atraso do jogo offline. A rede fica no próprio motor.
 
 ## Decisão
 

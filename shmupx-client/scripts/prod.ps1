@@ -19,7 +19,7 @@
        instalado os procura;
     5. abre o app fora do terminal, como um duplo clique.
 
-  O log do app fica em %LOCALAPPDATA%\com.shmupx.client\logs.
+  O log do app fica em user-data\logs, ao lado do executável.
 
 .PARAMETER Preparar
   Refaz src-tauri\bundle\ (baixa o último ShmupX Engine do Actions, recompila o motor de validação).
@@ -58,7 +58,7 @@ Write-Host "Tudo o que você fizer (chat, runs, perfil) vale para os jogadores r
 
 # 2. Recursos do instalador.
 if ($Emulador) { $Preparar = $true }
-if ($Preparar -or -not (Test-Path "$bundle\engine\shmupx-engine.exe") -or -not (Test-Path "$bundle\runtime\vcruntime140.dll") -or -not (Test-Path "$bundle\ytdlp\yt-dlp.exe")) {
+if ($Preparar -or -not (Test-Path "$bundle\engine\shmupx-engine.exe") -or -not (Test-Path "$bundle\ytdlp\yt-dlp.exe")) {
     $opcoes = @{ ReusarMotor = -not $Preparar }
     if ($Emulador) { $opcoes.Emulador = $Emulador }
     & (Join-Path $PSScriptRoot "prepare-bundle.ps1") @opcoes
@@ -81,18 +81,15 @@ npx tauri build --no-bundle --config src-tauri/tauri.bundle.conf.json --config s
 if ($LASTEXITCODE) { throw "falha ao compilar o Client" }
 if (-not (Test-Path $exe)) { throw "não achei o executável em $exe" }
 
-# 4. No Windows, o app instalado procura os recursos na pasta do próprio executável.
+# 4. No Windows, o app instalado procura os recursos em bin, ao lado do próprio executável.
 foreach ($pasta in "engine", "validator", "games", "ffmpeg", "ytdlp") {
-    $destino = Join-Path $release $pasta
+    $destino = Join-Path $release "bin\$pasta"
     if (Test-Path $destino) { Remove-Item -Recurse -Force $destino }
+    New-Item -ItemType Directory -Force (Split-Path $destino) | Out-Null
     Copy-Item -Recurse (Join-Path $bundle $pasta) $destino
 }
-# Runtime (Visual C++) solto ao lado do exe, como o instalador põe. O DirectML de um build antigo
-# sai (o Client não usa mais o ONNX Runtime).
-Remove-Item (Join-Path $bundle "runtime\DirectML.dll"), (Join-Path $release "DirectML.dll") -ErrorAction SilentlyContinue
-Copy-Item (Join-Path $bundle "runtime\*.dll") $release
 
 # 5. Abre fora do terminal.
 Write-Host "Abrindo $exe"
-Write-Host "Log: $env:LOCALAPPDATA\com.shmupx.client\logs"
+Write-Host "Log: $(Join-Path $release "user-data\logs")"
 Start-Process -FilePath $exe -WorkingDirectory $release

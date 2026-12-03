@@ -1,295 +1,35 @@
-//! Biblioteca do emulador: a pasta de ROMs (`.zip`) do jogador. Os jogos abrem no ShmupX Emulator
-//! (ShmupX Engine, que vem com o Client); "ter o jogo" = ter o ROM, e quem cruza ROM com o catálogo
-//! é a interface. Por padrão os ROMs ficam em `roms`, ao lado do Client instalado (o instalador cria
-//! a pasta vazia); o jogador pode escolher outra. A busca automática também olha as pastas de ROMs
-//! de instalações antigas do Fightcade, onde muitos jogadores já guardam os ROMs. Só lê arquivos
-//! deste PC; nada é enviado.
+//! Biblioteca do emulador: os ROMs (`.zip`) da pasta `roms`, ao lado do Client. Os jogos abrem no
+//! ShmupX Emulator (ShmupX Engine, que vem com o Client); "ter o jogo" = ter o ROM, e quem cruza ROM
+//! com o catálogo é a interface. Só lê arquivos deste PC; nada é enviado.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct BibliotecaEmulador {
     pub found: bool,
-    /// Pasta dos ROMs encontrada (para mostrar ao jogador).
+    /// Pasta dos ROMs (para mostrar ao jogador).
     pub root: Option<String>,
     /// Nomes curtos dos ROMs (`ket`, `sonicwi2`…), sem `.zip`, em minúsculas e sem repetição.
     pub roms: Vec<String>,
-    /// A pasta usada veio da escolha do jogador ("Selecionar pasta de ROMs"), não é a padrão.
-    pub manual: bool,
-    /// Pasta escolhida pelo jogador e guardada, se houver (mesmo que não esteja disponível agora).
-    pub pasta_escolhida: Option<String>,
-    /// Havia uma pasta escolhida, mas ela não tem mais ROMs (disco removido?): volta à padrão.
-    pub indisponivel: bool,
     /// O ShmupX Emulator está nesta instalação do Client, então dá para abrir os jogos.
     pub emulador: bool,
 }
 
-impl BibliotecaEmulador {
-    pub fn nao_encontrada() -> Self {
-        BibliotecaEmulador { found: false, root: None, roms: vec![], manual: false, pasta_escolhida: None, indisponivel: false, emulador: false }
-    }
-}
-
-const EXECUTAVEL: [&str; 3] = ["emulator", "fbneo", "fcadefbneo.exe"];
-
-fn executavel(raiz: &Path) -> PathBuf {
-    EXECUTAVEL.iter().fold(raiz.to_path_buf(), |p, parte| p.join(parte))
-}
-
-/// Pastas de costume de instalações antigas do Fightcade (com os ROMs do jogador), mais a raiz de cada disco.
-fn candidatas() -> Vec<PathBuf> {
-    let mut bases: Vec<PathBuf> = ["USERPROFILE", "LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
-        .iter()
-        .filter_map(|v| std::env::var_os(v).map(PathBuf::from))
+pub fn ler(pasta: &Path, emulador: bool) -> BibliotecaEmulador {
+    let entradas = std::fs::read_dir(pasta);
+    let found = entradas.is_ok();
+    let mut roms: Vec<String> = entradas
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().to_lowercase().strip_suffix(".zip").filter(|r| !r.is_empty()).map(str::to_string))
         .collect();
-    if let Some(perfil) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
-        bases.insert(0, perfil.join("Documents"));
-    }
-    if cfg!(windows) {
-        for letra in b'C'..=b'Z' {
-            bases.push(PathBuf::from(format!("{}:\\", letra as char)));
-        }
-    }
-    bases.into_iter().flat_map(|base| [base.join("Fightcade"), base.join("Fightcade2")]).collect()
-}
-
-/// Busca automática: a primeira candidata com o FBNeo dentro.
-fn raiz_automatica() -> Option<PathBuf> {
-    candidatas().into_iter().find(|c| executavel(c).is_file())
-}
-
-/// Onde estão o Fightcade e os ROMs, a partir de uma pasta escolhida (ou da busca automática).
-#[derive(Debug, Clone, PartialEq)]
-struct Instalacao {
-    /// Raiz do Fightcade (com `emulator/fbneo/fcadefbneo.exe`), se achou o emulador.
-    raiz: Option<PathBuf>,
-    /// Pasta de ROMs escolhida diretamente (fora das pastas de ROMs padrão da instalação).
-    roms: Option<PathBuf>,
-}
-
-impl Instalacao {
-    /// O que guardar como escolha do jogador: a pasta de ROMs escolhida (de onde a raiz é achada
-    /// de novo) ou a raiz da instalação.
-    fn para_guardar(&self) -> Option<PathBuf> {
-        self.roms.clone().or_else(|| self.raiz.clone())
-    }
-}
-
-/// A pasta tem algum ROM (`.zip`) direto dentro?
-fn tem_roms(pasta: &Path) -> bool {
-    std::fs::read_dir(pasta)
-        .map(|entradas| entradas.flatten().any(|e| e.file_name().to_string_lossy().to_lowercase().ends_with(".zip") && e.path().is_file()))
-        .unwrap_or(false)
-}
-
-/// Entende a pasta que o jogador escolheu: qualquer pasta com ROMs (`.zip`) ou com o `roms.json`
-/// (os ROMs dele são baixados nela), ou uma instalação antiga do Fightcade (a raiz, `emulator`,
-/// `fbneo`, as pastas de ROMs dela ou a pasta que a contém), de onde os ROMs são lidos. Erro (em
-/// português, para o jogador) se não houver nenhum dos dois.
-fn resolver_escolhida(caminho: &Path) -> Result<Instalacao, String> {
-    let caminho = if caminho.is_file() { caminho.parent().unwrap_or(caminho) } else { caminho };
-    if !caminho.is_dir() {
-        return Err(format!("A pasta {} não existe ou não está acessível agora.", caminho.display()));
-    }
-    // A própria pasta ou uma acima (até a raiz, saindo de `emulator/fbneo/ROMs`) tem o emulador.
-    if let Some(raiz) = caminho.ancestors().take(4).find(|a| executavel(a).is_file()).map(Path::to_path_buf) {
-        let padrao = pastas_de_roms(&Instalacao { raiz: Some(raiz.clone()), roms: None });
-        let fora_do_padrao = caminho != raiz.as_path() && tem_roms(caminho) && !padrao.iter().any(|p| p == caminho);
-        return Ok(Instalacao { raiz: Some(raiz), roms: fora_do_padrao.then(|| caminho.to_path_buf()) });
-    }
-    // Escolheu a pasta que contém o Fightcade (ex.: `D:\Jogos`).
-    if let Some(raiz) = ["Fightcade", "Fightcade2"].iter().map(|n| caminho.join(n)).find(|c| executavel(c).is_file()) {
-        return Ok(Instalacao { raiz: Some(raiz), roms: None });
-    }
-    // Qualquer pasta com ROMs (`.zip`) ou com a lista de download (`roms.json`).
-    if tem_roms(caminho) || super::roms_auto::arquivo_da_lista(caminho).is_file() {
-        return Ok(Instalacao { raiz: None, roms: Some(caminho.to_path_buf()) });
-    }
-    Err(format!("Não achamos ROMs (arquivos .zip) em {}. Escolha a pasta onde estão os ROMs dos seus jogos.", caminho.display()))
-}
-
-fn preenchido(caminho: Option<&str>) -> Option<&str> {
-    caminho.map(str::trim).filter(|c| !c.is_empty())
-}
-
-struct Resolvida {
-    inst: Instalacao,
-    manual: bool,
-    indisponivel: bool,
-}
-
-/// Ordem: a pasta escolhida pelo jogador (guardada), a informada pela interface (onde os ROMs
-/// foram lidos da última vez) e, por fim, a busca automática.
-fn resolver(escolhida: Option<&str>, informada: Option<&str>) -> Resolvida {
-    let mut indisponivel = false;
-    for (caminho, manual) in [(escolhida, true), (informada, false)] {
-        let Some(caminho) = preenchido(caminho) else { continue };
-        match resolver_escolhida(Path::new(caminho)) {
-            Ok(mut inst) => {
-                if inst.raiz.is_none() && !manual {
-                    inst.raiz = raiz_automatica();
-                }
-                return Resolvida { inst, manual, indisponivel };
-            }
-            Err(e) => {
-                if manual {
-                    log::warn!("emulador: pasta escolhida indisponível: {e}");
-                    indisponivel = true;
-                }
-            }
-        }
-    }
-    Resolvida { inst: Instalacao { raiz: raiz_automatica(), roms: None }, manual: false, indisponivel }
-}
-
-/// Pastas de ROMs do FBNeo: a escolhida diretamente, as de dentro da instalação e a de
-/// Documentos, usada pelo Fightcade.
-fn pastas_de_roms(inst: &Instalacao) -> Vec<PathBuf> {
-    let mut pastas: Vec<PathBuf> = inst.roms.iter().cloned().collect();
-    if let Some(raiz) = &inst.raiz {
-        pastas.push(raiz.join("emulator").join("fbneo").join("ROMs"));
-        pastas.push(raiz.join("emulator").join("fbneo").join("roms"));
-        pastas.push(raiz.join("ROMs").join("FBNeo ROMs"));
-        if let Some(perfil) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
-            pastas.push(perfil.join("Documents").join("Fightcade").join("ROMs").join("FBNeo ROMs"));
-        }
-    }
-    pastas
-}
-
-/// Pastas onde os ROMs são lidos, em ordem (no `-rompath` do motor, a primeira com o ROM vale).
-/// Com pasta escolhida pelo jogador (`manual`), só ela (ou, se ele escolheu uma instalação do
-/// Fightcade, só as pastas de ROMs dela). Sem escolha: a padrão (`roms` do Client) e as do
-/// Fightcade achado pela busca automática.
-fn pastas_para_ler(inst: &Instalacao, padrao: Option<&Path>, manual: bool) -> Vec<PathBuf> {
-    if manual {
-        return match &inst.roms {
-            Some(roms) => vec![roms.clone()],
-            None => pastas_de_roms(inst),
-        };
-    }
-    let mut pastas: Vec<PathBuf> = inst.roms.iter().cloned().collect();
-    if let Some(padrao) = padrao {
-        if !pastas.iter().any(|p| p == padrao) {
-            pastas.push(padrao.to_path_buf());
-        }
-    }
-    for pasta in pastas_de_roms(&Instalacao { raiz: inst.raiz.clone(), roms: None }) {
-        if !pastas.contains(&pasta) {
-            pastas.push(pasta);
-        }
-    }
-    pastas
-}
-
-/// Pasta padrão dos ROMs: `roms` ao lado do Client instalado (o instalador cria, com escrita liberada
-/// aos usuários, para o jogador copiar os ROMs), ou na raiz do ShmupX Portable (fora da pasta da
-/// versão, para não sumir na atualização). Se ela não existir nem puder ser criada (Linux, que
-/// instala em pasta do sistema), e em desenvolvimento, `roms` na pasta de dados do app.
-pub fn pasta_padrao_de_roms(app: &AppHandle) -> Option<PathBuf> {
-    if !cfg!(debug_assertions) {
-        if let Some(instalacao) = crate::portatil::pasta_do_jogador() {
-            let pasta = instalacao.join("roms");
-            if pasta.is_dir() || std::fs::create_dir_all(&pasta).is_ok() {
-                return Some(pasta);
-            }
-        }
-    }
-    let pasta = app.path().app_data_dir().ok()?.join("roms");
-    std::fs::create_dir_all(&pasta).ok()?;
-    Some(pasta)
-}
-
-/// Pasta do `roms.json` e dos ROMs baixados: a escolhida pelo jogador, se é uma pasta de ROMs (não
-/// uma instalação do Fightcade) e está acessível; senão, a padrão.
-pub fn pasta_da_lista(app: &AppHandle) -> Option<PathBuf> {
-    let escolhida = pasta_escolhida(app)
-        .and_then(|p| resolver_escolhida(Path::new(&p)).ok())
-        .and_then(|inst| inst.roms.filter(|_| inst.raiz.is_none()));
-    escolhida.or_else(|| pasta_padrao_de_roms(app))
-}
-
-/// Lê os ROMs. `escolhida`: a pasta guardada pelo jogador; `informada`: a que a interface conhece;
-/// `padrao`: a pasta padrão (ver [`pasta_padrao_de_roms`]); `emulador`: o ShmupX Emulator está
-/// nesta instalação (ver [`motor`]).
-pub fn ler(escolhida: Option<&str>, informada: Option<&str>, padrao: Option<&Path>, emulador: bool) -> BibliotecaEmulador {
-    let Resolvida { inst, manual, indisponivel } = resolver(escolhida, informada);
-    let pasta_escolhida = preenchido(escolhida).map(str::to_string);
-    // Para o jogador: a pasta escolhida; sem ela, a padrão (mesmo vazia: é onde ele põe os ROMs) ou,
-    // sem padrão, a primeira com ROMs da instalação achada.
-    let achada = || inst.roms.clone().or_else(|| pastas_de_roms(&inst).into_iter().find(|p| tem_roms(p))).or_else(|| inst.raiz.clone());
-    let root = if manual { achada() } else { padrao.map(Path::to_path_buf).or_else(achada) };
-    let Some(root) = root else {
-        return BibliotecaEmulador { pasta_escolhida, indisponivel, emulador, ..BibliotecaEmulador::nao_encontrada() };
-    };
-    let mut roms: Vec<String> = Vec::new();
-    for pasta in pastas_para_ler(&inst, padrao, manual) {
-        let Ok(entradas) = std::fs::read_dir(&pasta) else { continue };
-        for entrada in entradas.flatten() {
-            let nome = entrada.file_name().to_string_lossy().to_lowercase();
-            if let Some(rom) = nome.strip_suffix(".zip").filter(|r| !r.is_empty()) {
-                if !roms.iter().any(|r| r == rom) {
-                    roms.push(rom.to_string());
-                }
-            }
-        }
-    }
     roms.sort();
-    BibliotecaEmulador {
-        found: true,
-        root: Some(root.to_string_lossy().into_owned()),
-        roms,
-        manual,
-        pasta_escolhida,
-        indisponivel,
-        emulador,
-    }
-}
-
-/// Confere a pasta escolhida pelo jogador e devolve o caminho a guardar (a pasta de ROMs, ou a da
-/// instalação antiga que tem os ROMs), ou o motivo de ela não servir.
-pub fn validar_escolhida(caminho: &str) -> Result<String, String> {
-    let caminho = preenchido(Some(caminho)).ok_or_else(|| "Escolha uma pasta.".to_string())?;
-    let inst = resolver_escolhida(Path::new(caminho))?;
-    Ok(inst.para_guardar().unwrap_or_else(|| PathBuf::from(caminho)).to_string_lossy().into_owned())
-}
-
-// Escolha guardada em `<pasta de dados>/fightcade.json` (nome antigo, mantido para não perder a escolha).
-
-#[derive(Serialize, Deserialize, Default)]
-struct Config {
-    pasta: Option<String>,
-}
-
-fn arquivo(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir().map_err(|e| format!("não foi possível resolver a pasta de dados do app: {e}"))?.join("fightcade.json"))
-}
-
-/// Pasta de ROMs escolhida pelo jogador, se houver.
-pub fn pasta_escolhida(app: &AppHandle) -> Option<String> {
-    let config: Config = arquivo(app).ok().and_then(|a| std::fs::read(a).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    config.pasta.filter(|p| !p.trim().is_empty())
-}
-
-/// Guarda (ou, com `None`, esquece) a pasta escolhida; sem ela, volta a pasta padrão.
-pub fn guardar_escolhida(app: &AppHandle, pasta: Option<&str>) -> Result<(), String> {
-    let arquivo = arquivo(app)?;
-    match pasta {
-        Some(pasta) => {
-            if let Some(dir) = arquivo.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| format!("não foi possível guardar a pasta de ROMs: {e}"))?;
-            }
-            let json = serde_json::to_vec_pretty(&Config { pasta: Some(pasta.to_string()) }).map_err(|e| e.to_string())?;
-            std::fs::write(&arquivo, json).map_err(|e| format!("não foi possível guardar a pasta de ROMs: {e}"))
-        }
-        None => match std::fs::remove_file(&arquivo) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("não foi possível esquecer a pasta de ROMs: {e}")),
-            _ => Ok(()),
-        },
-    }
+    roms.dedup();
+    BibliotecaEmulador { found, root: Some(pasta.to_string_lossy().into_owned()), roms, emulador }
 }
 
 /// ShmupX Engine (motor de emulação próprio, GroovyMAME): onde está o executável e onde ficam os
@@ -607,7 +347,7 @@ fn estado_ranked(pasta_do_motor: &Path, rom: &str) -> PathBuf {
 /// (`shmupx-engine/dist/teste`, ao lado do `shmupx-ecosystem`). Sem ele, os jogos de emulador não abrem.
 pub fn motor(app: &AppHandle) -> Option<Motor> {
     let mut pastas: Vec<PathBuf> = Vec::new();
-    if let Ok(recursos) = app.path().resource_dir() {
+    if let Some(recursos) = crate::pastas::recursos(app) {
         pastas.push(recursos.join("engine"));
     }
     if let Some(pasta) = std::env::var_os("SHMUPX_ENGINE_DIR") {
@@ -617,7 +357,7 @@ pub fn motor(app: &AppHandle) -> Option<Motor> {
         pastas.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("..").join("shmupx-engine").join("dist").join("teste"));
     }
     let exe = pastas.into_iter().map(|p| p.join(MOTOR_EXE)).find(|e| e.is_file())?;
-    let dados = app.path().app_data_dir().ok()?.join("engine");
+    let dados = crate::pastas::dados().join("engine");
     Some(Motor { exe, dados, ranking: false, video: VideoDoMotor::default(), controles: vec![], caravan_segundos: None, cartao_jogador: None, posicao_arquivo: None, idioma: None, dupla: None, sistema: None, transmitir: None, assistir: None })
 }
 
@@ -643,6 +383,7 @@ pub(crate) fn comando_exe(exe: &Path) -> std::process::Command {
     #[cfg(not(windows))]
     {
         let mut comando = std::process::Command::new("wine");
+        crate::util::ambiente_do_sistema(&mut comando);
         comando.arg(exe).env("WINEDEBUG", "-all").env("WINEDLLOVERRIDES", "mscoree,mshtml=");
         comando
     }
@@ -675,14 +416,13 @@ pub struct JogoAberto {
 /// Abre o jogo no ShmupX Emulator com o primeiro ROM da lista que o jogador tem. Em tela cheia;
 /// com `janela`, em janela. Com o motor já aberto, troca o jogo nele (mesma janela); se o motor
 /// não aceitar a troca, fecha o anterior e abre outro.
-pub fn abrir(escolhida: Option<&str>, informada: Option<&str>, padrao: Option<&Path>, roms: &[String], janela: bool, motor: Option<&Motor>) -> Result<JogoAberto, String> {
+pub fn abrir(pasta: &Path, roms: &[String], janela: bool, motor: Option<&Motor>) -> Result<JogoAberto, String> {
     let roms: Vec<String> = roms.iter().map(|r| r.trim().to_lowercase()).filter(|r| rom_valido(r)).collect();
     if roms.is_empty() {
         return Err("o Client ainda não sabe abrir este jogo no emulador".into());
     }
     let motor = motor.ok_or(SEM_EMULADOR)?;
-    let Resolvida { inst, manual, .. } = resolver(escolhida, informada);
-    let lancamento = preparar_lancamento(motor, &pastas_para_ler(&inst, padrao, manual), &roms, janela)?;
+    let lancamento = preparar_lancamento(motor, pasta, &roms, janela)?;
     if !lancamento.dupla && !lancamento.tv_mister && !lancamento.assistir {
         match super::sessao_motor::trocar(&lancamento) {
             Ok(Some((id, anterior))) => {
@@ -765,10 +505,9 @@ impl Lancamento {
     }
 }
 
-/// Monta a abertura no ShmupX Engine: `shmupx-engine <rom> -rompath <pastas>` com o plugin de
+/// Monta a abertura no ShmupX Engine: `shmupx-engine <rom> -rompath <pasta>` com o plugin de
 /// telemetria, as travas do ranked, o vídeo e os controles do jogador.
-fn preparar_lancamento(motor: &Motor, pastas: &[PathBuf], roms: &[String], janela: bool) -> Result<Lancamento, String> {
-    let pastas: Vec<&PathBuf> = pastas.iter().filter(|p| p.is_dir()).collect();
+fn preparar_lancamento(motor: &Motor, pasta: &Path, roms: &[String], janela: bool) -> Result<Lancamento, String> {
     let pasta_do_motor = motor.exe.parent().map(Path::to_path_buf).unwrap_or_default();
     // Ranked: só os ROMs com o estado inicial do ShmupX no pacote do motor (o jogo na tela de start
     // com 1 crédito, ficha travada). Sem ele, o jogo começaria do zero com a ficha liberada.
@@ -781,16 +520,16 @@ fn preparar_lancamento(motor: &Motor, pastas: &[PathBuf], roms: &[String], janel
     } else {
         roms.iter().collect()
     };
-    let Some(rom) = roms.iter().copied().find(|rom| pastas.iter().any(|p| p.join(format!("{rom}.zip")).is_file())) else {
+    let Some(rom) = roms.iter().copied().find(|rom| pasta.join(format!("{rom}.zip")).is_file()) else {
         return Err(format!("o ROM deste jogo ({}) não está nas pastas de ROMs deste computador", roms.iter().map(|r| r.as_str()).collect::<Vec<_>>().join(" ou ")));
     };
-    let rompath = pastas.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join(";");
-    // Console: o sistema do MAME abre o cartucho (o `.zip` do ROM, da primeira pasta que o tem).
+    let rompath = pasta.to_string_lossy().into_owned();
+    // Console: o sistema do MAME abre o cartucho (o `.zip` do ROM).
     let sistema = match motor.sistema.as_deref() {
         Some(sistema) if !rom_valido(sistema) => return Err(format!("sistema de console inválido: {sistema:?}")),
         outro => outro.map(str::to_string),
     };
-    let cartucho = sistema.as_ref().and_then(|_| pastas.iter().map(|p| p.join(format!("{rom}.zip"))).find(|c| c.is_file()));
+    let cartucho = sistema.as_ref().map(|_| pasta.join(format!("{rom}.zip")));
     for sub in ["cfg", "nvram", "snap", "ini"] {
         std::fs::create_dir_all(motor.dados.join(sub)).map_err(|e| format!("não foi possível preparar a pasta do ShmupX Engine: {e}"))?;
     }
@@ -991,115 +730,18 @@ mod tests {
         assert!(console.comando_trocar().is_none(), "console abre num processo novo");
     }
 
-    /// Monta uma instalação falsa do Fightcade numa pasta temporária.
-    fn fightcade_falso(nome: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!("shmupx-fc-teste-{}-{nome}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let raiz = base.join("Fightcade");
-        let fbneo = raiz.join("emulator").join("fbneo");
-        std::fs::create_dir_all(fbneo.join("ROMs")).unwrap();
-        std::fs::write(fbneo.join("fcadefbneo.exe"), b"").unwrap();
-        std::fs::write(fbneo.join("ROMs").join("dariusg.zip"), b"").unwrap();
-        std::fs::create_dir_all(raiz.join("ROMs").join("FBNeo ROMs")).unwrap();
-        std::fs::write(raiz.join("ROMs").join("FBNeo ROMs").join("ket.zip"), b"").unwrap();
-        base
-    }
-
     #[test]
-    fn pasta_inexistente_nao_vale() {
-        assert!(resolver_escolhida(Path::new("C:\\pasta-que-nao-existe")).is_err());
-        assert!(validar_escolhida("   ").is_err());
-    }
-
-    #[test]
-    fn entende_raiz_emulator_fbneo_roms_e_exe() {
-        let base = fightcade_falso("subpastas");
-        let raiz = base.join("Fightcade");
-        let fbneo = raiz.join("emulator").join("fbneo");
-        let esperado = Instalacao { raiz: Some(raiz.clone()), roms: None };
-        for escolhida in [
-            raiz.clone(),
-            raiz.join("emulator"),
-            fbneo.clone(),
-            fbneo.join("ROMs"),
-            raiz.join("ROMs").join("FBNeo ROMs"),
-            fbneo.join("fcadefbneo.exe"),
-            base.clone(), // a pasta que contém a `Fightcade`
-        ] {
-            assert_eq!(resolver_escolhida(&escolhida), Ok(esperado.clone()), "{}", escolhida.display());
+    fn le_os_zips_da_pasta() {
+        let pasta = std::env::temp_dir().join(format!("shmupx-roms-teste-{}", std::process::id()));
+        std::fs::create_dir_all(&pasta).unwrap();
+        for nome in ["sonicwi2.zip", "KET.ZIP", "roms.json", "notas.txt"] {
+            std::fs::write(pasta.join(nome), b"").unwrap();
         }
-        assert_eq!(validar_escolhida(&fbneo.to_string_lossy()), Ok(raiz.to_string_lossy().into_owned()));
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[test]
-    fn pasta_so_de_roms_vale_para_ler() {
-        let base = fightcade_falso("so-roms");
-        let roms = base.join("MeusROMs");
-        std::fs::create_dir_all(&roms).unwrap();
-        std::fs::write(roms.join("sonicwi2.zip"), b"").unwrap();
-        assert_eq!(resolver_escolhida(&roms), Ok(Instalacao { raiz: None, roms: Some(roms.clone()) }));
-        let lida = ler(Some(&roms.to_string_lossy()), None, None, true);
-        assert!(lida.found && lida.manual && !lida.indisponivel && lida.emulador);
-        assert_eq!(lida.root.as_deref(), Some(&*roms.to_string_lossy()));
-        assert!(lida.roms.contains(&"sonicwi2".to_string()));
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[test]
-    fn pasta_so_com_roms_json_vale() {
-        let base = std::env::temp_dir().join(format!("shmupx-fc-teste-{}-lista", std::process::id()));
-        std::fs::create_dir_all(&base).unwrap();
-        std::fs::write(base.join("roms.json"), "{}").unwrap();
-        assert_eq!(resolver_escolhida(&base), Ok(Instalacao { raiz: None, roms: Some(base.clone()) }));
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[test]
-    fn pasta_sem_roms_da_erro_claro() {
-        let base = std::env::temp_dir().join(format!("shmupx-fc-teste-{}-vazia", std::process::id()));
-        std::fs::create_dir_all(&base).unwrap();
-        let erro = resolver_escolhida(&base).unwrap_err();
-        assert!(erro.contains("Não achamos ROMs"), "{erro}");
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[test]
-    fn escolhida_que_sumiu_volta_a_busca_automatica() {
-        let base = fightcade_falso("informada");
-        let raiz = base.join("Fightcade");
-        let lida = ler(Some("C:\\pasta-que-nao-existe"), Some(&raiz.to_string_lossy()), None, false);
-        assert!(lida.indisponivel && !lida.manual && lida.found && !lida.emulador);
-        assert!(lida.roms.contains(&"dariusg".to_string()) && lida.roms.contains(&"ket".to_string()));
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[test]
-    fn pasta_padrao_vazia_e_a_pasta_do_jogador() {
-        let base = fightcade_falso("padrao");
-        let padrao = base.join("ShmupX").join("roms");
-        std::fs::create_dir_all(&padrao).unwrap();
-        // Sem escolha: mostra a padrão (vazia), e os ROMs do Fightcade continuam valendo.
-        let lida = ler(None, Some(&base.join("Fightcade").to_string_lossy()), Some(&padrao), true);
-        assert!(lida.found && !lida.manual);
-        assert_eq!(lida.root.as_deref(), Some(&*padrao.to_string_lossy()));
-        assert!(lida.roms.contains(&"ket".to_string()));
-        // ROM copiado para a padrão entra na lista.
-        std::fs::write(padrao.join("ddp3.zip"), b"").unwrap();
-        assert!(ler(None, None, Some(&padrao), true).roms.contains(&"ddp3".to_string()));
-        // A escolhida vem antes da padrão.
-        let escolhida = base.join("MeusROMs");
-        std::fs::create_dir_all(&escolhida).unwrap();
-        std::fs::write(escolhida.join("sonicwi2.zip"), b"").unwrap();
-        let lida = ler(Some(&escolhida.to_string_lossy()), None, Some(&padrao), true);
-        assert!(lida.manual);
-        assert_eq!(lida.root.as_deref(), Some(&*escolhida.to_string_lossy()));
-        // Com pasta escolhida, só ela é lida: os ROMs da padrão e do Fightcade ficam de fora.
-        assert_eq!(lida.roms, ["sonicwi2"]);
-        let inst = resolver(Some(&escolhida.to_string_lossy()), None).inst;
-        assert_eq!(pastas_para_ler(&inst, Some(&padrao), true), [escolhida.clone()]);
-        assert_eq!(pastas_para_ler(&inst, Some(&padrao), false)[..2], [escolhida.clone(), padrao.clone()]);
-        let _ = std::fs::remove_dir_all(base);
+        let lida = ler(&pasta, true);
+        assert!(lida.found && lida.emulador);
+        assert_eq!(lida.roms, ["ket", "sonicwi2"]);
+        let _ = std::fs::remove_dir_all(&pasta);
+        assert!(!ler(&pasta, false).found);
     }
 
     #[test]
@@ -1109,16 +751,16 @@ mod tests {
         assert!(!rom_valido(""));
         assert!(!rom_valido("../x"));
         assert!(!rom_valido("ket -w"));
-        assert!(abrir(None, None, None, &["../../x".into()], false, None).is_err());
+        assert!(abrir(Path::new("."), &["../../x".into()], false, None).is_err());
         // Sem o ShmupX Emulator, nada abre (não há outro emulador).
-        assert_eq!(abrir(None, None, None, &["sonicwi2".into()], false, None), Err(SEM_EMULADOR.to_string()));
+        assert_eq!(abrir(Path::new("."), &["sonicwi2".into()], false, None), Err(SEM_EMULADOR.to_string()));
     }
 
     /// Lê os ROMs deste PC: `cargo test -- --ignored roms_deste_pc --nocapture`.
     #[test]
     #[ignore = "depende dos ROMs deste PC"]
     fn roms_deste_pc() {
-        let b = ler(None, None, None, true);
+        let b = ler(&crate::pastas::roms(), true);
         println!("found={} root={:?} roms={} {:?}", b.found, b.root, b.roms.len(), b.roms.iter().take(12).collect::<Vec<_>>());
     }
 }

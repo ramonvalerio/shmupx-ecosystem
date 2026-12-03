@@ -69,8 +69,8 @@ pub fn descartar(app: &AppHandle, run_id: &str) {
 }
 
 /// Pasta temporária do destaque de uma run (fora da pasta das gravações), apagada no fim.
-fn pasta_temporaria(app: &AppHandle, run_id: &str) -> PathBuf {
-    let base = app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir());
+fn pasta_temporaria(run_id: &str) -> PathBuf {
+    let base = crate::pastas::cache();
     let nome: String = run_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
     base.join("destaques").join(nome)
 }
@@ -89,7 +89,7 @@ pub fn enviar(app: &AppHandle, jogo_id: &str, run_id: &str, destaque: Destaque) 
             return;
         };
         avisar("uploading", None, Some(0.0));
-        let pasta = pasta_temporaria(&app, &run_id);
+        let pasta = pasta_temporaria(&run_id);
         let resultado = async {
             let baixado = ytdlp::baixar(&live.video_id, &pasta).await?;
             let cortado = cortar_espera(&baixado, live.corte_s, live.fim_s).await;

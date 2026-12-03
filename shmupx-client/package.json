@@ -13,8 +13,7 @@
     "test:ui": "node --test tests/ui-state.test.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
-    "bundle": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-bundle.ps1 && npm run build && tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.bundle.windows.conf.json && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-portable.ps1",
-    "portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-portable.ps1"
+    "bundle": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-bundle.ps1 && npm run build && tauri build --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.bundle.windows.conf.json"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
@@ -28,7 +27,6 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.1",
-    "@tauri-apps/plugin-dialog": "2.8.4",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "firebase": "^12.19.0",

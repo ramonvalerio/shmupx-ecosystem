@@ -25,7 +25,7 @@ import { useRemoteLaunch } from "./data/remoteLaunch";
 import { publishPlaying, setAccountPlaying, setClientMisterGame, useClientMisterGame, usePlayingClaim } from "./data/playing";
 import { liveActive, useLive } from "./data/useLive";
 import { runLibrarySync } from "./data/librarySync";
-import { loadRomList, setPublishedRooms, useRomList } from "./data/emulatorLibrary";
+import { loadRomList, useRomList } from "./data/emulatorLibrary";
 import { RomDownloadDialog } from "./components/RomDownloadDialog";
 import { publishPlacement } from "./data/playerCard";
 
@@ -116,8 +116,6 @@ export default function App() {
   // deste PC (baixando os da lista que faltam). O MiSTer não: ele é lido só ao conectar e no
   // Atualizar de Importe os seus jogos. Sair e entrar de novo lê tudo outra vez.
   const librarySyncedFor = useRef<string | null>(null);
-  // ROMs que o `roms.json` pode baixar: os dos jogos publicados, acompanhando o catálogo.
-  useEffect(() => setPublishedRooms(rooms), [rooms]);
   // Id do jogo → ROM (`roms.json`): lida ao abrir; mudar a lista redesenha as telas que usam o ROM.
   useRomList();
   useEffect(() => {
@@ -132,7 +130,7 @@ export default function App() {
     if (!signedUid) { librarySyncedFor.current = null; return; }
     if (!isTauri() || rooms.length === 0 || librarySyncedFor.current === signedUid) return;
     librarySyncedFor.current = signedUid;
-    void runLibrarySync(rooms);
+    void runLibrarySync();
   }, [signedUid, rooms]);
 
   // Partidas desta conta neste PC: voltam ao abrir (e depois de atualizar) e são guardadas a cada

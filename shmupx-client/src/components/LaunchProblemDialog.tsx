@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useI18n } from "../i18n";
-import { chooseEmulatorFolder } from "../data/emulatorLibrary";
+import { openRomsFolder } from "../data/emulatorLibrary";
 import type { MisterReach } from "../data/launchFailure";
 import { useDialogFocus } from "./useDialogFocus";
 import DialogClose from "./DialogClose";
@@ -109,8 +109,7 @@ function content(kind: LaunchProblemKind, game: string, t: Translate): { title: 
         title: t("{game} não está nos seus ROMs", { game }),
         text: t("Para jogar no ShmupX Emulator, o ROM do jogo precisa estar na pasta de ROMs deste computador."),
         steps: [
-          t("Coloque o ROM de {game} (arquivo .zip) na sua pasta de ROMs.", { game }),
-          t("Se ele está em outra pasta, clique em “Selecionar pasta de ROMs” e indique onde."),
+          t("Coloque o ROM de {game} (arquivo .zip) na pasta roms, ao lado do ShmupX.", { game }),
           t("Volte aqui e tente de novo."),
         ],
       };
@@ -159,27 +158,7 @@ export function LaunchProblemDialog({ kind, game, onRetry, onClose }: { kind: La
   const { t } = useI18n();
   const ref = useDialogFocus(true, onClose);
   const { title, text, steps } = content(kind, game, t);
-  // ROMs fora das pastas de costume: o jogador indica a pasta aqui mesmo e tenta de novo.
-  const [picking, setPicking] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
-  async function pickFolder() {
-    setPicking(true);
-    setFolderError(null);
-    try {
-      const result = await chooseEmulatorFolder(t("Pasta de ROMs"));
-      if (!result) return;
-      if (!result.found) {
-        setFolderError(t("Não encontramos ROMs neste computador."));
-        return;
-      }
-      onClose();
-      onRetry?.();
-    } catch (error) {
-      setFolderError(t(errorMessage(error)));
-    } finally {
-      setPicking(false);
-    }
-  }
   return (
     <div className="controller-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={ref} role="alertdialog" aria-modal="true" aria-labelledby="launch-problem-title" aria-describedby="launch-problem-text" tabIndex={-1} className="controller-dialog close-room-dialog launch-problem-dialog" data-tutorial="launch-problem">
@@ -192,7 +171,7 @@ export function LaunchProblemDialog({ kind, game, onRetry, onClose }: { kind: La
         </header>
         {steps.length > 0 && <ol className="launch-problem-steps">{steps.map((step) => <li key={step}>{step}</li>)}</ol>}
         {kind === "rom-missing" && <div className="launch-problem-folder">
-          <button type="button" className="secondary-action" disabled={picking} onClick={() => void pickFolder()}>{t(picking ? "Abrindo…" : "Selecionar pasta de ROMs")}</button>
+          <button type="button" className="secondary-action" onClick={() => void openRomsFolder().catch((error) => setFolderError(t(errorMessage(error))))}>{t("Abrir pasta de ROMs")}</button>
           {folderError && <p className="mode-error-inline" role="alert">{folderError}</p>}
         </div>}
         <footer>

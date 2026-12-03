@@ -4,17 +4,10 @@
   },
   "bundle": {
     "resources": {
-      "bundle/validator/": "validator/",
-      "bundle/games/": "games/",
-      "bundle/ffmpeg/": "ffmpeg/",
-      "bundle/engine/": "engine/"
-    },
-    "linux": {
-      "deb": {
-        "depends": [
-          "wine"
-        ]
-      }
+      "bundle/validator/": "bin/validator/",
+      "bundle/games/": "bin/games/",
+      "bundle/ffmpeg/": "bin/ffmpeg/",
+      "bundle/engine/": "bin/engine/"
     }
   }
 }

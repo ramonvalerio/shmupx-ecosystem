@@ -13,9 +13,6 @@
   engine\     ShmupX Emulator (ShmupX Engine): o pacote do último build do main que passou, da
               release pública windows-latest de ramonvalerio/shmupx-engine (SHA-256 conferido),
               ou o de -Emulador
-  runtime\    DLLs que o shmupx-client.exe exige e que um Windows recém-instalado não tem: o
-              Visual C++ (msvcp140*, vcruntime140*). O instalador põe ao lado do exe
-              (tauri.bundle.windows.conf.json), então o jogador não instala nada à parte.
   webview2\   instalador oficial do WebView2: o Client roda quando falta o WebView2 (src-tauri\src\inicio.rs)
 
   Depois: npm run bundle (o tauri build com tauri.bundle.conf.json). O Linux faz o mesmo em linux/build.sh.
@@ -105,26 +102,9 @@ foreach ($item in "shmupx-engine.exe", "plugins\shmupx\init.lua", "COPYING", "VE
 }
 Get-Content "$saida\engine\VERSION.txt" | Select-Object -First 1
 
-# Runtime do Client: sem estas DLLs, um Windows sem o Visual C++ Redistributable mostra
-# "MSVCP140_1.dll não foi encontrado" e o app nem abre. A Microsoft permite levá-las ao lado do exe.
-New-Item -ItemType Directory -Force "$saida\runtime" | Out-Null
-$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-$crt = Get-ChildItem "$vs\VC\Redist\MSVC" -Directory -ErrorAction SilentlyContinue |
-    Where-Object Name -match '^\d+\.\d+\.\d+$' | Sort-Object { [version]$_.Name } -Descending |
-    ForEach-Object { Get-ChildItem "$($_.FullName)\x64" -Directory -Filter "Microsoft.VC14*.CRT" } |
-    Select-Object -First 1
-if (-not $crt) { throw "não achei o Visual C++ redistribuível (VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT) no Visual Studio" }
-foreach ($dll in "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll") {
-    Copy-Item "$($crt.FullName)\$dll" "$saida\runtime\$dll"
-}
-# Sem ONNX Runtime/DirectML: o ONNX Runtime pré-compilado (crate ort) exigia AVX2/FMA e o Client
-# fechava ao abrir em processadores sem AVX2 (0xc000001d). O DirectML de um pacote antigo sai.
-Remove-Item "$saida\runtime\DirectML.dll" -ErrorAction SilentlyContinue
-Write-Host "Runtime: Visual C++ $((Get-Item "$saida\runtime\msvcp140.dll").VersionInfo.ProductVersion)"
 
-# Instalador oficial do WebView2 (bootstrapper, ~2 MB): a versão portátil não tem instalador NSIS,
-# então o lançador dela roda este quando o Windows não tem o WebView2.
+# Instalador oficial do WebView2 (bootstrapper, ~2 MB): o Client o roda quando o Windows não tem o
+# WebView2 (src-tauri\src\inicio.rs).
 New-Item -ItemType Directory -Force "$saida\webview2" | Out-Null
 $webview2 = "$saida\webview2\MicrosoftEdgeWebview2Setup.exe"
 Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $webview2 -UseBasicParsing

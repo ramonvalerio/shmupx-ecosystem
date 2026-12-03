@@ -332,7 +332,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
   const [playerMenu, setPlayerMenu] = useState<{ x: number; y: number; player: (typeof sorted)[number] } | null>(null);
   const closePlayerMenu = useCallback(() => setPlayerMenu(null), []);
   // Dois cliques em quem joga a ranked no ShmupX Emulator: a partida abre no ShmupX Emulator deste
-  // PC, em modo telespectador (sem vídeo, como no Fightcade).
+  // PC, em modo telespectador (sem vídeo).
   const casts = useActiveCasts(room.id);
   const watchable = (player: (typeof sorted)[number]) => !player.you && !player.live && casts.has(player.id);
   const startWatch = (player: (typeof sorted)[number]) => {

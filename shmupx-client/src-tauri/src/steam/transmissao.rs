@@ -1,4 +1,4 @@
-//! Transmissão da partida (modo telespectador), como no Fightcade: quem assiste não recebe vídeo.
+//! Transmissão da partida (modo telespectador): quem assiste não recebe vídeo.
 //!
 //! Quem joga a ranked no ShmupX Emulator: o motor grava a partida em `<pasta>/stream.bin`
 //! (`-shmupx_cast_out`: os controles de cada quadro e, a cada ~15 s, um quadro-chave do estado) e o
@@ -63,23 +63,21 @@ fn http() -> reqwest::Client {
 }
 
 /// Pasta de trabalho das transmissões (fora da pasta do programa, apagada no fim de cada uma).
-fn pasta_base(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_cache_dir().ok().map(|p| p.join("transmissao"))
+fn pasta_base() -> PathBuf {
+    crate::pastas::cache().join("transmissao")
 }
 
-fn pasta_nova(app: &AppHandle, tipo: &str) -> Option<PathBuf> {
+fn pasta_nova(tipo: &str) -> Option<PathBuf> {
     let mut sorteio = [0u8; 8];
     getrandom::getrandom(&mut sorteio).ok()?;
-    let pasta = pasta_base(app)?.join(format!("{tipo}-{:016x}", u64::from_le_bytes(sorteio)));
+    let pasta = pasta_base().join(format!("{tipo}-{:016x}", u64::from_le_bytes(sorteio)));
     std::fs::create_dir_all(&pasta).ok()?;
     Some(pasta)
 }
 
 /// Restos de transmissões anteriores (Client fechado no meio de uma).
-pub fn limpar_antigas(app: &AppHandle) {
-    if let Some(base) = pasta_base(app) {
-        let _ = std::fs::remove_dir_all(base);
-    }
+pub fn limpar_antigas() {
+    let _ = std::fs::remove_dir_all(pasta_base());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -190,8 +188,8 @@ fn ler_trecho(arquivo: &mut std::fs::File, de: u64, ate: u64) -> std::io::Result
 // ---------------------------------------------------------------------------------------------
 
 /// Pasta para o motor gravar a partida ranked que vai abrir.
-pub fn preparar_envio(app: &AppHandle) -> Option<PathBuf> {
-    pasta_nova(app, "envio")
+pub fn preparar_envio() -> Option<PathBuf> {
+    pasta_nova("envio")
 }
 
 #[derive(Deserialize)]
@@ -428,7 +426,7 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 
 pub fn registrar_app(app: &AppHandle) {
     let _ = APP.set(app.clone());
-    limpar_antigas(app);
+    limpar_antigas();
 }
 
 struct Entrada {
@@ -517,7 +515,6 @@ pub async fn transmissao_assistir(
     app: AppHandle,
     uid: String,
     roms: Vec<String>,
-    pasta: Option<String>,
     motor_video: Option<super::emulador::VideoDoMotor>,
 ) -> Result<u32, String> {
     if uid.is_empty() || uid.len() > 128 || !uid.chars().all(|c| c.is_ascii_alphanumeric()) {
@@ -531,13 +528,11 @@ pub async fn transmissao_assistir(
         log::warn!("assistir: {uid} transmite {rom}, fora dos ROMs da sala {roms:?}");
         return Err("ASSISTIR_NAO_TRANSMITE".into());
     }
-    let destino = pasta_nova(&app, "assistir").ok_or("não foi possível preparar a pasta da transmissão")?;
+    let destino = pasta_nova("assistir").ok_or("não foi possível preparar a pasta da transmissão")?;
     let mut arquivo = std::fs::File::create(destino.join(ARQUIVO)).map_err(|e| format!("não foi possível preparar a transmissão: {e}"))?;
     arquivo.write_all(&entrada.corpo).map_err(|e| format!("não foi possível preparar a transmissão: {e}"))?;
     let _ = arquivo.flush();
 
-    let escolhida = super::emulador::pasta_escolhida(&app);
-    let padrao = super::emulador::pasta_padrao_de_roms(&app);
     let video = super::emulador::VideoDoMotor {
         // na TV do MiSTer fica a partida de quem joga no PC dele, não a assistida: aqui, só no monitor
         resolution: match motor_video.as_ref().map(|v| v.resolution.as_str()) {
@@ -548,7 +543,7 @@ pub async fn transmissao_assistir(
     };
     let motor = super::emulador::motor(&app).map(|m| super::emulador::Motor { ranking: false, video, assistir: Some(destino.clone()), ..m });
     let roms_do_jogo = vec![rom.clone()];
-    let aberto = tauri::async_runtime::spawn_blocking(move || super::emulador::abrir(escolhida.as_deref(), pasta.as_deref(), padrao.as_deref(), &roms_do_jogo, true, motor.as_ref()))
+    let aberto = tauri::async_runtime::spawn_blocking(move || super::emulador::abrir(&crate::pastas::roms(), &roms_do_jogo, true, motor.as_ref()))
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r);

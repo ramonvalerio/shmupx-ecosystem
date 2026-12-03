@@ -3,7 +3,7 @@ import { collection, doc, getDocs, onSnapshot, query, runTransaction, serverTime
 import { invoke } from "@tauri-apps/api/core";
 import { db } from "../auth/firebase";
 import type { GameRoom } from "../types/room";
-import { readEmulatorLibrary, romsFor, systemFor } from "./emulatorLibrary";
+import { romsFor, systemFor } from "./emulatorLibrary";
 import { emulatorVideoForLaunch } from "./emulatorSettings";
 import { readEmulatorControls } from "./emulatorControls";
 
@@ -153,7 +153,6 @@ export async function launchNetplay(room: GameRoom, role: "host" | "guest", mine
     jogoId: room.id,
     roms: romsFor(room),
     sistema: systemFor(room),
-    pasta: readEmulatorLibrary()?.root || null,
     treino: true,
     janela: false,
     motorVideo: emulatorVideoForLaunch(),

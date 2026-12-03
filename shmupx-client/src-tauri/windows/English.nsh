@@ -27,3 +27,4 @@ LangString webview2Downloading ${LANG_ENGLISH} "Downloading WebView2 bootstrappe
 LangString webview2InstallError ${LANG_ENGLISH} "Error: Installing WebView2 failed with exit code $1"
 LangString webview2InstallSuccess ${LANG_ENGLISH} "WebView2 installed successfully"
 LangString deleteAppData ${LANG_ENGLISH} "Delete all data (including the local ranking)"
+LangString shmupxVersaoAntiga ${LANG_ENGLISH} "An older ShmupX installed for all users (in Program Files) could not be removed. Uninstall it in Windows Settings › Apps."

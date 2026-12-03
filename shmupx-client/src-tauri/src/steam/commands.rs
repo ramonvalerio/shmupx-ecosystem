@@ -81,7 +81,7 @@ fn abrir_direto(direto: &super::biblioteca::LancamentoDireto) -> io::Result<()> 
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: sem console e fora do grupo do Client.
         comando.creation_flags(0x0000_0008 | 0x0000_0200);
     }
-    comando.spawn().map(|_| ())
+    crate::util::abrir_solto(&mut comando)
 }
 
 /// Dispara o protocolo nativo `steam://run/<app_id>` usando o abridor de URIs do sistema
@@ -92,20 +92,19 @@ pub(crate) fn launch_steam_uri(app_id: u32) -> io::Result<()> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &uri])
-            .creation_flags(crate::util::SEM_JANELA)
-            .spawn()?;
+        crate::util::abrir_solto(
+            std::process::Command::new("cmd").args(["/C", "start", "", &uri]).creation_flags(crate::util::SEM_JANELA),
+        )?;
     }
 
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open").arg(&uri).spawn()?;
+        crate::util::abrir_solto(std::process::Command::new("open").arg(&uri))?;
     }
 
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open").arg(&uri).spawn()?;
+        crate::util::abrir_solto(std::process::Command::new("xdg-open").arg(&uri))?;
     }
 
     Ok(())
@@ -158,15 +157,13 @@ struct EmuladorAbertoPayload {
 }
 
 /// Inicializa um jogo de emulador no ShmupX Emulator (ShmupX Engine). `roms`: os ROMs que correspondem ao jogo
-/// (a interface cruza com o catálogo); `pasta`: a de ROMs que a interface conhece (a escolhida
-/// pelo jogador em "Selecionar pasta de ROMs", guardada no app, vem antes). Avisa
+/// (a interface cruza com o catálogo), lidos da pasta `roms`. Avisa
 /// `emulator://game-launched` com o processo do emulador, que a gravação vigia como na Steam.
 #[tauri::command]
 pub async fn inicializar_jogo_emulador(
     app: AppHandle,
     jogo_id: String,
     roms: Vec<String>,
-    pasta: Option<String>,
     treino: Option<bool>,
     janela: Option<bool>,
     motor_video: Option<super::emulador::VideoDoMotor>,
@@ -184,22 +181,20 @@ pub async fn inicializar_jogo_emulador(
 ) -> Result<(), String> {
     let caravan_segundos = caravan_segundos.filter(|s| (30..=3600).contains(s)).filter(|_| !treino.unwrap_or(false));
     let cartao_jogador = if !treino.unwrap_or(false) && cartao_jogador.unwrap_or(false) {
-        caminho_do_cartao(&app).filter(|c| c.is_file())
+        Some(caminho_do_cartao()).filter(|c| c.is_file())
     } else {
         None
     };
     // A imagem da posição é desta partida: a de uma partida anterior não pode aparecer.
-    let posicao_arquivo = caminho_da_posicao(&app).filter(|_| !treino.unwrap_or(false));
+    let posicao_arquivo = Some(caminho_da_posicao()).filter(|_| !treino.unwrap_or(false));
     if let Some(arquivo) = &posicao_arquivo {
         let _ = std::fs::remove_file(arquivo);
     }
     let janela = janela.unwrap_or(false);
-    let escolhida = super::emulador::pasta_escolhida(&app);
-    let padrao = super::emulador::pasta_padrao_de_roms(&app);
     let treino = treino.unwrap_or(false);
     // Ranked: o motor grava a partida para quem assiste (modo telespectador); a pasta só é usada se
     // o motor tiver a opção.
-    let transmitir = if treino { None } else { super::transmissao::preparar_envio(&app) };
+    let transmitir = if treino { None } else { super::transmissao::preparar_envio() };
     // ShmupX Engine: partida valendo ranking abre com as travas do modo ranking; treino, sem elas.
     let motor = super::emulador::motor(&app)
         .map(|m| super::emulador::Motor {
@@ -240,7 +235,7 @@ pub async fn inicializar_jogo_emulador(
             "MISTER_GROOVY: o MiSTer não ficou pronto para mostrar o jogo na TV".to_string()
         })?;
     }
-    let aberto = match tauri::async_runtime::spawn_blocking(move || super::emulador::abrir(escolhida.as_deref(), pasta.as_deref(), padrao.as_deref(), &roms, janela, motor.as_ref()))
+    let aberto = match tauri::async_runtime::spawn_blocking(move || super::emulador::abrir(&crate::pastas::roms(), &roms, janela, motor.as_ref()))
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r)
@@ -321,19 +316,21 @@ pub async fn steam_biblioteca() -> super::biblioteca::Biblioteca {
     b
 }
 
-/// ROMs deste PC para o ShmupX Emulator. Usa a pasta escolhida pelo jogador (guardada) ou a padrão
-/// (`roms` do Client), mais `pasta` (onde a interface leu da última vez) e a busca automática do
-/// Fightcade. `emulador` diz se o ShmupX Emulator está nesta instalação.
+/// ROMs da pasta `roms` para o ShmupX Emulator. `emulador` diz se o ShmupX Emulator está nesta
+/// instalação.
 #[tauri::command]
-pub async fn emulador_biblioteca(app: AppHandle, pasta: Option<String>) -> super::emulador::BibliotecaEmulador {
-    let escolhida = super::emulador::pasta_escolhida(&app);
-    let padrao = super::emulador::pasta_padrao_de_roms(&app);
+pub async fn emulador_biblioteca(app: AppHandle) -> super::emulador::BibliotecaEmulador {
     let emulador = super::emulador::motor(&app).is_some();
-    let b = tauri::async_runtime::spawn_blocking(move || super::emulador::ler(escolhida.as_deref(), pasta.as_deref(), padrao.as_deref(), emulador))
+    let b = tauri::async_runtime::spawn_blocking(move || super::emulador::ler(&crate::pastas::roms(), emulador))
         .await
-        .unwrap_or_else(|_| super::emulador::BibliotecaEmulador::nao_encontrada());
-    log::info!("biblioteca: ROMs {} ({} ROMs em {})", if b.found { "lidos" } else { "não encontrados" }, b.roms.len(), b.root.as_deref().unwrap_or("-"));
+        .unwrap_or_default();
+    log::info!("biblioteca: {} ROMs em {}", b.roms.len(), b.root.as_deref().unwrap_or("-"));
     b
+}
+
+#[tauri::command]
+pub fn emulador_abrir_pasta_roms() -> Result<(), String> {
+    crate::util::abrir_pasta(&crate::pastas::roms())
 }
 
 /// Monitores ligados ao PC, para escolher onde o ShmupX Emulator abre os jogos (Configurações ›
@@ -344,13 +341,13 @@ pub fn emulador_monitores(app: AppHandle) -> Vec<super::emulador::MonitorDoPc> {
 }
 
 /// Cartão do jogador (avatar e nick, PNG gerado pela interface) para a tela final do Caravan.
-pub(crate) fn caminho_do_cartao(app: &AppHandle) -> Option<std::path::PathBuf> {
-    app.path().app_cache_dir().ok().map(|pasta| pasta.join("caravana-jogador.png"))
+pub(crate) fn caminho_do_cartao() -> std::path::PathBuf {
+    crate::pastas::cache().join("caravana-jogador.png")
 }
 
 /// Imagem da posição no ranking (medalha no top 3 e "1º LUGAR") para a tela final do motor.
-pub(crate) fn caminho_da_posicao(app: &AppHandle) -> Option<std::path::PathBuf> {
-    app.path().app_cache_dir().ok().map(|pasta| pasta.join("resultado-posicao.png"))
+pub(crate) fn caminho_da_posicao() -> std::path::PathBuf {
+    crate::pastas::cache().join("resultado-posicao.png")
 }
 
 /// Grava um PNG (base64, até 4 MB) no `caminho`, de forma atômica: o motor lê o arquivo enquanto o
@@ -371,15 +368,15 @@ fn gravar_png(caminho: &std::path::Path, png_base64: &str) -> Result<(), String>
 
 /// Guarda o cartão do jogador (avatar e nick) que o motor mostra na tela final da partida ranked.
 #[tauri::command]
-pub fn salvar_cartao_jogador(app: AppHandle, png_base64: String) -> Result<(), String> {
-    gravar_png(&caminho_do_cartao(&app).ok_or("sem pasta de cache do app")?, &png_base64)
+pub fn salvar_cartao_jogador(png_base64: String) -> Result<(), String> {
+    gravar_png(&caminho_do_cartao(), &png_base64)
 }
 
 /// Guarda a imagem da posição no ranking, que chega depois que o servidor aceita a run; o motor a
 /// mostra abaixo do FIM DE JOGO assim que o arquivo aparece.
 #[tauri::command]
-pub fn salvar_posicao_jogador(app: AppHandle, png_base64: String) -> Result<(), String> {
-    gravar_png(&caminho_da_posicao(&app).ok_or("sem pasta de cache do app")?, &png_base64)
+pub fn salvar_posicao_jogador(png_base64: String) -> Result<(), String> {
+    gravar_png(&caminho_da_posicao(), &png_base64)
 }
 
 /// Imagem de outro site (o avatar do Google, por exemplo) como `data:` URL, para a interface poder
@@ -441,7 +438,7 @@ pub async fn emulador_identificar_monitor(app: AppHandle, id: String) -> Result<
 /// devolve o guardado na hora e atualiza em segundo plano; se mudou, avisa a interface
 /// (`roms://catalogo`) para ler a lista de novo. Só a primeira vez, sem nada guardado, espera a busca.
 async fn catalogo_de_roms(app: &AppHandle, esperar: bool) -> Option<std::path::PathBuf> {
-    let arquivo = app.path().app_data_dir().ok()?.join(super::roms_auto::ARQUIVO_CATALOGO);
+    let arquivo = crate::pastas::dados().join(super::roms_auto::ARQUIVO_CATALOGO);
     if esperar || !arquivo.is_file() {
         super::roms_auto::atualizar_catalogo(&arquivo).await;
     } else {
@@ -455,62 +452,29 @@ async fn catalogo_de_roms(app: &AppHandle, esperar: bool) -> Option<std::path::P
     Some(arquivo)
 }
 
-/// Id do jogo → ROM: a lista padrão, o `roms.json` da pasta do jogador e o catálogo do Lab (menu
+/// Id do jogo → ROM: a lista padrão, o `roms.json` da pasta `roms` e o catálogo do Lab (menu
 /// Roms), a única ligação entre os jogos do Lab e os ROMs. Ver [`super::roms_auto`].
 #[tauri::command]
 pub async fn emulador_lista_roms(app: AppHandle) -> std::collections::BTreeMap<String, super::roms_auto::RomDoJogo> {
-    let Some(padrao) = super::emulador::pasta_da_lista(&app) else {
-        log::warn!("roms: sem pasta de ROMs para ler a lista");
-        return Default::default();
-    };
     let catalogo = catalogo_de_roms(&app, false).await;
-    tauri::async_runtime::spawn_blocking(move || super::roms_auto::roms_dos_jogos(&padrao, catalogo.as_deref())).await.unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(move || super::roms_auto::roms_dos_jogos(&crate::pastas::roms(), catalogo.as_deref())).await.unwrap_or_default()
 }
 
-/// Baixa para a pasta do `roms.json` (a escolhida pelo jogador ou a padrão) os ROMs da lista que o
-/// jogador ainda não tem em nenhuma pasta lida (a escolhida, a padrão e as do Fightcade). Só os de
-/// jogos publicados: `permitidos` (os ids do catálogo, da interface). Ver [`super::roms_auto`].
+/// Baixa para a pasta `roms` os ROMs dos jogos do `roms.json` dela que ainda faltam. Ver
+/// [`super::roms_auto`].
 #[tauri::command]
-pub async fn emulador_baixar_roms(app: AppHandle, permitidos: Option<Vec<String>>) -> super::roms_auto::ResultadoDownload {
-    let Some(padrao) = super::emulador::pasta_padrao_de_roms(&app) else {
-        log::warn!("roms: sem pasta padrão de ROMs para baixar");
-        return super::roms_auto::ResultadoDownload::default();
-    };
-    // Destino: a pasta de ROMs do jogador (a escolhida, se é uma pasta de ROMs, ou a padrão), com ou
-    // sem `roms.json` nela: a lista vem também do catálogo do Lab.
-    let destino = super::emulador::pasta_da_lista(&app).unwrap_or_else(|| padrao.clone());
+pub async fn emulador_baixar_roms(app: AppHandle) -> super::roms_auto::ResultadoDownload {
+    let pasta = crate::pastas::roms();
+    if !super::roms_auto::arquivo_da_lista(&pasta).is_file() {
+        return super::roms_auto::ResultadoDownload { sem_lista: true, ..Default::default() };
+    }
     let catalogo = catalogo_de_roms(&app, true).await;
-    let escolhida = super::emulador::pasta_escolhida(&app);
-    let pasta = padrao.clone();
-    let tem = tauri::async_runtime::spawn_blocking(move || super::emulador::ler(escolhida.as_deref(), None, Some(&pasta), false).roms)
-        .await
-        .unwrap_or_default();
+    let lida = pasta.clone();
+    let tem = tauri::async_runtime::spawn_blocking(move || super::emulador::ler(&lida, false).roms).await.unwrap_or_default();
     let emitir = |p: super::roms_auto::Progresso| {
         let _ = app.emit("roms://progresso", p);
     };
-    super::roms_auto::baixar_faltando(&destino, catalogo.as_deref(), &tem, &permitidos.unwrap_or_default(), &emitir).await
-}
-
-/// Guarda a pasta de ROMs escolhida pelo jogador e já lê os ROMs dela. Com `pasta` vazia, esquece a
-/// escolha e volta à pasta padrão. Se a pasta não tem ROMs, devolve o motivo e não guarda nada.
-#[tauri::command]
-pub async fn emulador_definir_pasta(app: AppHandle, pasta: Option<String>) -> Result<super::emulador::BibliotecaEmulador, String> {
-    let pasta = pasta.filter(|p| !p.trim().is_empty());
-    let guardar = match pasta {
-        Some(pasta) => Some(
-            tauri::async_runtime::spawn_blocking(move || super::emulador::validar_escolhida(&pasta))
-                .await
-                .map_err(|e| e.to_string())??,
-        ),
-        None => None,
-    };
-    super::emulador::guardar_escolhida(&app, guardar.as_deref())?;
-    log::info!("emulador: pasta de ROMs {}", guardar.as_deref().unwrap_or("(padrão)"));
-    let padrao = super::emulador::pasta_padrao_de_roms(&app);
-    let emulador = super::emulador::motor(&app).is_some();
-    tauri::async_runtime::spawn_blocking(move || super::emulador::ler(guardar.as_deref(), None, padrao.as_deref(), emulador))
-        .await
-        .map_err(|e| e.to_string())
+    super::roms_auto::baixar_faltando(&pasta, catalogo.as_deref(), &tem, &emitir).await
 }
 
 /// Jogadores já configurados no `shmupx.ini` do MiSTer.

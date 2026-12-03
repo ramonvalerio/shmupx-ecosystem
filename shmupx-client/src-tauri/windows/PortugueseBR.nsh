@@ -27,3 +27,4 @@ LangString webview2Downloading ${LANG_PORTUGUESEBR} "Baixando o Bootstrapper do 
 LangString webview2InstallError ${LANG_PORTUGUESEBR} "Erro: Instalação do Webview2 falhou com código $1"
 LangString webview2InstallSuccess ${LANG_PORTUGUESEBR} "WebView2 instalado com sucesso"
 LangString deleteAppData ${LANG_PORTUGUESEBR} "Remover todos os dados (inclui o ranking local)"
+LangString shmupxVersaoAntiga ${LANG_PORTUGUESEBR} "Não foi possível remover um ShmupX antigo instalado para todos os usuários (em Arquivos de Programas). Desinstale-o em Configurações do Windows › Aplicativos."

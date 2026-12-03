@@ -7,8 +7,8 @@
 //! Run que ainda não chegou ao servidor (jogada com ele fora do ar, ou com o envio falhando) fica aqui
 //! marcada `pendente`; `capture::sincronizar` a envia quando o servidor voltar.
 //!
-//! O arquivo fica nos dados do app (`%APPDATA%\com.shmupx.client`): atualizar ou reinstalar o Client
-//! não mexe nele, e desinstalar só o apaga se o jogador marcar "Remover todos os dados" (instalador).
+//! O arquivo fica em `user-data`, ao lado do Client: atualizar, reinstalar ou desinstalar o Client não
+//! mexe nele.
 //! A escrita é atômica (arquivo temporário + troca) com a versão anterior em `.bak`; um arquivo
 //! ilegível é guardado à parte (`.corrompido-<ms>`) e nunca sobrescrito.
 
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 /// A tabela mudou (a tela recarrega).
 pub const EVENTO: &str = "ranking-local://mudou";
@@ -75,8 +75,8 @@ pub struct EntradaLocal {
 
 static ARQUIVO: Mutex<()> = Mutex::new(());
 
-fn caminho(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_data_dir().ok().map(|pasta| pasta.join("ranking-local.json"))
+fn caminho() -> PathBuf {
+    crate::pastas::dados().join("ranking-local.json")
 }
 
 fn com_sufixo(arquivo: &Path, sufixo: &str) -> PathBuf {
@@ -165,7 +165,7 @@ fn acrescentar(lista: &mut Vec<EntradaLocal>, entrada: EntradaLocal) {
 /// jogos alterados; nenhum, nada é gravado).
 fn alterar(app: &AppHandle, mudar: impl FnOnce(&mut Vec<EntradaLocal>) -> Vec<String>) {
     let _trava = crate::util::travar(&ARQUIVO);
-    let Some(arquivo) = caminho(app) else { return };
+    let arquivo = caminho();
     let mut leitura = ler_de(&arquivo);
     for _ in 0..3 {
         if leitura.is_ok() {
@@ -198,9 +198,9 @@ fn alterar(app: &AppHandle, mudar: impl FnOnce(&mut Vec<EntradaLocal>) -> Vec<St
 
 /// Runs que passam em `filtro`, do maior placar para o menor (no empate, a mais antiga): a ordem do
 /// ranking local e a da sincronização (a que pode virar recorde chega antes).
-fn ler_filtrado(app: &AppHandle, filtro: impl Fn(&EntradaLocal) -> bool) -> Vec<EntradaLocal> {
+fn ler_filtrado(filtro: impl Fn(&EntradaLocal) -> bool) -> Vec<EntradaLocal> {
     let _trava = crate::util::travar(&ARQUIVO);
-    let Some(arquivo) = caminho(app) else { return Vec::new() };
+    let arquivo = caminho();
     let mut lista: Vec<EntradaLocal> = match ler_de(&arquivo) {
         Ok(lista) => lista.into_iter().filter(|e| filtro(e)).collect(),
         Err(e) => {
@@ -222,8 +222,8 @@ pub fn registrar(app: &AppHandle, entrada: EntradaLocal) {
 }
 
 /// Runs da conta que ainda não chegaram ao servidor.
-pub fn pendentes(app: &AppHandle, uid: &str) -> Vec<EntradaLocal> {
-    ler_filtrado(app, |e| e.pendente && e.uid.as_deref() == Some(uid))
+pub fn pendentes(uid: &str) -> Vec<EntradaLocal> {
+    ler_filtrado(|e| e.pendente && e.uid.as_deref() == Some(uid))
 }
 
 /// O que aconteceu com uma run pendente na rodada de sincronização.
@@ -264,8 +264,8 @@ pub fn aplicar_sincronizacao(app: &AppHandle, resultados: Vec<(String, Sincroniz
 
 /// Ranking local de um jogo, da conta `uid`: do maior placar para o menor (no empate, a mais antiga).
 #[tauri::command]
-pub fn ranking_local(app: AppHandle, uid: Option<String>, jogo_id: String) -> Vec<EntradaLocal> {
-    ler_filtrado(&app, |e| e.jogo_id == jogo_id && e.uid == uid)
+pub fn ranking_local(uid: Option<String>, jogo_id: String) -> Vec<EntradaLocal> {
+    ler_filtrado(|e| e.jogo_id == jogo_id && e.uid == uid)
 }
 
 #[cfg(test)]

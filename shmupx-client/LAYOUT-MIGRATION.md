@@ -74,7 +74,7 @@ Validação: build aprovado e quinze testes passando, incluindo rejeição de a�
 ## Nona etapa
 
 - Biblioteca: `ImportGamesDialog.tsx` porta a composição de `ImportGamesDialog.xaml`, a introdução de conexão de `ConnectPlatformDialog.xaml` e o estado vazio de `LocalGameSelectionDialog.xaml`. O diálogo é acessível pela Coleção e por Configurações > Importar jogos.
-- Origens: Steam, Fightcade, emuladores e jogos locais, com descrição de cada fluxo e indicação explícita de conexão indisponível. A seleção local apresenta o estado sem candidatos e mantém a ação de importação desabilitada enquanto não existir serviço que leia a biblioteca.
+- Origens: Steam, emuladores e jogos locais, com descrição de cada fluxo e indicação explícita de conexão indisponível. A seleção local apresenta o estado sem candidatos e mantém a ação de importação desabilitada enquanto não existir serviço que leia a biblioteca.
 - Voltar/Esc retornam uma etapa por vez, Fechar encerra o diálogo, o foco permanece no modal e retorna ao acionador. O fluxo compartilha a navegação do Big Picture e as traduções português/inglês.
 
 Validação: build e quinze testes aprovados; na prévia, conferidos abertura pela coleção, origem local, seleção vazia, botão de importação desabilitado, retorno por Esc e restauração do foco. Console sem erros. Esta etapa é visual: não foram criados comandos de sincronização nem importados jogos.
