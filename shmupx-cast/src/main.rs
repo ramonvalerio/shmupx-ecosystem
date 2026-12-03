@@ -1,30 +1,33 @@
-//! shmupx-cast: relay da transmissão da partida (modo telespectador do ShmupX Client).
+//! shmupx-cast: relay of the match broadcast (spectator mode of the ShmupX Client).
 //!
-//! Quem joga manda, em pedaços, o `stream.bin` que o ShmupX Engine grava (`-shmupx_cast_out`):
-//! cabeçalho, controles de cada quadro e quadros-chave (ver shmupx-engine/docs/TRANSMISSAO.md). O
-//! relay guarda só o fim da transmissão, a partir do penúltimo quadro-chave completo, e entrega a
-//! quem assiste: quem entra recebe o cabeçalho e tudo desde o último quadro-chave completo; depois,
-//! o que chegar (long-poll). Roda numa instância só (Cloud Run `--max-instances 1`): o estado fica
-//! na memória e todo mundo fala com o mesmo processo.
+//! The ShmupX Engine of the player writes the ranked match to `stream.bin` (`-shmupx_broadcast_out`:
+//! a header, then the inputs of every frame; see shmupx-engine/docs/BROADCAST.md). The Client cuts what
+//! the file grew into segments and uploads one every couple of seconds. The relay checks them and
+//! stores each as a public, immutable Cloud Storage object next to a short-cache manifest. Viewers
+//! never talk to the relay: they read the room snapshot, the manifest and the segments straight from
+//! storage, so a thousand viewers cost the relay nothing. The relay is stateless (records live in
+//! Firestore), so Cloud Run may run any number of instances.
 //!
-//! Rotas (`/v1`):
-//! - `POST /casts` (Authorization: Bearer <ID token do Firebase>, `{"game": "<id>"}`): começa a
-//!   transmissão do jogador (substitui a anterior) e devolve a chave de envio e a sessão.
-//! - `PUT /casts/{uid}/bytes?key&session&off` + corpo: acrescenta os bytes a partir de `off` (o
-//!   primeiro envio, `off=0`, traz o cabeçalho e `x-cast-header: <tamanho>`). `x-cast-marks:
-//!   off:quadro,...` marca onde começa cada KEYMARK; `x-cast-ready: quadro,...` avisa que o KEYDATA
-//!   desses quadros chegou inteiro. Responde `{"next": n}` (409 se `off` passou do fim).
-//! - `POST /casts/{uid}/end?key&session`: quem joga fechou o jogo.
-//! - `GET /casts/{uid}/watch[?session&from]`: sem `from`, cabeçalho + desde o último quadro-chave
-//!   completo; com `from`, o que houver a partir dali (espera até 25 s). `x-cast-session`,
-//!   `x-cast-next` e `x-cast-ended` nas respostas; 410 = sessão nova ou atrás demais (entrar de novo).
-//! - `GET /casts?game=<id>`: quem está transmitindo o jogo agora.
+//! Objects (public, under the bucket):
+//! - `v1/b/{uid}/{session}/{n}.seg`: segment `n` of the stream file (segment 0 starts with the header)
+//! - `v1/b/{uid}/{session}/manifest.json`: `{game, session, segments, bytes, ended, updatedAt}`
+//! - `v1/rooms/{game}.json`: `{game, updatedAt, broadcasts: [{uid, session, startedAt, lastUploadAt}]}`
+//!
+//! Routes:
+//! - `POST /v2/broadcasts` (Authorization: Bearer <Firebase ID token>, `{"game": "<id>"}`): starts the
+//!   player's broadcast (ends the previous one). 403 `disabled` or `game_not_allowed` by the kill
+//!   switch (Firestore `config/broadcast`). Returns `{session, key, objects, segmentSeconds}`.
+//! - `PUT /v2/broadcasts/{uid}/segments/{n}?session&key` + body: segment `n`. 200 `{next}`; a segment
+//!   already stored answers 200 again (retries are safe); 409 `{next}` when `n` skips ahead; 410 when
+//!   the broadcast is over (`session_closed`, `disabled`, `too_long`).
+//! - `POST /v2/broadcasts/{uid}/end?session&key`: the player closed the game.
+//! - `GET /v1/casts`: always an empty list (Clients up to 0.1.36 ask it; they never broadcast again).
 
 mod auth;
+mod cloud;
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -34,369 +37,337 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::Notify;
 use tower_http::cors::CorsLayer;
 
-/// Long-poll de quem assiste.
-const ESPERA: Duration = Duration::from_secs(25);
-/// Sem envio há mais que isso, a transmissão some (quem joga caiu ou fechou o Client).
-const SEM_ENVIO: Duration = Duration::from_secs(60);
-/// Depois do fim, quem assiste ainda tem este tempo para ler o resto.
-const DEPOIS_DO_FIM: Duration = Duration::from_secs(120);
-/// Ativa na lista da sala: algum envio nos últimos 30 s.
-const ATIVA: Duration = Duration::from_secs(30);
-const MAX_ENVIO: usize = 8 << 20;
-const MAX_GUARDADO: usize = 24 << 20;
-const MAX_TRANSMISSOES: usize = 500;
+use cloud::{Broadcast, Cache, Cloud, Config, now_ms};
 
-struct Marca {
-    off: u64,
-    quadro: u32,
-    pronta: bool,
-}
-
-struct Transmissao {
-    jogo: String,
-    chave: String,
-    sessao: u64,
-    inicio_ms: u64,
-    cabecalho: Vec<u8>,
-    base: u64,
-    dados: Vec<u8>,
-    marcas: Vec<Marca>,
-    fim: Option<Instant>,
-    ultimo_envio: Instant,
-    aviso: Arc<Notify>,
-}
-
-impl Transmissao {
-    fn fim_dos_dados(&self) -> u64 {
-        self.base + self.dados.len() as u64
-    }
-
-    /// guarda a partir do penúltimo quadro-chave completo (quem assiste perto do fim não perde nada);
-    /// passou do limite, só o último
-    fn aparar(&mut self) {
-        let prontas: Vec<u64> = self.marcas.iter().filter(|m| m.pronta).map(|m| m.off).collect();
-        let mut corte = if prontas.len() >= 2 { prontas[prontas.len() - 2] } else { self.base };
-        if self.dados.len() > MAX_GUARDADO {
-            if let Some(&ultima) = prontas.last() {
-                corte = ultima;
-            }
-        }
-        if corte > self.base {
-            let n = (corte - self.base) as usize;
-            self.dados.drain(..n.min(self.dados.len()));
-            self.base = corte;
-            self.marcas.retain(|m| m.off >= corte);
-        }
-    }
-
-    fn ultima_pronta(&self) -> Option<u64> {
-        self.marcas.iter().rev().find(|m| m.pronta).map(|m| m.off)
-    }
-}
+/// How often the Client uploads a segment.
+const SEGMENT_SECONDS: u64 = 2;
+/// A segment holds a couple of seconds of inputs (about 100 bytes a second); anything near this is wrong.
+const MAX_SEGMENT_BYTES: usize = 256 << 10;
+/// Six hours of segments.
+const MAX_SEGMENTS: u64 = 6 * 3600 / SEGMENT_SECONDS;
+/// Without an upload for this long the broadcast is over (the player's Client crashed or went offline).
+const STALE_MS: u64 = 30_000;
+const SWEEP_EVERY: Duration = Duration::from_secs(20);
+/// The kill switch is read at most this often per instance: flipping it ends every broadcast within this.
+const CONFIG_TTL: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
-struct Estado {
-    transmissoes: Arc<Mutex<HashMap<String, Transmissao>>>,
-    verificador: Arc<auth::Verificador>,
-    proxima_sessao: Arc<Mutex<u64>>,
-    /// Testes locais: `Bearer teste:<uid>` vale como login (nunca no Cloud Run).
-    sem_login: bool,
+struct App {
+    cloud: Arc<Cloud>,
+    verifier: Arc<auth::Verificador>,
+    config: Arc<Mutex<Option<(Config, Instant)>>>,
+    /// local tests only: `Bearer test:<uid>` signs in (never on Cloud Run)
+    test_login: bool,
+    public_base: String,
 }
 
-fn agora_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+fn error(status: StatusCode, code: &str) -> Response {
+    (status, Json(json!({ "error": code }))).into_response()
 }
 
-fn erro(status: StatusCode, mensagem: &str) -> Response {
-    (status, Json(json!({ "error": mensagem }))).into_response()
+fn valid_id(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 128 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn id_valido(texto: &str) -> bool {
-    !texto.is_empty() && texto.len() <= 128 && texto.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+fn log_failure(what: &str, e: impl std::fmt::Display) -> Response {
+    eprintln!("{what}: {e}");
+    error(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
+}
+
+impl App {
+    async fn config(&self) -> Result<Config, cloud::CloudError> {
+        if let Some((config, read)) = self.config.lock().unwrap().as_ref() {
+            if read.elapsed() < CONFIG_TTL {
+                return Ok(config.clone());
+            }
+        }
+        let config = self.cloud.config().await?;
+        *self.config.lock().unwrap() = Some((config.clone(), Instant::now()));
+        Ok(config)
+    }
+
+    fn prefix(b: &Broadcast) -> String {
+        format!("v1/b/{}/{}", b.uid, b.session)
+    }
+
+    async fn write_manifest(&self, b: &Broadcast) -> Result<(), cloud::CloudError> {
+        let manifest = json!({
+            "game": b.game, "session": b.session, "segments": b.segments, "bytes": b.bytes,
+            "ended": b.ended, "updatedAt": now_ms(),
+        });
+        self.cloud.put_object(&format!("{}/manifest.json", Self::prefix(b)), manifest.to_string().into_bytes(), "application/json").await
+    }
+
+    /// Rewrites the room snapshot of `game` from the records: broadcasts with at least one segment.
+    async fn write_room(&self, game: &str) -> Result<(), cloud::CloudError> {
+        let mut live: Vec<Broadcast> = self.cloud.live_broadcasts().await?.into_iter().filter(|b| b.game == game && b.segments > 0).collect();
+        live.sort_by_key(|b| b.started_at);
+        let list: Vec<_> = live
+            .iter()
+            .map(|b| json!({ "uid": b.uid, "session": b.session, "startedAt": b.started_at, "lastUploadAt": b.last_upload_at }))
+            .collect();
+        let room = json!({ "game": game, "updatedAt": now_ms(), "broadcasts": list });
+        self.cloud.put_object(&format!("v1/rooms/{game}.json"), room.to_string().into_bytes(), "application/json").await
+    }
+
+    async fn finish(&self, b: &mut Broadcast, reason: &str) -> Result<(), cloud::CloudError> {
+        if b.ended {
+            return Ok(());
+        }
+        b.ended = true;
+        self.cloud.put_broadcast(b).await?;
+        if b.segments > 0 {
+            self.write_manifest(b).await?;
+            self.write_room(&b.game).await?;
+        }
+        println!("broadcast ended: uid={} game={} session={} segments={} bytes={} reason={reason}", b.uid, b.game, b.session, b.segments, b.bytes);
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
-struct Comecar {
+struct StartBody {
     game: String,
 }
 
-async fn comecar(State(estado): State<Estado>, cabecalhos: HeaderMap, Json(corpo): Json<Comecar>) -> Response {
-    let token = cabecalhos.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
-    let Some(token) = token else { return erro(StatusCode::UNAUTHORIZED, "token ausente") };
-    let uid = match token.strip_prefix("teste:").filter(|_| estado.sem_login) {
+async fn start(State(app): State<App>, headers: HeaderMap, Json(body): Json<StartBody>) -> Response {
+    let token = headers.get("authorization").and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer "));
+    let Some(token) = token else { return error(StatusCode::UNAUTHORIZED, "missing_token") };
+    let uid = match token.strip_prefix("test:").filter(|_| app.test_login) {
         Some(uid) => Some(uid.to_string()),
-        None => estado.verificador.uid(token).await,
+        None => app.verifier.uid(token).await,
     };
-    let Some(uid) = uid.filter(|uid| id_valido(uid)) else { return erro(StatusCode::UNAUTHORIZED, "token inválido ou expirado") };
-    if !id_valido(&corpo.game) {
-        return erro(StatusCode::BAD_REQUEST, "jogo inválido");
+    let Some(uid) = uid.filter(|uid| valid_id(uid)) else { return error(StatusCode::UNAUTHORIZED, "invalid_token") };
+    if !valid_id(&body.game) {
+        return error(StatusCode::BAD_REQUEST, "invalid_game");
     }
-    let sessao = {
-        let mut proxima = estado.proxima_sessao.lock().unwrap();
-        *proxima += 1;
-        *proxima
+    let config = match app.config().await {
+        Ok(config) => config,
+        Err(e) => return log_failure("config read", e),
     };
-    let chave = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
-    let mut transmissoes = estado.transmissoes.lock().unwrap();
-    if transmissoes.len() >= MAX_TRANSMISSOES && !transmissoes.contains_key(&uid) {
-        return erro(StatusCode::SERVICE_UNAVAILABLE, "transmissões demais agora");
+    if !config.enabled {
+        return error(StatusCode::FORBIDDEN, "disabled");
     }
-    // a transmissão anterior do jogador (outra partida) acaba: quem assistia entra de novo
-    if let Some(anterior) = transmissoes.get(&uid) {
-        anterior.aviso.notify_waiters();
+    if !config.allows(&body.game) {
+        return error(StatusCode::FORBIDDEN, "game_not_allowed");
     }
-    transmissoes.insert(uid.clone(), Transmissao {
-        jogo: corpo.game,
-        chave: chave.clone(),
-        sessao,
-        inicio_ms: agora_ms(),
-        cabecalho: Vec::new(),
-        base: 0,
-        dados: Vec::new(),
-        marcas: Vec::new(),
-        fim: None,
-        ultimo_envio: Instant::now(),
-        aviso: Arc::new(Notify::new()),
-    });
-    Json(json!({ "uid": uid, "key": chave, "session": sessao })).into_response()
+    match app.cloud.broadcast(&uid).await {
+        Ok(Some(mut previous)) => {
+            if let Err(e) = app.finish(&mut previous, "new_match").await {
+                return log_failure("end previous", e);
+            }
+        }
+        Ok(None) => {}
+        Err(e) => return log_failure("broadcast read", e),
+    }
+    let now = now_ms();
+    let b = Broadcast {
+        uid: uid.clone(),
+        game: body.game,
+        session: format!("{now:x}{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
+        key: format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()),
+        started_at: now,
+        last_upload_at: now,
+        ..Default::default()
+    };
+    if let Err(e) = app.cloud.put_broadcast(&b).await {
+        return log_failure("broadcast write", e);
+    }
+    println!("broadcast started: uid={} game={} session={}", b.uid, b.game, b.session);
+    Json(json!({
+        "uid": b.uid, "session": b.session, "key": b.key, "segmentSeconds": SEGMENT_SECONDS,
+        "objects": format!("{}/{}/", app.cloud.objects_base(&app.public_base), App::prefix(&b)),
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
-struct Envio {
+struct Credentials {
+    session: String,
     key: String,
-    session: u64,
-    off: Option<u64>,
 }
 
-fn numero_do_cabecalho(cabecalhos: &HeaderMap, nome: &str) -> Option<u64> {
-    cabecalhos.get(nome)?.to_str().ok()?.trim().parse().ok()
+async fn owned(app: &App, uid: &str, q: &Credentials) -> Result<Broadcast, Response> {
+    match app.cloud.broadcast(uid).await {
+        Ok(Some(b)) if b.session == q.session && b.key == q.key && !b.ended => Ok(b),
+        Ok(_) => Err(error(StatusCode::GONE, "session_closed")),
+        Err(e) => Err(log_failure("broadcast read", e)),
+    }
 }
 
-async fn enviar(State(estado): State<Estado>, Path(uid): Path<String>, Query(q): Query<Envio>, cabecalhos: HeaderMap, corpo: Bytes) -> Response {
-    let mut transmissoes = estado.transmissoes.lock().unwrap();
-    let Some(t) = transmissoes.get_mut(&uid) else { return erro(StatusCode::NOT_FOUND, "transmissão não encontrada") };
-    if t.chave != q.key || t.sessao != q.session {
-        return erro(StatusCode::GONE, "sessão encerrada");
+async fn upload(State(app): State<App>, Path((uid, n)): Path<(String, u64)>, Query(q): Query<Credentials>, body: Bytes) -> Response {
+    let mut b = match owned(&app, &uid, &q).await {
+        Ok(b) => b,
+        Err(response) => return response,
+    };
+    if n < b.segments {
+        return Json(json!({ "next": b.segments })).into_response();
     }
-    if t.fim.is_some() {
-        return erro(StatusCode::GONE, "transmissão encerrada");
+    if n > b.segments {
+        return (StatusCode::CONFLICT, Json(json!({ "next": b.segments }))).into_response();
     }
-    let off = q.off.unwrap_or(0);
-    let mut corpo: &[u8] = &corpo;
-    let mut off = off;
-    if off == 0 && t.cabecalho.is_empty() {
-        let Some(tamanho) = numero_do_cabecalho(&cabecalhos, "x-cast-header").map(|n| n as usize) else {
-            return erro(StatusCode::BAD_REQUEST, "primeiro envio sem x-cast-header");
-        };
-        if tamanho == 0 || tamanho > 4096 || tamanho > corpo.len() {
-            return erro(StatusCode::BAD_REQUEST, "cabeçalho inválido");
+    if body.is_empty() || body.len() > MAX_SEGMENT_BYTES {
+        return error(StatusCode::BAD_REQUEST, "invalid_segment");
+    }
+    let config = match app.config().await {
+        Ok(config) => config,
+        Err(e) => return log_failure("config read", e),
+    };
+    let stop = if !config.allows(&b.game) {
+        Some("disabled")
+    } else if b.segments >= MAX_SEGMENTS {
+        Some("too_long")
+    } else {
+        None
+    };
+    if let Some(reason) = stop {
+        if let Err(e) = app.finish(&mut b, reason).await {
+            return log_failure("end", e);
         }
-        t.cabecalho = corpo[..tamanho].to_vec();
-        t.base = tamanho as u64;
-        corpo = &corpo[tamanho..];
-        off = tamanho as u64;
+        return error(StatusCode::GONE, reason);
     }
-    if t.cabecalho.is_empty() {
-        return (StatusCode::CONFLICT, Json(json!({ "next": 0 }))).into_response();
+    if let Err(e) = app.cloud.put_object(&format!("{}/{n}.seg", App::prefix(&b)), body.to_vec(), "application/octet-stream").await {
+        return log_failure("segment write", e);
     }
-    // os offsets são do arquivo inteiro (o cabeçalho conta): o fim é onde o próximo byte entra
-    let fim = t.fim_dos_dados();
-    if off > fim {
-        return (StatusCode::CONFLICT, Json(json!({ "next": fim }))).into_response();
+    b.segments = n + 1;
+    b.bytes += body.len() as u64;
+    b.last_upload_at = now_ms();
+    if let Err(e) = app.write_manifest(&b).await {
+        return log_failure("manifest write", e);
     }
-    // reenvio (a resposta anterior se perdeu): só o que ainda não estava aqui
-    let pular = (fim - off) as usize;
-    if pular < corpo.len() {
-        t.dados.extend_from_slice(&corpo[pular..]);
+    if let Err(e) = app.cloud.put_broadcast(&b).await {
+        return log_failure("broadcast write", e);
     }
-    if let Some(marcas) = cabecalhos.get("x-cast-marks").and_then(|v| v.to_str().ok()) {
-        for item in marcas.split(',') {
-            let Some((o, q)) = item.split_once(':') else { continue };
-            let (Ok(o), Ok(q)) = (o.trim().parse::<u64>(), q.trim().parse::<u32>()) else { continue };
-            if o >= t.base && o < t.fim_dos_dados() && !t.marcas.iter().any(|m| m.off == o) {
-                t.marcas.push(Marca { off: o, quadro: q, pronta: false });
-            }
-        }
-        t.marcas.sort_by_key(|m| m.off);
-    }
-    if let Some(prontas) = cabecalhos.get("x-cast-ready").and_then(|v| v.to_str().ok()) {
-        for item in prontas.split(',') {
-            if let Ok(q) = item.trim().parse::<u32>() {
-                for m in t.marcas.iter_mut().filter(|m| m.quadro == q) {
-                    m.pronta = true;
-                }
-            }
+    // the first segment carries the header: from now on the broadcast can be watched
+    if n == 0 {
+        if let Err(e) = app.write_room(&b.game).await {
+            return log_failure("room write", e);
         }
     }
-    t.aparar();
-    t.ultimo_envio = Instant::now();
-    t.aviso.notify_waiters();
-    Json(json!({ "next": t.fim_dos_dados() })).into_response()
+    Json(json!({ "next": b.segments })).into_response()
 }
 
-#[derive(Deserialize)]
-struct Fim {
-    key: String,
-    session: u64,
-}
-
-async fn encerrar(State(estado): State<Estado>, Path(uid): Path<String>, Query(q): Query<Fim>) -> Response {
-    let mut transmissoes = estado.transmissoes.lock().unwrap();
-    if let Some(t) = transmissoes.get_mut(&uid) {
-        if t.chave == q.key && t.sessao == q.session && t.fim.is_none() {
-            t.fim = Some(Instant::now());
-            t.aviso.notify_waiters();
-        }
-    }
-    Json(json!({ "ok": true })).into_response()
-}
-
-#[derive(Deserialize)]
-struct Assistir {
-    session: Option<u64>,
-    from: Option<u64>,
-}
-
-enum Leitura {
-    Pronto(Response),
-    Esperar(Arc<Notify>),
-}
-
-fn resposta_de_dados(t: &Transmissao, corpo: Vec<u8>) -> Response {
-    let mut resposta = corpo.into_response();
-    let h = resposta.headers_mut();
-    h.insert("content-type", HeaderValue::from_static("application/octet-stream"));
-    h.insert("cache-control", HeaderValue::from_static("no-store"));
-    h.insert("x-cast-session", HeaderValue::from(t.sessao));
-    h.insert("x-cast-next", HeaderValue::from(t.fim_dos_dados()));
-    h.insert("x-cast-ended", HeaderValue::from_static(if t.fim.is_some() { "1" } else { "0" }));
-    resposta
-}
-
-fn ler(estado: &Estado, uid: &str, q: &Assistir, ultima: bool) -> Leitura {
-    let transmissoes = estado.transmissoes.lock().unwrap();
-    let Some(t) = transmissoes.get(uid) else { return Leitura::Pronto(erro(StatusCode::NOT_FOUND, "não está transmitindo")) };
-    match (q.session, q.from) {
-        (Some(sessao), Some(from)) => {
-            if sessao != t.sessao || from < t.base {
-                return Leitura::Pronto(erro(StatusCode::GONE, "entre de novo"));
-            }
-            let fim = t.fim_dos_dados();
-            if from > fim {
-                return Leitura::Pronto(erro(StatusCode::GONE, "entre de novo"));
-            }
-            if from < fim || t.fim.is_some() || ultima {
-                let inicio = (from - t.base) as usize;
-                return Leitura::Pronto(resposta_de_dados(t, t.dados[inicio..].to_vec()));
-            }
-            Leitura::Esperar(t.aviso.clone())
-        }
-        _ => {
-            // entrar: cabeçalho + desde o último quadro-chave completo
-            match t.ultima_pronta() {
-                Some(off) => {
-                    let mut corpo = t.cabecalho.clone();
-                    corpo.extend_from_slice(&t.dados[(off - t.base) as usize..]);
-                    let mut resposta = resposta_de_dados(t, corpo);
-                    resposta.headers_mut().insert("x-cast-start", HeaderValue::from(off));
-                    Leitura::Pronto(resposta)
-                }
-                None if t.fim.is_some() || ultima => Leitura::Pronto(StatusCode::NO_CONTENT.into_response()),
-                None => Leitura::Esperar(t.aviso.clone()),
-            }
-        }
+async fn end(State(app): State<App>, Path(uid): Path<String>, Query(q): Query<Credentials>) -> Response {
+    let mut b = match owned(&app, &uid, &q).await {
+        Ok(b) => b,
+        Err(response) => return response,
+    };
+    match app.finish(&mut b, "game_closed").await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => log_failure("end", e),
     }
 }
 
-async fn assistir(State(estado): State<Estado>, Path(uid): Path<String>, Query(q): Query<Assistir>) -> Response {
-    let limite = tokio::time::Instant::now() + ESPERA;
-    loop {
-        let aviso = match ler(&estado, &uid, &q, false) {
-            Leitura::Pronto(resposta) => return resposta,
-            Leitura::Esperar(aviso) => aviso,
-        };
-        let espera = aviso.notified();
-        tokio::pin!(espera);
-        espera.as_mut().enable();
-        // chegou algo entre a leitura e o registro da espera
-        if let Leitura::Pronto(resposta) = ler(&estado, &uid, &q, false) {
-            return resposta;
-        }
-        if tokio::time::timeout_at(limite, espera).await.is_err() {
-            return match ler(&estado, &uid, &q, true) {
-                Leitura::Pronto(resposta) => resposta,
-                Leitura::Esperar(_) => StatusCode::NO_CONTENT.into_response(),
-            };
-        }
-    }
+/// Clients up to 0.1.36 list broadcasts here; there are none for them.
+async fn legacy_list() -> Response {
+    let mut response = Json(json!({ "casts": [] })).into_response();
+    response.headers_mut().insert("cache-control", HeaderValue::from_static("public, max-age=300"));
+    response
 }
 
-#[derive(Deserialize)]
-struct Lista {
-    game: String,
-}
-
-async fn ativas(State(estado): State<Estado>, Query(q): Query<Lista>) -> Response {
-    let transmissoes = estado.transmissoes.lock().unwrap();
-    let lista: Vec<_> = transmissoes
-        .iter()
-        .filter(|(_, t)| t.jogo == q.game && t.fim.is_none() && t.ultimo_envio.elapsed() < ATIVA && t.ultima_pronta().is_some())
-        .map(|(uid, t)| json!({ "uid": uid, "startedAt": t.inicio_ms }))
-        .collect();
-    let mut resposta = Json(json!({ "casts": lista })).into_response();
-    resposta.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
-    resposta
-}
-
-async fn saude() -> &'static str {
+async fn health() -> &'static str {
     "ok"
 }
 
-/// tira as transmissões paradas e as encerradas há um tempo
-async fn limpar(estado: Estado) {
+/// Local mode: objects served with the same cache headers storage would send.
+async fn local_object(State(app): State<App>, Path(path): Path<String>) -> Response {
+    let Cloud::Local(local) = app.cloud.as_ref() else { return StatusCode::NOT_FOUND.into_response() };
+    if path.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match tokio::fs::read(local.dir.join(&path)).await {
+        Ok(bytes) => {
+            let mut response = bytes.into_response();
+            response.headers_mut().insert("cache-control", HeaderValue::from_static(Cache::for_path(&path).header()));
+            response
+        }
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct LocalConfig {
+    enabled: bool,
+    games: Vec<String>,
+}
+
+/// Local mode: tests flip the kill switch.
+async fn local_config(State(app): State<App>, Json(body): Json<LocalConfig>) -> Response {
+    app.cloud.set_local_config(Config { enabled: body.enabled, games: body.games });
+    *app.config.lock().unwrap() = None;
+    Json(json!({ "ok": true })).into_response()
+}
+
+/// Ends broadcasts whose player stopped uploading and rewrites the room of every game with a live
+/// broadcast: two room writes racing each other can land out of order, and this bounds how long a
+/// snapshot can miss a broadcast. Every instance sweeps; doing it twice is harmless.
+async fn sweep(app: App) {
     loop {
-        tokio::time::sleep(Duration::from_secs(15)).await;
-        let mut transmissoes = estado.transmissoes.lock().unwrap();
-        transmissoes.retain(|_, t| {
-            let fica = match t.fim {
-                Some(fim) => fim.elapsed() < DEPOIS_DO_FIM,
-                None => t.ultimo_envio.elapsed() < SEM_ENVIO,
-            };
-            if !fica {
-                t.aviso.notify_waiters();
+        tokio::time::sleep(SWEEP_EVERY).await;
+        let live = match app.cloud.live_broadcasts().await {
+            Ok(live) => live,
+            Err(e) => {
+                eprintln!("sweep: {e}");
+                continue;
             }
-            fica
-        });
+        };
+        let now = now_ms();
+        let mut games: Vec<String> = Vec::new();
+        for mut b in live.into_iter() {
+            if now.saturating_sub(b.last_upload_at) > STALE_MS {
+                if let Err(e) = app.finish(&mut b, "stale").await {
+                    eprintln!("sweep end {}: {e}", b.uid);
+                }
+            } else if b.segments > 0 && !games.contains(&b.game) {
+                games.push(b.game.clone());
+            }
+        }
+        for game in games {
+            if let Err(e) = app.write_room(&game).await {
+                eprintln!("sweep room {game}: {e}");
+            }
+        }
     }
 }
 
 #[tokio::main]
 async fn main() {
-    let projeto = std::env::var("FIREBASE_PROJECT_ID").unwrap_or_else(|_| "shmupx-project-id".to_string());
-    let estado = Estado {
-        transmissoes: Arc::new(Mutex::new(HashMap::new())),
-        verificador: Arc::new(auth::Verificador::new(projeto)),
-        proxima_sessao: Arc::new(Mutex::new(agora_ms())),
-        sem_login: std::env::var("SHMUPX_CAST_SEM_LOGIN").as_deref() == Ok("1") && std::env::var_os("K_SERVICE").is_none(),
+    let project = std::env::var("FIREBASE_PROJECT_ID").unwrap_or_else(|_| "shmupx-project-id".to_string());
+    let port = std::env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(8090);
+    let on_cloud_run = std::env::var_os("K_SERVICE").is_some();
+    let local_dir = std::env::var("SHMUPX_CAST_LOCAL_DIR").ok().filter(|_| !on_cloud_run);
+    let cloud = match &local_dir {
+        Some(dir) => {
+            let games = std::env::var("SHMUPX_CAST_LOCAL_GAMES").unwrap_or_default().split(',').filter(|g| !g.is_empty()).map(str::to_string).collect();
+            println!("LOCAL MODE: objects in {dir}, test logins accepted (Bearer test:<uid>)");
+            Cloud::local(dir.into(), games)
+        }
+        None => {
+            let bucket = std::env::var("SHMUPX_CAST_BUCKET").expect("SHMUPX_CAST_BUCKET");
+            Cloud::google(project.clone(), bucket)
+        }
     };
-    if estado.sem_login {
-        println!("TESTE: login dispensado (Bearer teste:<uid>)");
+    let app = App {
+        cloud: Arc::new(cloud),
+        verifier: Arc::new(auth::Verificador::new(project)),
+        config: Arc::new(Mutex::new(None)),
+        test_login: local_dir.is_some(),
+        public_base: format!("http://127.0.0.1:{port}"),
+    };
+    tokio::spawn(sweep(app.clone()));
+    let mut router = Router::new()
+        .route("/health", get(health))
+        .route("/v1/casts", get(legacy_list))
+        .route("/v2/broadcasts", post(start))
+        .route("/v2/broadcasts/{uid}/segments/{n}", put(upload))
+        .route("/v2/broadcasts/{uid}/end", post(end));
+    if local_dir.is_some() {
+        router = router.route("/objects/{*path}", get(local_object)).route("/test/config", post(local_config));
     }
-    tokio::spawn(limpar(estado.clone()));
-    let app = Router::new()
-        .route("/health", get(saude))
-        .route("/v1/casts", post(comecar).get(ativas))
-        .route("/v1/casts/{uid}/bytes", put(enviar))
-        .route("/v1/casts/{uid}/end", post(encerrar))
-        .route("/v1/casts/{uid}/watch", get(assistir))
-        .layer(DefaultBodyLimit::max(MAX_ENVIO))
-        .layer(CorsLayer::permissive())
-        .with_state(estado);
-    let porta = std::env::var("PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(8090);
-    let ouvinte = tokio::net::TcpListener::bind(("0.0.0.0", porta)).await.expect("porta do servidor");
-    println!("shmupx-cast na porta {porta}");
-    axum::serve(ouvinte, app).await.expect("servidor");
+    let router = router.layer(DefaultBodyLimit::max(MAX_SEGMENT_BYTES)).layer(CorsLayer::permissive()).with_state(app);
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("server port");
+    println!("shmupx-cast listening on port {port}");
+    axum::serve(listener, router).await.expect("server");
 }

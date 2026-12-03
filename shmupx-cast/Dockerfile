@@ -1,5 +1,5 @@
-# Imagem do shmupx-cast (relay da transmissão da partida) para o Cloud Run. Sem credenciais: só
-# confere o ID token do Firebase com as chaves públicas do Google.
+# Image of shmupx-cast (match broadcast relay) for Cloud Run. No credentials inside: Cloud Storage and
+# Firestore are reached with the service's own account through the metadata server.
 FROM rust:1-bookworm AS build
 WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
