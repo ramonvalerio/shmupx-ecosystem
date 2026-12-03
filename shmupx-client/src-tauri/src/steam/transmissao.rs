@@ -404,6 +404,36 @@ struct RoomEntry {
 struct Manifest {
     segments: u64,
     ended: bool,
+    /// When the relay last wrote it (ms since the epoch, relay clock): every upload rewrites it.
+    #[serde(default, rename = "updatedAt")]
+    updated_at: u64,
+    /// Set by `manifest`: no upload for `STALE` by storage's clock, so the player is gone (the relay's
+    /// sweep may not have ended it yet while its instance is idle).
+    #[serde(skip)]
+    stale: bool,
+}
+
+/// A broadcast with no upload for this long is over for viewers (the relay ends it after 30 s too).
+const STALE: Duration = Duration::from_secs(30);
+
+/// `Date` header (IMF-fixdate, "Wed, 03 Dec 2026 14:37:42 GMT") to ms since the epoch: storage's
+/// clock, so a viewer's wrong PC clock cannot make a live broadcast look stale.
+fn http_date_ms(value: &str) -> Option<u64> {
+    let parts: Vec<&str> = value.split_whitespace().collect();
+    let [_, day, month, year, time, "GMT"] = parts.as_slice() else { return None };
+    let day: i64 = day.parse().ok()?;
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|m| m == month)? as i64 + 1;
+    let year: i64 = year.parse().ok()?;
+    let hms: Vec<i64> = time.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    let [h, m, s] = hms.as_slice() else { return None };
+    // days from the civil date (Howard Hinnant's algorithm)
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(((days * 86_400) + h * 3600 + m * 60 + s) * 1000).ok()
 }
 
 fn valid_rom(rom: &str) -> bool {
@@ -428,8 +458,13 @@ async fn room_entries(roms: &[String]) -> Result<Vec<RoomEntry>, ()> {
 
 async fn manifest(base: &str) -> Result<Option<Manifest>, String> {
     let response = http().get(format!("{base}manifest.json")).send().await.map_err(|e| e.to_string())?;
+    let now = response.headers().get(reqwest::header::DATE).and_then(|d| d.to_str().ok()).and_then(http_date_ms);
     match response.status().as_u16() {
-        200 => response.json::<Manifest>().await.map(Some).map_err(|e| e.to_string()),
+        200 => {
+            let mut m = response.json::<Manifest>().await.map_err(|e| e.to_string())?;
+            m.stale = !m.ended && m.updated_at > 0 && now.is_some_and(|now| now.saturating_sub(m.updated_at) > STALE.as_millis() as u64);
+            Ok(Some(m))
+        }
         403 | 404 => Ok(None),
         other => Err(format!("manifest HTTP {other}")),
     }
@@ -500,6 +535,15 @@ async fn baixar(base: String, mut arquivo: std::fs::File, mut have: u64, parar: 
         if m.ended && have >= m.segments {
             return;
         }
+        if m.stale && have >= m.segments {
+            // the player is gone without an end record: the engine would wait forever, so the room
+            // notice says the match is over (the window stays on the last frame)
+            log::info!("watch: no upload for {} s, the broadcast is over", STALE.as_secs());
+            if let Some(app) = APP.get() {
+                let _ = app.emit("transmissao://evento", EventoTransmissao { pid, evento: serde_json::json!({ "event": "ended", "reason": "stale" }) });
+            }
+            return;
+        }
     }
 }
 
@@ -533,7 +577,7 @@ pub async fn transmissao_assistir(
             return Err("ASSISTIR_SEM_CONEXAO".into());
         }
     };
-    if m.ended {
+    if m.ended || m.stale {
         return Err("ASSISTIR_NAO_TRANSMITE".into());
     }
     let start = segments(&base, 0, m.segments).await.map_err(|e| {
@@ -605,7 +649,21 @@ pub fn transmissao_parar_assistir() {
 /// Empty while broadcasting is off: the relay ends every broadcast and the snapshots empty out.
 #[tauri::command]
 pub async fn transmissao_ativas(roms: Vec<String>) -> Vec<String> {
-    let mut uids: Vec<String> = room_entries(&roms).await.unwrap_or_default().into_iter().map(|e| e.uid).collect();
+    let mut uids = Vec::new();
+    // the snapshot can lag behind a player who is gone: their manifest says so
+    for e in room_entries(&roms).await.unwrap_or_default() {
+        if !e.session.bytes().all(|b| b.is_ascii_alphanumeric()) || !e.uid.chars().all(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let live = match manifest(&format!("{}/v1/b/{}/{}/", objects(), e.uid, e.session)).await {
+            Ok(Some(m)) => !m.ended && !m.stale,
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        if live {
+            uids.push(e.uid);
+        }
+    }
     uids.sort();
     uids.dedup();
     uids
@@ -638,6 +696,15 @@ mod tests {
         let mut stream = h.clone();
         stream.extend_from_slice(&[1, 0, 0, 0, 0, 1, 0]);
         assert_eq!(jogo_do_cabecalho(&stream).as_deref(), Some("ddonpach"));
+    }
+
+    #[test]
+    fn reads_storage_dates() {
+        assert_eq!(http_date_ms("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(http_date_ms("Thu, 03 Dec 2026 14:37:42 GMT"), Some(1_796_308_662_000));
+        assert_eq!(http_date_ms("Tue, 29 Feb 2028 23:59:59 GMT"), Some(1_835_481_599_000));
+        assert_eq!(http_date_ms("Thursday, 03-Dec-26 14:37:42 GMT"), None);
+        assert_eq!(http_date_ms(""), None);
     }
 
     #[test]
