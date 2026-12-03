@@ -216,6 +216,11 @@ service cloud.firestore {
       allow write: if false;
     }
     // Planos de assinatura: o Lab grava pelo backend; o Client lê só os ativos.
+    // match broadcast kill switch and allowed games: the Client reads it, only the backend writes it
+    match /config/broadcast {
+      allow read: if signedIn();
+      allow write: if false;
+    }
     match /plans/{planId} {
       allow read: if signedIn() && resource.data.active == true;
       allow write: if false;

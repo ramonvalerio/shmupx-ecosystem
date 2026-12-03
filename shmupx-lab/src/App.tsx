@@ -16,6 +16,7 @@ import { useReports } from "./features/users/useReports";
 import { useAdminCatalog } from "./features/catalog/useAdminCatalog";
 import ReleasesView from "./features/releases/ReleasesView";
 import EmailView from "./features/email/EmailView";
+import BroadcastView from "./features/broadcast/BroadcastView";
 import { useReleases } from "./features/releases/useReleases";
 import ValidationView from "./features/validation/ValidationView";
 import { useValidationEnvironment } from "./features/validation/useValidation";
@@ -102,6 +103,8 @@ function Lab({ onSwitchEnvironment }: { onSwitchEnvironment?: () => void }) {
         <CoinsView users={users.users} usersLoading={users.loading} preselectedUid={coinsFor} onPreselectedUsed={clearCoinsFor} />
       ) : view === "email" ? (
         <EmailView users={users.users} usersLoading={users.loading} />
+      ) : view === "broadcast" ? (
+        <BroadcastView />
       ) : view === "users" ? (
         <UsersView
           users={users.users}
