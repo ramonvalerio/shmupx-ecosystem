@@ -17,15 +17,16 @@ leaves the list, every live broadcast of that game ends at its next segment, wit
 
 ## Resources
 
-- Cloud Storage bucket `SHMUPX_CAST_BUCKET`: uniform access, `allUsers` as object viewer, and a lifecycle
-  rule that deletes `v1/b/` after 1 day.
+- Cloud Storage bucket `SHMUPX_CAST_BUCKET` (production: `shmupx-broadcast`, `us-central1`): uniform
+  access, `allUsers` as object viewer, and a lifecycle rule that deletes `v1/b/` after 1 day.
 - The Cloud Run service account needs object admin on the bucket and Datastore user on the project.
 
 ## Deploy
 
 ```powershell
 gcloud run deploy shmupx-cast --source . --region us-central1 --concurrency 200 --timeout 30 --memory 256Mi `
-  --allow-unauthenticated --set-env-vars FIREBASE_PROJECT_ID=shmupx-project-id,SHMUPX_CAST_BUCKET=<bucket> --quiet
+  --max-instances 10 --allow-unauthenticated `
+  --set-env-vars FIREBASE_PROJECT_ID=shmupx-project-id,SHMUPX_CAST_BUCKET=shmupx-broadcast --quiet
 ```
 
 ## Test
