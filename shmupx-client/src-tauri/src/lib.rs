@@ -138,7 +138,7 @@ pub fn run() {
             )?;
             // Treino em dupla: os eventos do motor (`SHMUPX_NETPLAY`) vão para a interface.
             steam::dupla::registrar_app(app.handle());
-            // Transmissão da partida: os eventos do motor de quem assiste (`SHMUPX_CAST`) vão para a interface.
+            // Transmissão da partida: os eventos do motor de quem assiste (`SHMUPX_BROADCAST`) vão para a interface.
             steam::transmissao::registrar_app(app.handle());
             // Interface nova publicada para esta versão: entra agora (se já baixada) e é procurada.
             interface::iniciar(app.handle());

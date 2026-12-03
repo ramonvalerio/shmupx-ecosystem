@@ -53,6 +53,12 @@ function content(problem: WatchProblem, name: string, game: string, t: Translate
         text: t("Para assistir, o ROM do jogo tem que ser exatamente o mesmo nos dois computadores."),
         steps: [t("Troque o ROM de {game} na sua pasta de ROMs pela versão que o ShmupX usa e tente outra vez.", { game })],
       };
+    case "desync":
+      return {
+        title: t("A partida de {name} parou aqui", { name }),
+        text: t("O que aparecia na sua tela deixou de ser igual à partida de {name}, então paramos para não mostrar algo errado.", { name }),
+        steps: [t("Feche a janela do ShmupX Emulator."), t("Depois, clique duas vezes no jogador para assistir de novo.")],
+      };
     case "failed":
       return {
         title: t("Não deu para assistir"),
