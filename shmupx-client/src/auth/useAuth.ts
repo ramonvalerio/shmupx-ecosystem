@@ -3,13 +3,13 @@ import { onAuthStateChanged, onIdTokenChanged, type User } from "firebase/auth";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import {
   auth, describeAuthError, ensurePlayerProfile, linkGoogleWithPassword, needsEmailVerification, PendingGoogleLink,
-  refreshEmailVerified, resendEmailVerification, sendPasswordReset, signInWithEmail, signInWithGoogle, signOutPlayer,
+  refreshEmailVerified, resendEmailVerification, sendPasswordReset, signInWithEmail, signInWithGoogle, signOutAndForget, signOutPlayer,
   signUpWithEmail, type PlayerProfile,
 } from "./firebase";
 import { useI18n } from "../i18n";
 
 export type AuthState =
-  | { status: "loading" }
+  | { status: "loading"; uid?: string }
   /** `linkEmail`: o Google entrou com um e-mail que já tem cadastro por senha (ver PendingGoogleLink). */
   | { status: "signed-out"; error?: string; busy?: boolean; linkEmail?: string }
   /** Cadastro por senha esperando o jogador abrir o link de confirmação enviado ao e-mail. */
@@ -41,6 +41,7 @@ export function useAuth() {
     if (!user) { setState((current) => current.status === "signed-out" ? current : { status: "signed-out" }); return; }
     // O perfil só nasce depois da confirmação: é quando o nome do cadastro já está gravado na conta.
     if (needsEmailVerification(user)) { setState({ status: "verify-email", email: user.email ?? "" }); return; }
+    setState((current) => current.status === "signed-in" && current.profile.uid === user.uid ? current : { status: "loading", uid: user.uid });
     loadProfile(user);
   }), [loadProfile]);
 
@@ -115,7 +116,7 @@ export function useAuth() {
   const setProfile = useCallback((profile: PlayerProfile) => setState({ status: "signed-in", profile }), []);
 
   return {
-    state, signIn, cancelSignIn, signOut: signOutPlayer, setProfile,
+    state, signIn, cancelSignIn, signOut: signOutAndForget, setProfile,
     signInEmail, signUpEmail, resetPassword, resendVerification, linkGoogle, checkVerified,
   };
 }

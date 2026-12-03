@@ -140,6 +140,7 @@ pub fn run() {
             steam::dupla::registrar_app(app.handle());
             // Transmissão da partida: os eventos do motor de quem assiste (`SHMUPX_CAST`) vão para a interface.
             steam::transmissao::registrar_app(app.handle());
+            steam::emulador::vigiar_roms(app.handle().clone());
             // Interface nova publicada para esta versão: entra agora (se já baixada) e é procurada.
             interface::iniciar(app.handle());
 
