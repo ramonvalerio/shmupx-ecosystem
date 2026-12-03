@@ -4,11 +4,13 @@
     target\\debug\\shmupx-cast.exe
     python tests/relay_test.py [http://127.0.0.1:8090]
 
-Plays a broadcaster (start, segments, retry, skip, end) and a viewer that reads only the public objects,
-checks the legacy list, the kill switch and the allowed list.
+Plays a broadcaster (start, heartbeats, segments once watched, retry, skip, end) and a viewer that asks
+to watch and then reads only the public objects; checks the legacy list, the kill switch, the allowed
+list and a broadcast whose player went silent (waits 31 s).
 """
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -40,6 +42,20 @@ def upload(b, n, body):
     return call("PUT", f"/v2/broadcasts/{b['uid']}/segments/{n}?session={b['session']}&key={b['key']}", body)
 
 
+def heartbeat(b):
+    return call("POST", f"/v2/broadcasts/{b['uid']}/heartbeat?session={b['session']}&key={b['key']}")
+
+
+def watch(uid, session, viewer="viewer1"):
+    headers = {"authorization": f"Bearer test:{viewer}"} if viewer else {}
+    return call("POST", f"/v2/broadcasts/{uid}/watch?session={session}", None, headers)
+
+
+def room_uids(game):
+    _, _, room = get_json(f"{BASE}/objects/v1/rooms/{game}.json")
+    return [x["uid"] for x in room["broadcasts"]] if room else []
+
+
 def get_json(url):
     status, headers, body = call("GET", url)
     return status, headers, json.loads(body) if status == 200 else None
@@ -62,11 +78,20 @@ def main():
     assert status == 200, (status, body)
     b = json.loads(body)
     objects = b["objects"]
-    assert b["segmentSeconds"] == 2
+    assert b["segmentSeconds"] == 2 and b["heartbeatSeconds"] == 5
 
-    # nothing to watch before the header arrives
-    _, _, room = get_json(f"{BASE}/objects/v1/rooms/ddonpach.json")
-    assert room is None or all(x["uid"] != "player1" for x in room["broadcasts"])
+    # listed from the start, but nothing goes up until someone asks to watch
+    assert room_uids("ddonpach") == ["player1"]
+    status, _, body = heartbeat(b)
+    assert status == 200 and json.loads(body) == {"watched": False}, (status, body)
+    assert get_json(objects + "manifest.json")[0] == 404
+    assert watch("player1", b["session"], viewer=None)[0] == 401
+    assert watch("player1", "wrong")[0] == 410
+    status, _, body = watch("player1", b["session"])
+    assert status == 200 and json.loads(body)["objects"] == objects, (status, body)
+    assert watch("player1", b["session"], viewer="viewer2")[0] == 200
+    status, _, body = heartbeat(b)
+    assert json.loads(body) == {"watched": True}, body
 
     parts = [b"SXBR-header-and-frames-0", b"frames-1", b"frames-2"]
     assert upload(b, 1, parts[1])[0] == 409
@@ -100,18 +125,26 @@ def main():
     _, _, manifest = get_json(objects + "manifest.json")
     assert manifest["ended"], manifest
     assert upload(b, 3, b"late")[0] == 410
-    _, _, room = get_json(f"{BASE}/objects/v1/rooms/ddonpach.json")
-    assert all(x["uid"] != "player1" for x in room["broadcasts"]), room
+    assert room_uids("ddonpach") == [] and room_uids("ket") == ["player1"]
+    assert heartbeat(b)[0] == 410
 
-    # the kill switch ends a live broadcast at its next segment
+    # the kill switch ends a live broadcast at its next segment or heartbeat
     assert upload(b2, 0, b"SXBR-ket")[0] == 200
     set_config(False, ["ddonpach", "ket"])
     status, _, body = upload(b2, 1, b"more")
     assert status == 410 and json.loads(body)["error"] == "disabled", (status, body)
     _, _, manifest = get_json(b2["objects"] + "manifest.json")
     assert manifest["ended"] and manifest["segments"] == 1, manifest
+    assert room_uids("ket") == []
     status, _, body = start("player2", "ket")
     assert status == 403 and json.loads(body)["error"] == "disabled"
+    set_config(True, ["ddonpach", "ket"])
+    status, _, body = start("player2", "ket")
+    b4 = json.loads(body)
+    assert heartbeat(b4)[0] == 200
+    set_config(True, ["ddonpach"])
+    status, _, body = heartbeat(b4)
+    assert status == 410 and json.loads(body)["error"] == "disabled", (status, body)
     set_config(True, ["ddonpach", "ket"])
 
     # the player closes the game
@@ -122,6 +155,15 @@ def main():
     _, _, manifest = get_json(b3["objects"] + "manifest.json")
     assert manifest["ended"]
     assert call("GET", "/objects/../Cargo.toml")[0] == 404
+
+    # a player who went silent: over for a viewer who asks, and gone from the room
+    status, _, body = start("player5", "ddonpach")
+    b5 = json.loads(body)
+    assert room_uids("ddonpach") == ["player5"]
+    time.sleep(31)
+    assert watch("player5", b5["session"])[0] == 410
+    assert room_uids("ddonpach") == []
+    assert heartbeat(b5)[0] == 410
     print("relay_test: all checks passed")
 
 
