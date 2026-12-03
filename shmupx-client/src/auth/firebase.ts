@@ -1,7 +1,7 @@
 import { initializeApp } from "firebase/app";
 import { browserLocalPersistence, connectAuthEmulator, createUserWithEmailAndPassword, GoogleAuthProvider, indexedDBLocalPersistence, initializeAuth, linkWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithCredential, signInWithEmailAndPassword, signInWithPopup, signOut, updateProfile, type AuthCredential, type User } from "firebase/auth";
 import { FirebaseError } from "firebase/app";
-import { connectFirestoreEmulator, doc, getFirestore, runTransaction, serverTimestamp, updateDoc } from "firebase/firestore";
+import { clearIndexedDbPersistence, connectFirestoreEmulator, doc, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, runTransaction, serverTimestamp, terminate, updateDoc } from "firebase/firestore";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { Language } from "../i18nMessages";
 import { errorMessage } from "../data/errorMessage";
@@ -34,7 +34,7 @@ const app = initializeApp(
 
 // Sessão persistida no IndexedDB da WebView: o jogador continua conectado ao reabrir o app.
 export const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
-export const db = getFirestore(app);
+export const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 if (AMBIENTE === "dev") {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
   connectFirestoreEmulator(db, "127.0.0.1", 8088);
@@ -180,6 +180,13 @@ export function describeAuthError(error: unknown): string {
 export function hasGoogle(): boolean { return !!auth.currentUser?.providerData.some((provider) => provider.providerId === "google.com"); }
 
 export function signOutPlayer() { return signOut(auth); }
+
+export async function signOutAndForget() {
+  await signOut(auth);
+  await terminate(db);
+  await clearIndexedDbPersistence(db).catch((error) => console.warn("não deu para apagar o cache do Firestore:", error));
+  window.location.reload();
+}
 
 /** Limites de `validUser` em firestore.rules: 1..32 caracteres. */
 export function normalizeDisplayName(name: string | null | undefined): string {

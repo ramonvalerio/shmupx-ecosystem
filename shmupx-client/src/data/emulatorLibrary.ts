@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { GameRoom } from "../types/room";
 import { romListVersion, romsFor, setRomList, subscribeRomList, systemFor, type RomEntry } from "./emulatorRoms";
 import { finishRomDownload, openRomDownload } from "./romDownload";
@@ -40,8 +41,17 @@ export function publish(value: EmulatorLibrary | null) {
   window.dispatchEvent(new CustomEvent(EVENT, { detail: value }));
 }
 
-function saveScan(scan: EmulatorScan) {
-  publish({ root: scan.root ?? "", roms: scan.roms, importedAt: Date.now() });
+function saveScan(scan: EmulatorScan, always = false) {
+  const current = readEmulatorLibrary();
+  const root = scan.root ?? "";
+  if (!always && current && current.root === root && current.roms.join("\n") === scan.roms.join("\n")) return;
+  publish({ root, roms: scan.roms, importedAt: Date.now() });
+}
+
+async function syncFolder() {
+  if (emulatorOff()) return;
+  const scan = await scanEmulator();
+  if (!emulatorOff() && scan.found && (scan.roms.length > 0 || readEmulatorLibrary())) saveScan(scan);
 }
 
 /** O jogador desconectou o emulador (a importação automática está parada até ele importar de novo). */
@@ -93,45 +103,53 @@ export function useRomList() {
 
 /**
  * Baixa para a pasta `roms` os ROMs dos jogos do `roms.json` dela que faltam (e o que eles exigem,
- * como a BIOS). Se baixou algum, lê os ROMs de novo e atualiza a biblioteca: os jogos ganham cor na
- * coleção.
+ * como a BIOS). Se baixou algum, lê a pasta de novo: os jogos ganham cor na coleção.
  */
 export async function downloadMissingRoms(): Promise<RomDownload> {
   if (!isTauri()) return { baixados: [], falhas: [], em_andamento: false };
   const result = await invoke<RomDownload>("emulador_baixar_roms");
   if (result.falhas.length > 0) console.warn("ROMs: não deu para baixar:", result.falhas.join(", "));
-  if (result.baixados.length > 0 && !emulatorOff()) {
-    const scan = await scanEmulator();
-    if (scan.found) saveScan(scan);
-  }
+  if (result.baixados.length > 0) await syncFolder();
   return result;
 }
 
 /** Baixa os ROMs que faltam (`roms.json`), lê de novo os ROMs e guarda o resultado. */
 export async function refreshEmulatorLibrary(reconnect = false): Promise<EmulatorScan> {
-  await loadRomList().catch((error) => console.warn("ROMs: falha ao ler o roms.json:", error));
-  await downloadMissingRoms().catch((error) => console.warn("ROMs: falha no download automático:", error));
+  await Promise.all([
+    loadRomList().catch((error) => console.warn("ROMs: falha ao ler o roms.json:", error)),
+    downloadMissingRoms().catch((error) => console.warn("ROMs: falha no download automático:", error)),
+  ]);
   const result = await scanEmulator();
-  if (result.found && (reconnect || !emulatorOff())) saveScan(result);
+  if (result.found && (reconnect || !emulatorOff())) saveScan(result, true);
   return result;
 }
 
 /**
- * Ao abrir o Client: importa os ROMs da pasta `roms`, sem o jogador pedir, e depois baixa os ROMs do
- * `roms.json` que faltam (o download lê de novo a pasta se baixou algum). Ler primeiro deixa a
- * coleção em cor sem esperar o download. Com o emulador desconectado, só baixa. Pasta sem nenhum ROM
- * não conecta a biblioteca (só atualiza a que já existia).
+ * A cada login: baixa os ROMs do `roms.json` que faltam. A pasta `roms` já foi lida ao abrir o Client
+ * e é acompanhada pelo `watchRoms`.
  */
 export async function autoImportEmulator(): Promise<number | null | "off"> {
   if (!isTauri()) return null;
-  await loadRomList().catch((error) => console.warn("ROMs: falha ao ler o roms.json:", error));
-  if (!emulatorOff()) {
-    const current = readEmulatorLibrary();
-    const result = await scanEmulator();
-    if (result.found && (result.roms.length > 0 || current)) saveScan(result);
-  }
   await downloadMissingRoms().catch((error) => console.warn("ROMs: falha no download automático:", error));
   return emulatorOff() ? "off" : readEmulatorLibrary()?.roms.length ?? null;
+}
+
+export function watchRoms(): () => void {
+  const reloadList = () => void loadRomList().catch((error) => console.warn("ROMs: falha ao ler o roms.json:", error));
+  const readFolder = () => void syncFolder().catch((error) => console.warn("ROMs: falha ao ler a pasta:", error));
+  reloadList();
+  if (!isTauri()) return () => {};
+  readFolder();
+  const stops = [
+    listen("roms://catalogo", reloadList),
+    listen<boolean>("roms://pasta", ({ payload: listChanged }) => {
+      readFolder();
+      if (!listChanged) return;
+      reloadList();
+      void downloadWhenFree().catch((error) => console.warn("ROMs: falha no download automático:", error));
+    }),
+  ];
+  return () => stops.forEach((stop) => void stop.then((unlisten) => unlisten()));
 }
 
 export async function importEmulator(): Promise<EmulatorScan> {
@@ -142,7 +160,7 @@ export async function importEmulator(): Promise<EmulatorScan> {
   finishRomDownload(download ?? { baixados: [], falhas: [] });
   const result = await scanEmulator();
   if (result.roms.length === 0) throw new Error("Não há ROMs na pasta roms, ao lado do ShmupX. Copie os ROMs (.zip) para ela e tente de novo.");
-  saveScan(result);
+  saveScan(result, true);
   return result;
 }
 

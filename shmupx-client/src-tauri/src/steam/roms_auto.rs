@@ -94,9 +94,11 @@ const INTERVALO_PROGRESSO: Duration = Duration::from_millis(120);
 
 static EM_ANDAMENTO: AtomicBool = AtomicBool::new(false);
 
+pub const NOME_DA_LISTA: &str = "roms.json";
+
 /// `roms.json` dentro da pasta `roms`.
 pub fn arquivo_da_lista(pasta_roms: &Path) -> PathBuf {
-    pasta_roms.join("roms.json")
+    pasta_roms.join(NOME_DA_LISTA)
 }
 
 /// Arquivo editado à mão: vírgula esquecida entre dois blocos (`}` seguido de `"`) e vírgula

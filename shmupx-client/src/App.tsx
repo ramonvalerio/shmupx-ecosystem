@@ -25,7 +25,7 @@ import { useRemoteLaunch } from "./data/remoteLaunch";
 import { publishPlaying, setAccountPlaying, setClientMisterGame, useClientMisterGame, usePlayingClaim } from "./data/playing";
 import { liveActive, useLive } from "./data/useLive";
 import { runLibrarySync } from "./data/librarySync";
-import { loadRomList, useRomList } from "./data/emulatorLibrary";
+import { useRomList, watchRoms } from "./data/emulatorLibrary";
 import { RomDownloadDialog } from "./components/RomDownloadDialog";
 import { publishPlacement } from "./data/playerCard";
 
@@ -69,7 +69,7 @@ export default function App() {
   const auth = useAuth();
 
   // Catálogo publicado pelo Lab (Firestore). Só lê depois do login: as Rules exigem sessão.
-  const rooms = useCatalog(auth.state.status === "signed-in");
+  const rooms = useCatalog(auth.state.status === "signed-in" || (auth.state.status === "loading" && auth.state.uid !== undefined));
   // O listener da Steam é registrado uma vez; a ref evita que ele enxergue um catálogo antigo.
   const roomsRef = useRef(rooms);
   roomsRef.current = rooms;
@@ -118,14 +118,7 @@ export default function App() {
   const librarySyncedFor = useRef<string | null>(null);
   // Id do jogo → ROM (`roms.json`): lida ao abrir; mudar a lista redesenha as telas que usam o ROM.
   useRomList();
-  useEffect(() => {
-    const reload = () => void loadRomList().catch((error) => console.warn("ROMs: falha ao ler o roms.json:", error));
-    reload();
-    if (!isTauri()) return;
-    // O catálogo de ROMs do Lab mudou em segundo plano: lê a lista de novo (jogo novo já abre).
-    const stop = listen("roms://catalogo", reload);
-    return () => { void stop.then((unlisten) => unlisten()); };
-  }, []);
+  useEffect(() => watchRoms(), []);
   useEffect(() => {
     if (!signedUid) { librarySyncedFor.current = null; return; }
     if (!isTauri() || rooms.length === 0 || librarySyncedFor.current === signedUid) return;
