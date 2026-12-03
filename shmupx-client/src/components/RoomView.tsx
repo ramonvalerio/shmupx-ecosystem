@@ -33,7 +33,7 @@ import RankedPanel, { useRankedLive } from "./RankedPanel";
 import EventsCarousel from "./EventsCarousel";
 import { avatarOf, usePublicProfiles } from "../data/publicProfile";
 import { netplayCertified } from "../data/netplay";
-import { inviteToPlay, NetplayInviteCards } from "./NetplayCenter";
+import { inviteToPlay } from "./NetplayCenter";
 import PlayerContextMenu from "./PlayerContextMenu";
 
 
@@ -408,8 +408,6 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
         {lastRun && <RunOutcome run={lastRun} onOpenRanking={onOpenRanking} />}
 
         <div className="room-chat-panel">
-          {/* Convites de dupla (NetplayCenter): no chat, sem bloquear a sala. */}
-          <NetplayInviteCards />
           <div className="room-chat-filters" role="tablist" aria-label={t("Filtro do chat")}>
             <button type="button" role="tab" aria-selected={filter === "everyone"} onClick={() => setFilter("everyone")}>
               <IconPlayers /> {t("Para todos")}
@@ -424,6 +422,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
             error={chatStatus === "error" && filter === "everyone" ? chatError : null}
             playerId={playerId}
             roomId={room.id}
+            showInvites={filter === "everyone"}
             emptyText={filter === "robotx" ? (robotxReady ? t("Pergunte ao RobotX sobre {game}: controles, naves, chefes, dicas…", { game: room.title }) : t("O RobotX ainda não chegou a esta sala.")) : undefined}
           />
         </div>

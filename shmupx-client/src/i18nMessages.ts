@@ -602,6 +602,7 @@ const NETPLAY_ENGLISH: Record<string, string> = {
   "Recusar": "Decline",
   "Aceitar e jogar": "Accept and play",
   "Convite enviado para {name}": "Invite sent to {name}",
+  "Só você vê": "Only you can see this",
   "Esperando {name} aceitar para jogar {game} em dupla.": "Waiting for {name} to accept playing {game} as a duo.",
   "Termine a partida atual para aceitar": "Finish the current match to accept",
   "Você está em outra partida. O convite continua aqui até você terminar.": "You are in another match. The invite stays here until you finish.",
