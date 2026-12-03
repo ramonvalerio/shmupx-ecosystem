@@ -72,7 +72,7 @@ def broadcaster(args, index, token, stats: Stats, stop: threading.Event, started
             # heartbeats only: the match stays on the player's PC
             if time.monotonic() >= next_at:
                 t0 = time.perf_counter()
-                status, body = request("POST", f"{args.relay}/v2/broadcasts/{b['uid']}/heartbeat?session={b['session']}&key={b['key']}")
+                status, body = request("POST", f"{args.relay}/v2/broadcasts/{b['uid']}/heartbeat?session={b['session']}&key={b['key']}", b"")
                 with stats.lock:
                     stats.heartbeat_ms.append((time.perf_counter() - t0) * 1000)
                 if status == 200:
@@ -96,7 +96,7 @@ def broadcaster(args, index, token, stats: Stats, stop: threading.Event, started
         else:
             stats.error(f"upload HTTP {status}")
         stop.wait(SEGMENT_SECONDS)
-    request("POST", f"{args.relay}/v2/broadcasts/{b['uid']}/end?session={b['session']}&key={b['key']}")
+    request("POST", f"{args.relay}/v2/broadcasts/{b['uid']}/end?session={b['session']}&key={b['key']}", b"")
 
 
 def viewer(args, b, index, stats: Stats, stop: threading.Event):
@@ -106,7 +106,7 @@ def viewer(args, b, index, stats: Stats, stop: threading.Event):
     # like the Client: only a viewer who finds nothing in storage yet asks the relay
     status, _ = request("GET", objects + "manifest.json")
     if status != 200:
-        status, body = request("POST", f"{args.relay}/v2/broadcasts/{b['uid']}/watch?session={b['session']}", None,
+        status, body = request("POST", f"{args.relay}/v2/broadcasts/{b['uid']}/watch?session={b['session']}", b"",
                                {"authorization": f"Bearer {args.viewer_token or f'test:viewer{index}'}"})
         if status != 200:
             stats.error(f"watch HTTP {status} {body[:60]!r}")
