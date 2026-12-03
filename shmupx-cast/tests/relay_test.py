@@ -1,94 +1,128 @@
-"""Teste do relay contra um shmupx-cast local com SHMUPX_CAST_SEM_LOGIN=1 (porta 8090 por padrão).
+"""Functional test of the relay against a local shmupx-cast (local mode, port 8090 by default).
 
+    $env:SHMUPX_CAST_LOCAL_DIR = "D:\\tmp-build\\cast-objects"; $env:SHMUPX_CAST_LOCAL_GAMES = "ddonpach,ket"
+    target\\debug\\shmupx-cast.exe
     python tests/relay_test.py [http://127.0.0.1:8090]
 
-Simula quem joga (cabeçalho, pedaços com KEYMARK/KEYDATA) e quem assiste (entrar, long-poll, fim).
+Plays a broadcaster (start, segments, retry, skip, end) and a viewer that reads only the public objects,
+checks the legacy list, the kill switch and the allowed list.
 """
 import json
 import sys
-import threading
-import time
 import urllib.error
 import urllib.request
 
-BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8090") + "/v1"
+BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8090"
 
 
-def chamar(metodo, caminho, corpo=None, cabecalhos=None):
-    req = urllib.request.Request(BASE + caminho, data=corpo, method=metodo, headers=cabecalhos or {})
+def call(method, path, body=None, headers=None, base=BASE):
+    url = path if path.startswith("http") else base + path
+    request = urllib.request.Request(url, data=body, method=method, headers=headers or {})
     try:
-        with urllib.request.urlopen(req, timeout=40) as r:
-            return r.status, dict(r.headers), r.read()
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.status, dict(response.headers), response.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), e.read()
 
 
+def start(uid, game):
+    return call("POST", "/v2/broadcasts", json.dumps({"game": game}).encode(),
+                {"authorization": f"Bearer test:{uid}", "content-type": "application/json"})
+
+
+def set_config(enabled, games):
+    status, _, _ = call("POST", "/test/config", json.dumps({"enabled": enabled, "games": games}).encode(),
+                        {"content-type": "application/json"})
+    assert status == 200
+
+
+def upload(b, n, body):
+    return call("PUT", f"/v2/broadcasts/{b['uid']}/segments/{n}?session={b['session']}&key={b['key']}", body)
+
+
+def get_json(url):
+    status, headers, body = call("GET", url)
+    return status, headers, json.loads(body) if status == 200 else None
+
+
 def main():
-    status, _, corpo = chamar("POST", "/casts", json.dumps({"game": "ddonpach"}).encode(),
-                              {"authorization": "Bearer teste:jogador1", "content-type": "application/json"})
-    assert status == 200, (status, corpo)
-    c = json.loads(corpo)
-    q = f"?key={c['key']}&session={c['session']}"
-    cabecalho = b"H" * 30
+    set_config(True, ["ddonpach", "ket"])
 
-    # sem quadro-chave completo: quem entra espera (aqui, sem resposta em 25 s seria 204)
-    status, _, corpo = chamar("PUT", f"/casts/jogador1/bytes{q}&off=0", cabecalho + b"a" * 10, {"x-cast-header": "30"})
-    assert status == 200 and json.loads(corpo)["next"] == 40, (status, corpo)
+    status, headers, body = call("GET", "/v1/casts?game=ddonpach")
+    assert status == 200 and json.loads(body) == {"casts": []}, (status, body)
+    assert "max-age" in headers.get("cache-control", ""), headers
+    for path in ("/v1/casts/x/watch", "/v1/casts/x/bytes"):
+        assert call("GET", path)[0] in (404, 405), path
 
-    resultado = {}
+    assert call("POST", "/v2/broadcasts", b'{"game":"ddonpach"}', {"content-type": "application/json"})[0] == 401
+    status, _, body = start("player1", "sonicwi2")
+    assert status == 403 and json.loads(body)["error"] == "game_not_allowed", (status, body)
 
-    def entrar():
-        resultado["entrar"] = chamar("GET", "/casts/jogador1/watch")
+    status, _, body = start("player1", "ddonpach")
+    assert status == 200, (status, body)
+    b = json.loads(body)
+    objects = b["objects"]
+    assert b["segmentSeconds"] == 2
 
-    t = threading.Thread(target=entrar)
-    t.start()
-    time.sleep(0.5)
-    # KEYMARK do quadro 7 no byte 40; KEYDATA completo no envio seguinte
-    status, _, corpo = chamar("PUT", f"/casts/jogador1/bytes{q}&off=40", b"K" * 20, {"x-cast-marks": "40:7"})
-    assert status == 200 and json.loads(corpo)["next"] == 60
-    status, _, corpo = chamar("PUT", f"/casts/jogador1/bytes{q}&off=60", b"D" * 20, {"x-cast-ready": "7"})
-    assert status == 200 and json.loads(corpo)["next"] == 80
-    t.join()
-    status, h, corpo = resultado["entrar"]
-    assert status == 200, status
-    assert corpo == cabecalho + b"K" * 20 + b"D" * 20, corpo
-    assert h["x-cast-next"] == "80" and h["x-cast-start"] == "40", h
-    sessao = h["x-cast-session"]
+    # nothing to watch before the header arrives
+    _, _, room = get_json(f"{BASE}/objects/v1/rooms/ddonpach.json")
+    assert room is None or all(x["uid"] != "player1" for x in room["broadcasts"])
 
-    # reenvio com sobreposição: só entra o que falta
-    status, _, corpo = chamar("PUT", f"/casts/jogador1/bytes{q}&off=70", b"D" * 10 + b"e" * 5)
-    assert status == 200 and json.loads(corpo)["next"] == 85, corpo
-    # buraco: 409 com o próximo offset
-    status, _, corpo = chamar("PUT", f"/casts/jogador1/bytes{q}&off=999", b"x")
-    assert status == 409 and json.loads(corpo)["next"] == 85
+    parts = [b"SXBR-header-and-frames-0", b"frames-1", b"frames-2"]
+    assert upload(b, 1, parts[1])[0] == 409
+    status, _, body = upload(b, 0, parts[0])
+    assert status == 200 and json.loads(body)["next"] == 1, body
+    status, _, body = upload(b, 0, parts[0])  # the answer got lost: the retry is fine
+    assert status == 200 and json.loads(body)["next"] == 1, body
+    assert upload(b, 1, parts[1])[0] == 200
+    assert call("PUT", f"/v2/broadcasts/player1/segments/2?session={b['session']}&key=wrong", parts[2])[0] == 410
+    assert upload(b, 2, b"")[0] == 400
+    assert upload(b, 2, parts[2])[0] == 200
 
-    # long-poll: espera e recebe o próximo pedaço
-    def seguir():
-        resultado["seguir"] = chamar("GET", f"/casts/jogador1/watch?session={sessao}&from=85")
+    _, headers, room = get_json(f"{BASE}/objects/v1/rooms/ddonpach.json")
+    assert any(x["uid"] == "player1" and x["session"] == b["session"] for x in room["broadcasts"]), room
+    assert headers["cache-control"] == "public, max-age=5", headers
 
-    t = threading.Thread(target=seguir)
-    t.start()
-    time.sleep(0.5)
-    chamar("PUT", f"/casts/jogador1/bytes{q}&off=85", b"f" * 5)
-    t.join()
-    status, h, corpo = resultado["seguir"]
-    assert status == 200 and corpo == b"f" * 5 and h["x-cast-next"] == "90", (status, corpo, h)
+    _, headers, manifest = get_json(objects + "manifest.json")
+    assert manifest["segments"] == 3 and not manifest["ended"] and manifest["bytes"] == sum(map(len, parts)), manifest
+    assert headers["cache-control"] == "public, max-age=1"
+    stream = b""
+    for n in range(manifest["segments"]):
+        status, headers, segment = call("GET", f"{objects}{n}.seg")
+        assert status == 200 and "immutable" in headers["cache-control"]
+        stream += segment
+    assert stream == b"".join(parts)
 
-    # lista da sala
-    status, _, corpo = chamar("GET", "/casts?game=ddonpach")
-    assert [x["uid"] for x in json.loads(corpo)["casts"]] == ["jogador1"], corpo
+    # a second match ends the first one
+    status, _, body = start("player1", "ket")
+    assert status == 200
+    b2 = json.loads(body)
+    _, _, manifest = get_json(objects + "manifest.json")
+    assert manifest["ended"], manifest
+    assert upload(b, 3, b"late")[0] == 410
+    _, _, room = get_json(f"{BASE}/objects/v1/rooms/ddonpach.json")
+    assert all(x["uid"] != "player1" for x in room["broadcasts"]), room
 
-    # sessão errada: 410
-    status, _, _ = chamar("GET", "/casts/jogador1/watch?session=1&from=85")
-    assert status == 410
+    # the kill switch ends a live broadcast at its next segment
+    assert upload(b2, 0, b"SXBR-ket")[0] == 200
+    set_config(False, ["ddonpach", "ket"])
+    status, _, body = upload(b2, 1, b"more")
+    assert status == 410 and json.loads(body)["error"] == "disabled", (status, body)
+    _, _, manifest = get_json(b2["objects"] + "manifest.json")
+    assert manifest["ended"] and manifest["segments"] == 1, manifest
+    status, _, body = start("player2", "ket")
+    assert status == 403 and json.loads(body)["error"] == "disabled"
+    set_config(True, ["ddonpach", "ket"])
 
-    # fim: quem está no fim recebe x-cast-ended na hora
-    chamar("POST", f"/casts/jogador1/end{q}")
-    status, h, corpo = chamar("GET", f"/casts/jogador1/watch?session={sessao}&from=90")
-    assert status == 200 and h["x-cast-ended"] == "1" and corpo == b"", (status, h)
-    status, _, corpo = chamar("GET", "/casts?game=ddonpach")
-    assert json.loads(corpo)["casts"] == []
-    print("relay ok")
+    # the player closes the game
+    status, _, body = start("player3", "ket")
+    b3 = json.loads(body)
+    assert upload(b3, 0, b"SXBR")[0] == 200
+    assert call("POST", f"/v2/broadcasts/player3/end?session={b3['session']}&key={b3['key']}")[0] == 200
+    _, _, manifest = get_json(b3["objects"] + "manifest.json")
+    assert manifest["ended"]
+    assert call("GET", "/objects/../Cargo.toml")[0] == 404
+    print("relay_test: all checks passed")
 
 
 if __name__ == "__main__":
