@@ -12,7 +12,7 @@ if (-not (Test-Path (Join-Path $client "node_modules"))) {
 ode_modules")) | Out-Null
 }
 $conf = Get-Content (Join-Path $client "src-tauri\tauri.conf.json") -Raw | ConvertFrom-Json
-if ($conf.version -ne $Versao) { throw "tauri.conf.json está em $($conf.version), não $Versao: suba a versão antes" }
+if ($conf.version -ne $Versao) { throw "tauri.conf.json está em $($conf.version), não ${Versao}: suba a versão antes" }
 if (-not $env:BAO_ADDR) { $env:BAO_ADDR = "http://127.0.0.1:8200" }
 foreach ($caminho in "client", "updater") {
     $dados = (bao kv get -format=json -mount=shmupx $caminho | ConvertFrom-Json).data.data
