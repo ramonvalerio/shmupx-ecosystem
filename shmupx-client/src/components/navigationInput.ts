@@ -73,6 +73,11 @@ export function pressCoin(): boolean {
   return coin !== undefined;
 }
 
+/** Whether a coin is on screen at all, even locked (game opening or stopping). */
+export function coinOnScreen(): boolean {
+  return [...document.querySelectorAll<HTMLButtonElement>(".credits-coin-button")].some((button) => button.getClientRects().length > 0);
+}
+
 /** Os botões dos cards da Coleção, para andar entre eles com as setas e o direcional. */
 export const GAME_CARD = ".game-grid .game-card";
 export function isGameCard(element: Element | null): element is HTMLElement {

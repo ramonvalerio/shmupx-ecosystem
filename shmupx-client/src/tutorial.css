@@ -74,12 +74,3 @@
   .tut-ring { animation: none; opacity: 1; transform: scale(1); }
   .tut-bubble { animation: none; }
 }
-
-/* Botão HOW TO USE no canto superior direito: abre o tutorial a qualquer momento. Contorno ciano;
- * cheio ao passar o mouse, como os filtros marcados. */
-.how-to-use { display: inline-flex; flex-shrink: 0; align-items: center; gap: 7px; height: 28px; padding: 0 12px; border: 1px solid var(--cyan); border-radius: 0; background: transparent; color: var(--cyan); font-size: 11.5px; letter-spacing: .1em; white-space: nowrap; cursor: pointer; }
-.how-to-use span { display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid currentColor; border-radius: 50%; font-size: 10px; letter-spacing: 0; }
-.how-to-use:hover:not(:disabled) { background: var(--cyan); color: var(--on-cyan); }
-.how-to-use:disabled { opacity: .45; cursor: default; }
-.theme-light .how-to-use:hover:not(:disabled) { color: #fff; }
-.big-picture .how-to-use { display: none; }

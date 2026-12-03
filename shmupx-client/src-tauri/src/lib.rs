@@ -139,6 +139,16 @@ pub fn run() {
                     .level_for("shmupx_client_lib::steam::transmissao", log::LevelFilter::Info)
                     .build(),
             )?;
+            // Window title carries the installed version (tauri.conf.json), e.g. "SHMUPX CLIENT v0.1.36".
+            {
+                use tauri::Manager;
+                if let Some(window) = app.get_webview_window("main") {
+                    let title = format!("SHMUPX CLIENT v{}", app.package_info().version);
+                    if let Err(e) = window.set_title(&title) {
+                        log::warn!("failed to set the window title: {e}");
+                    }
+                }
+            }
             // Treino em dupla: os eventos do motor (`SHMUPX_NETPLAY`) vão para a interface.
             steam::dupla::registrar_app(app.handle());
             // Transmissão da partida: os eventos do motor de quem assiste (`SHMUPX_BROADCAST`) vão para a interface.

@@ -208,12 +208,12 @@ function flowStep(id: FlowStep, stage: Stage, topic: TutorialTopic): Omit<StepIn
       title: "Abrindo o jogo…", text: "Quando a janela do jogo aparecer, é só jogar!" };
     case "done": return topic === "import"
       ? { code: "✓", index: 4, target: null, hand: false, block: true,
-        title: "Jogos importados!", text: "Os seus jogos já estão na coleção. Para aprender a jogar, toque em HOW TO USE, no canto superior direito, e escolha Como jogar." }
+        title: "Jogos importados!", text: "Os seus jogos já estão na coleção. Para aprender a jogar, abra Configurações › Interface, toque em Rever tutorial e escolha Como jogar." }
       : topic === "controller"
       ? { code: "✓", index: 3, target: null, hand: false, block: true,
-        title: "Controle configurado!", text: "Os botões que você escolheu valem para os jogos do emulador. Para aprender a jogar, toque em HOW TO USE, no canto superior direito, e escolha Como jogar." }
+        title: "Controle configurado!", text: "Os botões que você escolheu valem para os jogos do emulador. Para aprender a jogar, abra Configurações › Interface, toque em Rever tutorial e escolha Como jogar." }
       : { code: "✓", index: 5, target: null, hand: false, block: true,
-        title: "Tudo pronto!", text: "Você já sabe jogar no ShmupX. Faça o seu recorde e suba no ranking. Para ver este tutorial de novo, toque em HOW TO USE, no canto superior direito." };
+        title: "Tudo pronto!", text: "Você já sabe jogar no ShmupX. Faça o seu recorde e suba no ranking. Para ver este tutorial de novo, abra Configurações › Interface e toque em Rever tutorial." };
   }
 }
 
