@@ -43,12 +43,12 @@ def upload(b, n, body):
 
 
 def heartbeat(b):
-    return call("POST", f"/v2/broadcasts/{b['uid']}/heartbeat?session={b['session']}&key={b['key']}")
+    return call("POST", f"/v2/broadcasts/{b['uid']}/heartbeat?session={b['session']}&key={b['key']}", b"")
 
 
 def watch(uid, session, viewer="viewer1"):
     headers = {"authorization": f"Bearer test:{viewer}"} if viewer else {}
-    return call("POST", f"/v2/broadcasts/{uid}/watch?session={session}", None, headers)
+    return call("POST", f"/v2/broadcasts/{uid}/watch?session={session}", b"", headers)
 
 
 def room_uids(game):
@@ -151,7 +151,7 @@ def main():
     status, _, body = start("player3", "ket")
     b3 = json.loads(body)
     assert upload(b3, 0, b"SXBR")[0] == 200
-    assert call("POST", f"/v2/broadcasts/player3/end?session={b3['session']}&key={b3['key']}")[0] == 200
+    assert call("POST", f"/v2/broadcasts/player3/end?session={b3['session']}&key={b3['key']}", b"")[0] == 200
     _, _, manifest = get_json(b3["objects"] + "manifest.json")
     assert manifest["ended"]
     assert call("GET", "/objects/../Cargo.toml")[0] == 404
