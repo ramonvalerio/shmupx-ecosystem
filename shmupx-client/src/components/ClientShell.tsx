@@ -30,6 +30,7 @@ import PlayerStatus from "./PlayerStatus";
 import { visibleDialog } from "./navigationInput";
 import FirstRunTutorial, { useFirstRunTutorial, type TutorialTopic } from "./FirstRunTutorial";
 import HowToUseDialog from "./HowToUseDialog";
+import GameControlButton from "./GameControlButton";
 import LibrarySyncStatus from "./LibrarySyncStatus";
 import DialogClose from "./DialogClose";
 import RoomLimitDialog from "./RoomLimitDialog";
@@ -436,12 +437,10 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
             )}
           </p>
         )}
-        {/* Dúvidas: escolhe o assunto (importar, jogar, ranking, lives, tema, pasta dos vídeos) e o
-            tutorial mostra só aquele caminho. */}
-        <button type="button" className="how-to-use" disabled={tutorial.active} title={t("Tire uma dúvida: o ShmupX mostra onde tocar")}
-          onClick={() => setHowToOpen(true)}>
-          <span aria-hidden="true">?</span>HOW TO USE
-        </button>
+        {/* START GAME / STOP GAME: the same as clicking the coin, or the global STOP. The HOW TO USE
+            topics are now under Settings › Interface › Tutorial. */}
+        <GameControlButton uid={profile.uid} recording={Boolean(recordingRoom)} practiceGames={practiceGames}
+          liveOn={liveActive(live.state)} liveEnding={live.state.status === "ending"} onStopLive={live.stop} />
       </header>
       <div className="client-content">
       {bigPicture.error && <p className="mode-error" role="alert">{t(bigPicture.error)}</p>}

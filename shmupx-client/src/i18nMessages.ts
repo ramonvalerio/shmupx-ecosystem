@@ -161,6 +161,9 @@ for (const [key, value] of Object.entries(ROOM_ENGLISH)) ENGLISH[key] ??= value;
 
 // Um jogo por vez na conta (Client e Lite sincronizados) e textos do jogo aberto.
 const PLAYING_ENGLISH: Record<string, string> = {
+  "Escolha um jogo na coleção para jogar.": "Pick a game in the collection to play.",
+  "Jogar o jogo selecionado: o mesmo que clicar na ficha.": "Play the selected game: the same as clicking the coin.",
+  "Encerrar a live e o jogo": "End the live and the game",
   "Já tem um jogo aberto na sua conta: {game} ({platform}, {device}). Pare esse jogo antes de abrir outro.": "A game is already open on your account: {game} ({platform}, {device}). Stop it before opening another.",
   "Jogo aberto pelo celular: {game}": "Game opened from the phone: {game}",
   "Pare este jogo para abrir outro.": "Stop this game to open another.",
@@ -489,7 +492,7 @@ const TUTORIAL_ENGLISH: Record<string, string> = {
   "Abrindo o jogo…": "Opening the game…",
   "Quando a janela do jogo aparecer, é só jogar!": "When the game window shows up, just play!",
   "Tudo pronto!": "All set!",
-  "Você já sabe jogar no ShmupX. Faça o seu recorde e suba no ranking. Para ver este tutorial de novo, toque em HOW TO USE, no canto superior direito.": "You know how to play on ShmupX now. Set your record and climb the ranking. To see this tutorial again, tap HOW TO USE in the top right corner.",
+  "Você já sabe jogar no ShmupX. Faça o seu recorde e suba no ranking. Para ver este tutorial de novo, abra Configurações › Interface e toque em Rever tutorial.": "You know how to play on ShmupX now. Set your record and climb the ranking. To see this tutorial again, open Settings › Interface and tap Replay tutorial.",
   "Não encontramos este item na tela agora. Continue pela tela normalmente ou pule o tutorial.": "We can't find this item on the screen right now. Carry on as usual or skip the tutorial.",
   "Se o jogo já abriu, toque em Concluir.": "If the game has already opened, tap Finish.",
   "Pular tutorial": "Skip tutorial",
@@ -545,7 +548,7 @@ const HELP_ENGLISH: Record<string, string> = {
   "CONECTADO": "CONNECTED",
   "{owned} de {total} jogos do ShmupX": "{owned} of {total} ShmupX games",
   "O ShmupX já importa sozinho a Steam e os ROMs deste computador sempre que abre.": "ShmupX imports your Steam games and this computer's ROMs on its own every time it opens.",
-  "Os botões que você escolheu valem para os jogos do emulador. Para aprender a jogar, toque em HOW TO USE, no canto superior direito, e escolha Como jogar.": "The buttons you chose apply to the emulator games. To learn how to play, tap HOW TO USE in the top right corner and choose How to Play.",
+  "Os botões que você escolheu valem para os jogos do emulador. Para aprender a jogar, abra Configurações › Interface, toque em Rever tutorial e escolha Como jogar.": "The buttons you chose apply to the emulator games. To learn how to play, open Settings › Interface, tap Replay tutorial and choose How to Play.",
   "Como ver o ranking": "How to Check Ranking Scores",
   "Como assistir às lives": "How to Watch Live streaming",
   "Como mudar o tema do visual": "How to change the layout theme",
@@ -563,7 +566,7 @@ const HELP_ENGLISH: Record<string, string> = {
   "Escolha os botões": "Choose the buttons",
   "Escolha o controle na lista, clique num botão do gabinete e aperte o botão do controle (ou uma tecla). Quando terminar, toque no X.": "Pick the controller in the list, click a cabinet button and press the controller button (or a key). When you're done, tap the X.",
   "Toque num jogo colorido: são os que você tem. Os detalhes, o gabinete e a ficha para jogar aparecem ao lado.": "Tap a game in color: those are the ones you own. The details, the cabinet and the coin to play show up on the side.",
-  "Os seus jogos já estão na coleção. Para aprender a jogar, toque em HOW TO USE, no canto superior direito, e escolha Como jogar.": "Your games are in the collection now. To learn how to play, tap HOW TO USE in the top right corner and choose How to Play.",
+  "Os seus jogos já estão na coleção. Para aprender a jogar, abra Configurações › Interface, toque em Rever tutorial e escolha Como jogar.": "Your games are in the collection now. To learn how to play, open Settings › Interface, tap Replay tutorial and choose How to Play.",
   "Ver o ranking": "Check the ranking",
   "Assistir às lives": "Watch live streams",
   "Mudar o tema": "Change the theme",

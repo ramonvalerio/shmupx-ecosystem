@@ -653,6 +653,27 @@
 .player-status-stop:hover:not(:disabled) { background: #fd4851; color: #fff; }
 .player-status-error { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 4px; padding: 4px 8px; border-radius: 3px; background: #2a1416; color: #ffb3b8; font-size: 11px; white-space: nowrap; }
 .client-status-group:has(.player-status-error) { overflow: visible; }
+
+/* START GAME / STOP GAME in the top-right corner: a chamfered plate (SVG frame) with the label and a
+ * small caption. Own colors (cyan to start, red to stop) in every theme. Taller than the top bar's
+ * content, so negative margins keep the bar's height. */
+.game-control { position: relative; flex-shrink: 0; margin: -7px 0; }
+.game-control-button { --gc-edge: #2fdde8; --gc-fill-top: #0f8aa0; --gc-fill-bottom: #0a6c80; --gc-inner: #5fe6ef; --gc-accent: #2ab6ee; --gc-caption: #b4f6f9;
+  position: relative; display: grid; place-items: center; align-content: center; gap: 1px; width: 178px; height: 42px; padding: 0 14px 0 20px; border: 0; background: transparent; color: #fff; cursor: pointer; isolation: isolate; transition: filter .12s, transform .08s; }
+.game-control-button.is-stop { --gc-edge: #e5484b; --gc-fill-top: #b3302f; --gc-fill-bottom: #962326; --gc-inner: #ef6a68; --gc-accent: #f0605d; --gc-caption: #f8c0ba; }
+.game-control-shape { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; overflow: visible; }
+.game-control-frame { fill: color-mix(in srgb, var(--gc-fill-top) 55%, var(--gc-fill-bottom)); stroke: var(--gc-edge); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.game-control-inner { fill: none; stroke: var(--gc-inner); stroke-width: 1; opacity: .55; vector-effect: non-scaling-stroke; }
+.game-control-accent { fill: var(--gc-accent); opacity: .9; }
+.game-control-label { font-size: 16px; line-height: 1; letter-spacing: .07em; white-space: nowrap; }
+.game-control-caption { font-size: 8.5px; line-height: 1; letter-spacing: .16em; color: var(--gc-caption); white-space: nowrap; }
+.game-control-button:hover:not(:disabled) { filter: brightness(1.15) drop-shadow(0 0 6px color-mix(in srgb, var(--gc-edge) 45%, transparent)); }
+.game-control-button:active:not(:disabled) { transform: translateY(1px); }
+.game-control-button:disabled { opacity: .6; cursor: default; }
+.game-control-button:focus-visible { outline: 2px solid var(--gc-edge); outline-offset: 3px; }
+.game-control-hint { position: absolute; top: 100%; right: 0; z-index: 5; margin-top: 6px; padding: 5px 9px; border-radius: 3px; background: #10262b; border: 1px solid #2fdde866; color: #c9f7fa; font-size: 11.5px; white-space: nowrap; }
+.big-picture .game-control-button { width: 200px; height: 48px; }
+.big-picture .game-control-label { font-size: 18px; }
 .theme-light .player-status.is-free { color: #16874c; border-color: #16874c; background: #16874c12; }
 .theme-light .player-status.is-training { color: #334155; border-color: #47556966; }
 .theme-light .player-status-text small { color: #334155; }

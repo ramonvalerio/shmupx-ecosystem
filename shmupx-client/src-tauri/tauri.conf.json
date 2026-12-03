@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "ShmupX Client",
+        "title": "SHMUPX CLIENT",
         "width": 1100,
         "height": 720,
         "resizable": true,
