@@ -207,6 +207,7 @@ async fn put_segment(http: &reqwest::Client, s: &Started, n: u64, body: Vec<u8>)
     }
 }
 
+
 enum Beat {
     /// `true` once a viewer asked to watch
     Ok(bool),
@@ -214,10 +215,13 @@ enum Beat {
     Failed,
 }
 
+/// The relay's POSTs that carry nothing (heartbeat, watch, end) send `{}`: Google's front end refuses
+/// a POST without a length (HTTP 411).
 async fn heartbeat(http: &reqwest::Client, s: &Started) -> Beat {
     let response = http
         .post(format!("{}/v2/broadcasts/{}/heartbeat", relay(), s.uid))
         .query(&[("session", s.session.as_str()), ("key", s.key.as_str())])
+        .header(reqwest::header::CONTENT_TYPE, "application/json").body("{}")
         .send()
         .await;
     let Ok(response) = response else { return Beat::Failed };
@@ -399,6 +403,7 @@ async fn enviar(token: &Token, pasta: &Path, jogo_id: &str, id: u32) {
                 let _ = http
                     .post(format!("{}/v2/broadcasts/{}/end", relay(), s.uid))
                     .query(&[("session", s.session.as_str()), ("key", s.key.as_str())])
+                    .header(reqwest::header::CONTENT_TYPE, "application/json").body("{}")
                     .send()
                     .await;
             }
@@ -575,6 +580,7 @@ async fn ask_to_watch(token: Option<String>, uid: &str, session: &str) -> Result
         .post(format!("{}/v2/broadcasts/{uid}/watch", relay()))
         .query(&[("session", session)])
         .bearer_auth(token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json").body("{}")
         .send()
         .await
         .map_err(|e| {
@@ -799,6 +805,16 @@ mod tests {
         assert_eq!(http_date_ms("Tue, 29 Feb 2028 23:59:59 GMT"), Some(1_835_481_599_000));
         assert_eq!(http_date_ms("Thursday, 03-Dec-26 14:37:42 GMT"), None);
         assert_eq!(http_date_ms(""), None);
+    }
+
+    /// The production relay behind Google's front end takes the body-less POSTs (a POST without a length
+    /// gets HTTP 411 there, never locally): an unknown session must come back as over, not as a failure.
+    #[test]
+    #[ignore = "calls the production relay"]
+    fn relay_takes_heartbeats_through_google_front_end() {
+        let s = Started { uid: "nobody".into(), session: "none".into(), key: "none".into(), heartbeat_seconds: 5 };
+        let beat = tokio::runtime::Runtime::new().unwrap().block_on(heartbeat(&new_http_client(), &s));
+        assert!(matches!(beat, Beat::Over(ref reason) if reason == "session_closed"), "the relay answered the heartbeat");
     }
 
     #[test]
