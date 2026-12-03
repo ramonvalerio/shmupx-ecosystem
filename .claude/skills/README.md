@@ -7,6 +7,7 @@ o mapa do workspace é o `D:\repos\ShmupX_Services\CLAUDE.md`.
 
 | Skill | Para quê | Scripts |
 |---|---|---|
+| `english-codebase` | padrão de inglês em tudo que é implementado no ecosystem e no engine: nomes, scripts, código, comentários, commits | — |
 | `client-testes` | testes Rust (com o manifesto Common Controls 6), tipos e interface | `rodar.sh` |
 | `client-prod` | abrir o Client em produção neste PC | — |
 | `client-release` | versão, instalador/Portable do Windows, AppImage do Linux, publicação | `build-windows.ps1`, `publicar_windows.py`, `publicar_linux.py` |
