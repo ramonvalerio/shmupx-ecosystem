@@ -26,7 +26,10 @@ pub struct Broadcast {
     pub session: String,
     pub key: String,
     pub started_at: u64,
-    pub last_upload_at: u64,
+    /// last heartbeat or segment from the player's Client
+    pub last_seen_at: u64,
+    /// when a viewer first asked to watch (0: nobody yet, so the Client uploads nothing)
+    pub wanted_at: u64,
     pub segments: u64,
     pub bytes: u64,
     pub ended: bool,
@@ -189,6 +192,25 @@ impl Cloud {
         }
     }
 
+    /// An object as stored now (authenticated, so no edge cache in between); `None` when missing.
+    pub async fn get_object(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        match self {
+            Cloud::Google(g) => {
+                let token = g.access_token().await?;
+                let url = format!("https://storage.googleapis.com/{}/{}", g.bucket, path);
+                let response = g.http.get(url).bearer_auth(token).send().await.map_err(|e| err("storage read", e))?;
+                if response.status() == reqwest::StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                if !response.status().is_success() {
+                    return Err(CloudError(format!("storage read {path}: HTTP {}", response.status())));
+                }
+                Ok(Some(response.bytes().await.map_err(|e| err("storage read", e))?.to_vec()))
+            }
+            Cloud::Local(l) => Ok(tokio::fs::read(l.dir.join(path)).await.ok()),
+        }
+    }
+
     pub fn set_local_config(&self, config: Config) {
         if let Cloud::Local(l) = self {
             *l.config.lock().unwrap() = config;
@@ -325,7 +347,8 @@ fn broadcast_from(uid: &str, f: &Map<String, Value>) -> Broadcast {
         session: string_field(f, "session"),
         key: string_field(f, "key"),
         started_at: int_field(f, "startedAt"),
-        last_upload_at: int_field(f, "lastUploadAt"),
+        last_seen_at: int_field(f, "lastSeenAt"),
+        wanted_at: int_field(f, "wantedAt"),
         segments: int_field(f, "segments"),
         bytes: int_field(f, "bytes"),
         ended: bool_field(f, "ended"),
@@ -338,7 +361,8 @@ fn broadcast_fields(b: &Broadcast) -> Value {
         "session": { "stringValue": b.session },
         "key": { "stringValue": b.key },
         "startedAt": { "integerValue": b.started_at.to_string() },
-        "lastUploadAt": { "integerValue": b.last_upload_at.to_string() },
+        "lastSeenAt": { "integerValue": b.last_seen_at.to_string() },
+        "wantedAt": { "integerValue": b.wanted_at.to_string() },
         "segments": { "integerValue": b.segments.to_string() },
         "bytes": { "integerValue": b.bytes.to_string() },
         "ended": { "booleanValue": b.ended },
