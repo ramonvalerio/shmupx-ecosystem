@@ -13,18 +13,19 @@ import { logFailure } from "./launchFailure";
  */
 
 /** Quem da sala está transmitindo a ranked agora (consultado a cada 15 s enquanto a sala está aberta). */
-export function useActiveCasts(roomId: string): Set<string> {
+export function useActiveCasts(room: GameRoom): Set<string> {
   const [uids, setUids] = useState<Set<string>>(() => new Set());
+  const roms = romsFor(room).join(" ");
   useEffect(() => {
     if (!isTauri()) return;
     let cancelled = false;
-    const check = () => invoke<string[]>("transmissao_ativas", { jogoId: roomId })
+    const check = () => invoke<string[]>("transmissao_ativas", { roms: roms.split(" ").filter(Boolean) })
       .then((list) => { if (!cancelled) setUids((old) => sameSet(old, list) ? old : new Set(list)); })
       .catch(() => undefined);
     void check();
     const timer = window.setInterval(check, 15_000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [roomId]);
+  }, [roms]);
   return uids;
 }
 
@@ -33,7 +34,7 @@ function sameSet(a: Set<string>, list: string[]) {
 }
 
 /** O que impediu de assistir, do ponto de vista de quem assiste. */
-export type WatchProblem = "game-open" | "not-casting" | "starting" | "offline" | "rom-missing" | "version" | "rom-different" | "failed";
+export type WatchProblem = "game-open" | "not-casting" | "starting" | "offline" | "rom-missing" | "version" | "rom-different" | "desync" | "failed";
 
 export interface WatchState {
   uid: string;
@@ -107,20 +108,22 @@ export function stopWatching() {
 
 interface CastEvent { pid: number; evento: { event?: string; reason?: string } }
 
-// Eventos do motor de quem assiste (`SHMUPX_CAST`): o aviso da sala acompanha a partida.
+// Events of the viewer's engine (`SHMUPX_BROADCAST`): the room notice follows the match.
 if (isTauri()) {
   void listen<CastEvent>("transmissao://evento", ({ payload }) => {
     if (!state || state.pid !== payload.pid) return;
     const event = payload.evento.event;
-    if (event === "synced" || event === "playing" || event === "live") set({ ...state, status: "watching" });
-    else if (event === "catchup") set({ ...state, status: "catchup" });
+    if (event === "playing" || event === "live") set({ ...state, status: "watching" });
+    else if (event === "catching_up") set({ ...state, status: "catchup" });
     else if (event === "buffering") set({ ...state, status: "buffering" });
     else if (event === "ended") set({ ...state, status: "ended" });
-    else if (event === "summary") set(null);
+    else if (event === "summary") { if (state.status !== "problem") set(null); }
+    else if (event === "desync") set({ ...state, status: "problem", problem: "desync" });
     else if (event === "error") {
       const reason = payload.evento.reason ?? "";
-      const problem: WatchProblem = reason === "version_mismatch" ? "version"
-        : reason === "rom_mismatch" || reason === "game_mismatch" || reason === "state_mismatch" ? "rom-different"
+      const problem: WatchProblem =
+        reason === "version_mismatch" || reason === "start_state_mismatch" || reason === "options_mismatch" || reason === "no_start_state" ? "version"
+        : reason === "rom_mismatch" || reason === "game_mismatch" ? "rom-different"
         : "failed";
       if (problem === "failed") logFailure("assistir", `motor: ${reason}`);
       set({ ...state, status: "problem", problem });

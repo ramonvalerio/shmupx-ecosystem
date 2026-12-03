@@ -333,7 +333,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
   const closePlayerMenu = useCallback(() => setPlayerMenu(null), []);
   // Dois cliques em quem joga a ranked no ShmupX Emulator: a partida abre no ShmupX Emulator deste
   // PC, em modo telespectador (sem vídeo).
-  const casts = useActiveCasts(room.id);
+  const casts = useActiveCasts(room);
   const watchable = (player: (typeof sorted)[number]) => !player.you && !player.live && casts.has(player.id);
   const startWatch = (player: (typeof sorted)[number]) => {
     const who = { uid: player.id, name: player.name };

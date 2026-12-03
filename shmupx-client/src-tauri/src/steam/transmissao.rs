@@ -1,16 +1,21 @@
-//! Transmissão da partida (modo telespectador): quem assiste não recebe vídeo.
+//! Match broadcast (spectator mode): viewers receive no video.
 //!
-//! Quem joga a ranked no ShmupX Emulator: o motor grava a partida em `<pasta>/stream.bin`
-//! (`-shmupx_cast_out`: os controles de cada quadro e, a cada ~15 s, um quadro-chave do estado) e o
-//! Client manda o arquivo, em pedaços, para o relay (`shmupx-cast`, Cloud Run). Quem assiste (dois
-//! cliques no jogador na sala) recebe do relay o cabeçalho e tudo desde o último quadro-chave,
-//! grava num arquivo e abre o próprio motor em modo telespectador (`-shmupx_cast_in`), que refaz a
-//! partida com os ROMs dele. Formato do arquivo: shmupx-engine/docs/TRANSMISSAO.md.
+//! Player of a ranked match in the ShmupX Emulator: the engine writes the match to `<dir>/stream.bin`
+//! (`-shmupx_broadcast_out`: a header, then the inputs of every frame; format in
+//! shmupx-engine/docs/BROADCAST.md). Broadcasts are on demand: the Client starts the broadcast on the
+//! relay (`shmupx-cast`, Cloud Run), which lists it in the room, and then only sends a heartbeat every
+//! few seconds. Once a viewer asks to watch, the heartbeat says so, and the Client uploads the match
+//! from its first byte and then what the file grew every 2 s, until the end. All of it runs on its own
+//! lowest-priority thread. The engine does nothing for the broadcast beyond copying inputs to memory,
+//! so nothing here can touch the player's game: a network or relay failure only leaves the broadcast
+//! out.
 //!
-//! Nada aqui afeta a partida de quem joga: o envio roda no Client (outro processo), e uma falha de
-//! rede só deixa a transmissão de fora.
+//! Viewer (double click on the player in the room): reads the room snapshot from public storage; if
+//! the match is not in storage yet, asks the relay for it once and waits for it to appear. Then reads
+//! the manifest and the segments straight from storage, writes them to a file and opens its own
+//! engine as a viewer (`-shmupx_broadcast_in`), which replays the match from the ranked start state
+//! with the viewer's ROMs.
 
-use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,372 +25,397 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// Opções do ShmupX Engine (patch `0014` do motor).
-pub const OPCAO_ENVIO: &str = "shmupx_cast_out";
-pub const OPCAO_ASSISTIR: &str = "shmupx_cast_in";
+/// ShmupX Engine options (engine patch `0027`). Clients up to 0.1.36 used other names, which the new
+/// engine does not know: they never broadcast with it.
+pub const OPCAO_ENVIO: &str = "shmupx_broadcast_out";
+pub const OPCAO_ASSISTIR: &str = "shmupx_broadcast_in";
 
-/// Relay da transmissão. O build pode apontar outro com `SHMUPX_CAST_URL`, e a variável no ambiente
-/// do Client vale por cima (testes com o relay local).
+/// Broadcast relay. A build may point elsewhere with `SHMUPX_CAST_URL`, and the variable in the
+/// Client's environment wins (tests with the local relay).
 const RELAY: &str = match option_env!("SHMUPX_CAST_URL") {
     Some(url) => url,
     None => "https://shmupx-cast-230979440400.us-central1.run.app",
 };
 
-fn relay() -> &'static str {
-    static URL: OnceLock<String> = OnceLock::new();
-    URL.get_or_init(|| std::env::var("SHMUPX_CAST_URL").ok().filter(|u| u.starts_with("http")).unwrap_or_else(|| RELAY.to_string()))
+/// Public storage with the segments, manifests and room snapshots (`SHMUPX_BROADCAST_OBJECTS`).
+const OBJECTS: &str = match option_env!("SHMUPX_BROADCAST_OBJECTS") {
+    Some(url) => url,
+    None => "https://storage.googleapis.com/shmupx-broadcast",
+};
+
+fn from_env(name: &str, default: &str) -> String {
+    std::env::var(name).ok().filter(|u| u.starts_with("http")).unwrap_or_else(|| default.to_string()).trim_end_matches('/').to_string()
 }
 
-/// O ID token do Firebase na hora de começar (ou recomeçar) no relay.
+fn relay() -> &'static str {
+    static URL: OnceLock<String> = OnceLock::new();
+    URL.get_or_init(|| from_env("SHMUPX_CAST_URL", RELAY))
+}
+
+fn objects() -> &'static str {
+    static URL: OnceLock<String> = OnceLock::new();
+    URL.get_or_init(|| from_env("SHMUPX_BROADCAST_OBJECTS", OBJECTS))
+}
+
+/// The Firebase ID token when the broadcast starts.
 type Token = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 const ARQUIVO: &str = "stream.bin";
-const INTERVALO_DE_ENVIO: Duration = Duration::from_millis(250);
-/// O motor fechou (ou travou) e o arquivo parou de crescer: a transmissão acaba.
-const PARADO: Duration = Duration::from_secs(8);
-
-const REC_INPUT: u8 = 1;
-const REC_KEYMARK: u8 = 2;
-const REC_KEYDATA: u8 = 3;
-const REC_END: u8 = 4;
+const MAGIC: &[u8; 4] = b"SXBR";
+const FIXED_HEADER_BYTES: usize = 64;
+/// How often the player's Client uploads a segment and viewers look for new ones.
+const SEGMENT_PERIOD: Duration = Duration::from_secs(2);
+const MAX_SEGMENT_BYTES: usize = 200 << 10;
+/// Heartbeats of a match nobody watches yet, unless the relay says otherwise.
+const HEARTBEAT_PERIOD: Duration = Duration::from_secs(5);
+/// How long a viewer waits for a match to appear in storage after asking for it (a heartbeat, an
+/// upload and the manifest's cache).
+const WATCH_WAIT: Duration = Duration::from_secs(20);
+/// The engine closed (or hung) and the file stopped growing: the broadcast is over.
+const STALLED: Duration = Duration::from_secs(8);
+/// Segments downloaded at once when a viewer joins late (the whole match is replayed from frame 0).
+const PARALLEL_DOWNLOADS: usize = 16;
 
 fn http() -> reqwest::Client {
-    static CLIENTE: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENTE
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(40))
-                .connect_timeout(Duration::from_secs(10))
-                .build()
-                .unwrap_or_default()
-        })
-        .clone()
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(new_http_client).clone()
 }
 
-/// Pasta de trabalho das transmissões (fora da pasta do programa, apagada no fim de cada uma).
+fn new_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+        .unwrap_or_default()
+}
+
+/// Work folder of the broadcasts (outside the program folder, deleted at the end of each).
 fn pasta_base() -> PathBuf {
     crate::pastas::cache().join("transmissao")
 }
 
 fn pasta_nova(tipo: &str) -> Option<PathBuf> {
-    let mut sorteio = [0u8; 8];
-    getrandom::getrandom(&mut sorteio).ok()?;
-    let pasta = pasta_base().join(format!("{tipo}-{:016x}", u64::from_le_bytes(sorteio)));
+    let mut random = [0u8; 8];
+    getrandom::getrandom(&mut random).ok()?;
+    let pasta = pasta_base().join(format!("{tipo}-{:016x}", u64::from_le_bytes(random)));
     std::fs::create_dir_all(&pasta).ok()?;
     Some(pasta)
 }
 
-/// Restos de transmissões anteriores (Client fechado no meio de uma).
+/// Leftovers of earlier broadcasts (Client closed in the middle of one).
 pub fn limpar_antigas() {
     let _ = std::fs::remove_dir_all(pasta_base());
 }
 
 // ---------------------------------------------------------------------------------------------
-// Leitura do stream.bin
+// Stream header
 // ---------------------------------------------------------------------------------------------
 
-fn u32_em(dados: &[u8], i: usize) -> u32 {
-    u32::from_le_bytes([dados[i], dados[i + 1], dados[i + 2], dados[i + 3]])
-}
-
-/// Tamanho do cabeçalho completo em `dados` (que começa no início do arquivo), ou `None` se ainda
-/// não chegou inteiro.
-fn tamanho_do_cabecalho(dados: &[u8]) -> Result<Option<usize>, String> {
-    if dados.len() < 25 {
+/// Size of the header once its first 8 bytes arrived; `Err` if this is not a broadcast stream.
+fn header_size(data: &[u8]) -> Result<Option<usize>, String> {
+    if data.len() < 8 {
         return Ok(None);
     }
-    if u32_em(dados, 0) != 0x5343_5853 {
-        return Err("arquivo da transmissão inválido".into());
+    if &data[..4] != MAGIC {
+        return Err("not a broadcast stream".into());
     }
-    let tamanho = 25 + dados[24] as usize;
-    Ok((dados.len() >= tamanho).then_some(tamanho))
-}
-
-/// Nome do jogo (ROM) no cabeçalho.
-fn jogo_do_cabecalho(dados: &[u8]) -> Option<String> {
-    let tamanho = tamanho_do_cabecalho(dados).ok()??;
-    String::from_utf8(dados[25..tamanho].to_vec()).ok()
-}
-
-/// Um registro completo no começo de `dados`: (tipo, quadro, tamanho), ou `None` se incompleto.
-fn registro(dados: &[u8]) -> Result<Option<(u8, u32, usize)>, String> {
-    if dados.len() < 5 {
-        return Ok(None);
+    let size = usize::from(u16::from_le_bytes([data[6], data[7]]));
+    if size <= FIXED_HEADER_BYTES {
+        return Err(format!("header size {size}"));
     }
-    let tipo = dados[0];
-    let quadro = u32_em(dados, 1);
-    let tamanho = match tipo {
-        REC_INPUT if dados.len() < 6 => return Ok(None),
-        REC_INPUT => 6 + dados[5] as usize * 9,
-        REC_KEYMARK | REC_END => 5,
-        REC_KEYDATA if dados.len() < 17 => return Ok(None),
-        REC_KEYDATA => 17 + u32_em(dados, 13) as usize,
-        outro => return Err(format!("registro desconhecido {outro} na transmissão")),
-    };
-    Ok((dados.len() >= tamanho).then_some((tipo, quadro, tamanho)))
+    Ok(Some(size))
 }
 
-/// O que já foi lido do arquivo de quem joga: onde termina o último registro completo, onde
-/// começa cada quadro-chave e onde termina o KEYDATA de cada um.
-#[derive(Default)]
-struct Leitura {
-    cabecalho: Option<usize>,
-    /// bytes ainda não analisados, a partir de `analisado`
-    resto: Vec<u8>,
-    analisado: u64,
-    marcas: BTreeMap<u64, u32>,
-    marca_do_quadro: HashMap<u32, u64>,
-    /// fim do KEYDATA -> quadro
-    prontas: BTreeMap<u64, u32>,
-    /// KEYMARK do último quadro-chave completo
-    ultima_pronta: Option<u64>,
-    fim: bool,
-}
-
-impl Leitura {
-    fn acrescentar(&mut self, novos: &[u8]) -> Result<(), String> {
-        self.resto.extend_from_slice(novos);
-        if self.cabecalho.is_none() {
-            let Some(tamanho) = tamanho_do_cabecalho(&self.resto)? else { return Ok(()) };
-            self.cabecalho = Some(tamanho);
-            self.resto.drain(..tamanho);
-            self.analisado = tamanho as u64;
-        }
-        let mut pos = 0;
-        while let Some((tipo, quadro, tamanho)) = registro(&self.resto[pos..])? {
-            let off = self.analisado + pos as u64;
-            match tipo {
-                REC_KEYMARK => {
-                    self.marcas.insert(off, quadro);
-                    self.marca_do_quadro.insert(quadro, off);
-                }
-                REC_KEYDATA => {
-                    self.prontas.insert(off + tamanho as u64, quadro);
-                    if let Some(&marca) = self.marca_do_quadro.get(&quadro) {
-                        self.ultima_pronta = Some(marca);
-                    }
-                }
-                REC_END => self.fim = true,
-                _ => {}
-            }
-            pos += tamanho;
-        }
-        self.resto.drain(..pos);
-        self.analisado += pos as u64;
-        Ok(())
+/// ROM name of the stream, once the whole header is there.
+fn jogo_do_cabecalho(data: &[u8]) -> Option<String> {
+    let size = header_size(data).ok()??;
+    if data.len() < size {
+        return None;
     }
-}
-
-fn ler_trecho(arquivo: &mut std::fs::File, de: u64, ate: u64) -> std::io::Result<Vec<u8>> {
-    let mut bytes = vec![0u8; (ate - de) as usize];
-    arquivo.seek(SeekFrom::Start(de))?;
-    arquivo.read_exact(&mut bytes)?;
-    Ok(bytes)
+    let length = usize::from(data[FIXED_HEADER_BYTES]);
+    let name = data.get(FIXED_HEADER_BYTES + 1..FIXED_HEADER_BYTES + 1 + length)?;
+    let name = std::str::from_utf8(name).ok()?;
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).then(|| name.to_string())
 }
 
 // ---------------------------------------------------------------------------------------------
-// Quem joga: envio para o relay
+// Player: upload to the relay
 // ---------------------------------------------------------------------------------------------
 
-/// Pasta para o motor gravar a partida ranked que vai abrir.
+/// Folder for the engine to write the ranked match it is about to open.
 pub fn preparar_envio() -> Option<PathBuf> {
     pasta_nova("envio")
 }
 
 #[derive(Deserialize)]
-struct Comecou {
+struct Started {
+    uid: String,
+    session: String,
     key: String,
-    session: u64,
-    uid: String,
+    #[serde(default, rename = "heartbeatSeconds")]
+    heartbeat_seconds: u64,
 }
 
-struct Sessao {
-    chave: String,
-    sessao: u64,
-    uid: String,
-    /// offset no relay = offset no arquivo - desloc (recomeço a partir de um quadro-chave)
-    desloc: u64,
-    /// até onde (no arquivo) o relay já tem
-    enviado: u64,
+enum StartError {
+    /// broadcasting is off, the game is not allowed, or the sign-in is not valid: no broadcast this match
+    Refused(String),
+    Failed(String),
 }
 
-async fn comecar_no_relay(token: &Token, jogo_id: &str) -> Result<Comecou, String> {
-    let token = token().ok_or("sem login")?;
-    let resposta = http()
-        .post(format!("{}/v1/casts", relay()))
+async fn start_broadcast(http: &reqwest::Client, token: &Token, rom: &str) -> Result<Started, StartError> {
+    let token = token().ok_or_else(|| StartError::Refused("not signed in".into()))?;
+    let response = http
+        .post(format!("{}/v2/broadcasts", relay()))
         .bearer_auth(token)
-        .json(&serde_json::json!({ "game": jogo_id }))
+        .json(&serde_json::json!({ "game": rom }))
         .send()
         .await
-        .map_err(|e| e.to_string())?;
-    if !resposta.status().is_success() {
-        return Err(format!("relay respondeu {}", resposta.status()));
+        .map_err(|e| StartError::Failed(e.to_string()))?;
+    let status = response.status();
+    if status.is_success() {
+        return response.json::<Started>().await.map_err(|e| StartError::Failed(e.to_string()));
     }
-    resposta.json::<Comecou>().await.map_err(|e| e.to_string())
+    let code = response.json::<serde_json::Value>().await.ok().and_then(|v| v["error"].as_str().map(str::to_string)).unwrap_or_default();
+    if status.is_client_error() {
+        return Err(StartError::Refused(format!("{status} {code}")));
+    }
+    Err(StartError::Failed(format!("{status} {code}")))
 }
 
-enum ResultadoEnvio {
+enum Sent {
     Ok,
-    /// o relay tem até outro ponto (offset do relay)
-    Pular(u64),
-    /// sessão perdida (relay reiniciou, outra partida): começa de novo
-    Recomecar,
-    Falhou,
+    /// the relay ended the broadcast (kill switch, another match, too long)
+    Over(String),
+    Failed,
 }
 
-async fn enviar_trecho(s: &Sessao, l: &Leitura, arquivo: &mut std::fs::File, ate: u64) -> ResultadoEnvio {
-    let cabecalho = l.cabecalho.unwrap_or(0) as u64;
-    let inicio_relay = s.enviado - s.desloc;
-    let mut corpo = Vec::new();
-    let mut cabecalhos = reqwest::header::HeaderMap::new();
-    if inicio_relay == cabecalho {
-        // primeiro envio da sessão: o cabeçalho + desde o início (ou desde o quadro-chave do recomeço)
-        match ler_trecho(arquivo, 0, cabecalho) {
-            Ok(c) => corpo = c,
-            Err(_) => return ResultadoEnvio::Falhou,
-        }
-        cabecalhos.insert("x-cast-header", cabecalho.into());
-    }
-    match ler_trecho(arquivo, s.enviado, ate) {
-        Ok(dados) => corpo.extend_from_slice(&dados),
-        Err(_) => return ResultadoEnvio::Falhou,
-    }
-    let marcas: Vec<String> = l.marcas.range(s.enviado..ate).map(|(off, q)| format!("{}:{q}", off - s.desloc)).collect();
-    if !marcas.is_empty() {
-        if let Ok(v) = marcas.join(",").parse() {
-            cabecalhos.insert("x-cast-marks", v);
-        }
-    }
-    let prontas: Vec<String> = l.prontas.range(s.enviado + 1..=ate).map(|(_, q)| q.to_string()).collect();
-    if !prontas.is_empty() {
-        if let Ok(v) = prontas.join(",").parse() {
-            cabecalhos.insert("x-cast-ready", v);
-        }
-    }
-    let off = if inicio_relay == cabecalho { 0 } else { inicio_relay };
-    let resposta = http()
-        .put(format!("{}/v1/casts/{}/bytes", relay(), s.uid))
-        .query(&[("key", s.chave.as_str()), ("session", &s.sessao.to_string()), ("off", &off.to_string())])
-        .headers(cabecalhos)
-        .body(corpo)
+async fn put_segment(http: &reqwest::Client, s: &Started, n: u64, body: Vec<u8>) -> Sent {
+    let response = http
+        .put(format!("{}/v2/broadcasts/{}/segments/{n}", relay(), s.uid))
+        .query(&[("session", s.session.as_str()), ("key", s.key.as_str())])
+        .body(body)
         .send()
         .await;
-    let Ok(resposta) = resposta else { return ResultadoEnvio::Falhou };
-    match resposta.status().as_u16() {
-        200..=299 => ResultadoEnvio::Ok,
-        409 => match resposta.json::<serde_json::Value>().await.ok().and_then(|v| v["next"].as_u64()) {
-            Some(proximo) => ResultadoEnvio::Pular(proximo),
-            None => ResultadoEnvio::Recomecar,
-        },
-        404 | 410 => ResultadoEnvio::Recomecar,
-        _ => ResultadoEnvio::Falhou,
+    let Ok(response) = response else { return Sent::Failed };
+    match response.status().as_u16() {
+        200..=299 => Sent::Ok,
+        400 | 404 | 409 | 410 => {
+            let code = response.json::<serde_json::Value>().await.ok().and_then(|v| v["error"].as_str().map(str::to_string));
+            Sent::Over(code.unwrap_or_else(|| "rejected".into()))
+        }
+        _ => Sent::Failed,
     }
 }
 
-/// Manda para o relay a partida que o motor `id` grava em `pasta` (ranked do jogo `jogo_id`), até
-/// o motor fechar o jogo. Depois apaga a pasta.
+
+enum Beat {
+    /// `true` once a viewer asked to watch
+    Ok(bool),
+    Over(String),
+    Failed,
+}
+
+/// The relay's POSTs that carry nothing (heartbeat, watch, end) send `{}`: Google's front end refuses
+/// a POST without a length (HTTP 411).
+async fn heartbeat(http: &reqwest::Client, s: &Started) -> Beat {
+    let response = http
+        .post(format!("{}/v2/broadcasts/{}/heartbeat", relay(), s.uid))
+        .query(&[("session", s.session.as_str()), ("key", s.key.as_str())])
+        .header(reqwest::header::CONTENT_TYPE, "application/json").body("{}")
+        .send()
+        .await;
+    let Ok(response) = response else { return Beat::Failed };
+    match response.status().as_u16() {
+        200..=299 => match response.json::<serde_json::Value>().await {
+            Ok(v) => Beat::Ok(v["watched"].as_bool().unwrap_or(false)),
+            Err(_) => Beat::Failed,
+        },
+        400 | 404 | 410 => {
+            let code = response.json::<serde_json::Value>().await.ok().and_then(|v| v["error"].as_str().map(str::to_string));
+            Beat::Over(code.unwrap_or_else(|| "rejected".into()))
+        }
+        _ => Beat::Failed,
+    }
+}
+
+/// The upload thread yields to everything else on the player's PC.
+fn lower_thread_priority() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+    }
+}
+
+/// Uploads the match that engine `id` writes in `pasta` until the engine closes the game, from a
+/// thread of its own at the lowest priority. Then deletes the folder.
 pub fn iniciar_envio(app: AppHandle, pasta: PathBuf, jogo_id: String, id: u32) {
     let token: Token = Arc::new(move || app.state::<crate::session::SessionState>().snapshot().token);
-    tauri::async_runtime::spawn(async move {
-        enviar(&token, &pasta, &jogo_id, id).await;
+    let spawned = std::thread::Builder::new().name("broadcast-upload".into()).spawn(move || {
+        lower_thread_priority();
+        match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            Ok(runtime) => runtime.block_on(enviar(&token, &pasta, &jogo_id, id)),
+            Err(e) => log::warn!("broadcast: no runtime for the upload ({e})"),
+        }
         let _ = std::fs::remove_dir_all(&pasta);
     });
+    if let Err(e) = spawned {
+        log::warn!("broadcast: no upload thread ({e})");
+    }
+}
+
+fn heartbeat_period(s: &Started) -> Duration {
+    if (1..=60).contains(&s.heartbeat_seconds) { Duration::from_secs(s.heartbeat_seconds) } else { HEARTBEAT_PERIOD }
+}
+
+fn backoff(failures: u32) -> Duration {
+    Duration::from_secs((1u64 << failures.min(5)).min(30))
 }
 
 async fn enviar(token: &Token, pasta: &Path, jogo_id: &str, id: u32) {
-    let caminho = pasta.join(ARQUIVO);
-    let inicio = Instant::now();
-    let mut arquivo = loop {
-        match std::fs::File::open(&caminho) {
-            Ok(arquivo) => break arquivo,
-            Err(_) if inicio.elapsed() < Duration::from_secs(60) => tokio::time::sleep(Duration::from_millis(500)).await,
+    let path = pasta.join(ARQUIVO);
+    let engine_alive = || super::detector::processo_vivo(super::sessao_motor::pid_real(id).unwrap_or(id));
+    let http = new_http_client();
+    let opened = Instant::now();
+    let mut file = loop {
+        match std::fs::File::open(&path) {
+            Ok(file) => break file,
+            Err(_) if opened.elapsed() < Duration::from_secs(60) && engine_alive() => tokio::time::sleep(Duration::from_millis(500)).await,
             Err(_) => {
-                log::warn!("transmissão: o motor não criou {}", caminho.display());
+                log::info!("broadcast: the engine is not broadcasting {jogo_id} (no {})", path.display());
                 return;
             }
         }
     };
-    let mut leitura = Leitura::default();
-    let mut lido: u64 = 0;
-    let mut ultimo_crescimento = Instant::now();
-    let mut sessao: Option<Sessao> = None;
-    let mut proxima_tentativa = Instant::now();
-    let mut tentativas = 0u32;
+    let mut read: u64 = 0;
+    let mut waiting: Vec<u8> = Vec::new();
+    let mut last_growth = Instant::now();
+    let mut session: Option<Started> = None;
+    let mut next: u64 = 0;
+    // segment `next`, cut once and resent byte for byte: the relay may already hold it
+    let mut pending: Option<Vec<u8>> = None;
+    let mut out = false;
+    let mut retry_at = Instant::now();
+    let mut failures = 0u32;
+    // nothing goes up until a viewer asks: the match waits in `waiting` (about 100 bytes a second)
+    let mut watched = false;
+    let mut beat_at = Instant::now();
     loop {
-        // o que o motor gravou desde a última volta
-        let mut novos = Vec::new();
-        if arquivo.seek(SeekFrom::Start(lido)).is_ok() && arquivo.read_to_end(&mut novos).is_ok() && !novos.is_empty() {
-            lido += novos.len() as u64;
-            ultimo_crescimento = Instant::now();
-            if let Err(e) = leitura.acrescentar(&novos) {
-                log::warn!("transmissão: {e}");
-                return;
+        let mut fresh = Vec::new();
+        if file.seek(SeekFrom::Start(read)).is_ok() && file.read_to_end(&mut fresh).is_ok() && !fresh.is_empty() {
+            read += fresh.len() as u64;
+            last_growth = Instant::now();
+            if !out {
+                waiting.extend_from_slice(&fresh);
             }
         }
-        let completo = leitura.analisado;
-        let parado = ultimo_crescimento.elapsed() > PARADO && !super::detector::processo_vivo(super::sessao_motor::pid_real(id).unwrap_or(id));
+        let stalled = last_growth.elapsed() > STALLED && !engine_alive();
 
-        // começa (ou recomeça) a sessão no relay; sem relay, a partida segue sem transmissão
-        if sessao.is_none() && leitura.cabecalho.is_some() && Instant::now() >= proxima_tentativa {
-            let cabecalho = leitura.cabecalho.unwrap_or(0) as u64;
-            // recomeço: só desde o último quadro-chave completo (quem assiste começa por ele)
-            let desde = if completo > cabecalho && tentativas > 0 { leitura.ultima_pronta } else { Some(cabecalho) };
-            if let Some(desde) = desde {
-                match comecar_no_relay(token, jogo_id).await {
-                    Ok(c) => {
-                        log::info!("transmissão: {jogo_id} no relay (sessão {})", c.session);
-                        sessao = Some(Sessao { chave: c.key, sessao: c.session, uid: c.uid, desloc: desde - cabecalho, enviado: desde });
-                    }
-                    Err(e) => {
-                        tentativas += 1;
-                        log::warn!("transmissão: o relay não aceitou ({e}); tentando de novo");
-                        proxima_tentativa = Instant::now() + Duration::from_secs((2u64 << tentativas.min(5)).min(30));
-                    }
+        if !out && session.is_none() && Instant::now() >= retry_at {
+            match header_size(&waiting) {
+                Err(e) => {
+                    log::warn!("broadcast: {e}");
+                    out = true;
                 }
-            }
-        }
-
-        if let Some(s) = sessao.as_mut() {
-            if s.enviado < completo {
-                match enviar_trecho(s, &leitura, &mut arquivo, completo).await {
-                    ResultadoEnvio::Ok => s.enviado = completo,
-                    ResultadoEnvio::Pular(proximo) => {
-                        let no_arquivo = proximo + s.desloc;
-                        if no_arquivo >= s.desloc + leitura.cabecalho.unwrap_or(0) as u64 && no_arquivo <= completo {
-                            s.enviado = no_arquivo;
-                        } else {
-                            sessao = None;
-                            tentativas += 1;
+                // until the relay takes the first segment, `waiting` still starts with the header
+                Ok(Some(size)) if waiting.len() >= size => {
+                    let rom = jogo_do_cabecalho(&waiting).unwrap_or_default();
+                    match start_broadcast(&http, token, &rom).await {
+                        Ok(started) => {
+                            log::info!("broadcast: {rom} live (session {})", started.session);
+                            beat_at = Instant::now() + heartbeat_period(&started);
+                            session = Some(started);
+                            failures = 0;
+                        }
+                        Err(StartError::Refused(reason)) => {
+                            log::info!("broadcast: not broadcasting {rom} ({reason})");
+                            out = true;
+                        }
+                        Err(StartError::Failed(e)) => {
+                            failures += 1;
+                            log::info!("broadcast: relay unavailable ({e})");
+                            if failures > 6 {
+                                out = true;
+                            }
+                            retry_at = Instant::now() + backoff(failures);
                         }
                     }
-                    ResultadoEnvio::Recomecar => {
-                        log::info!("transmissão: sessão perdida no relay; recomeçando");
-                        sessao = None;
-                        tentativas += 1;
-                    }
-                    ResultadoEnvio::Falhou => tokio::time::sleep(Duration::from_secs(1)).await,
                 }
+                _ => {}
             }
         }
 
-        let tudo_enviado = sessao.as_ref().is_some_and(|s| s.enviado >= completo);
-        if (leitura.fim && tudo_enviado) || parado {
-            if let Some(s) = &sessao {
-                let _ = http()
-                    .post(format!("{}/v1/casts/{}/end", relay(), s.uid))
-                    .query(&[("key", s.chave.as_str()), ("session", &s.sessao.to_string())])
+        if let Some(s) = session.as_ref().filter(|_| !out && !watched && Instant::now() >= beat_at.max(retry_at)) {
+            match heartbeat(&http, s).await {
+                Beat::Ok(true) => {
+                    log::info!("broadcast: someone is watching, uploading the match");
+                    watched = true;
+                    failures = 0;
+                }
+                Beat::Ok(false) => failures = 0,
+                Beat::Over(reason) => {
+                    log::info!("broadcast: the relay ended the broadcast ({reason})");
+                    out = true;
+                }
+                Beat::Failed => {
+                    failures += 1;
+                    retry_at = Instant::now() + backoff(failures);
+                }
+            }
+            beat_at = Instant::now() + heartbeat_period(s);
+        }
+
+        // a few segments per round catch up after a network hiccup (and carry the match so far)
+        for _ in 0..8 {
+            let Some(s) = session.as_ref() else { break };
+            if out || !watched || Instant::now() < retry_at {
+                break;
+            }
+            if pending.is_none() && !waiting.is_empty() {
+                let take = waiting.len().min(MAX_SEGMENT_BYTES);
+                pending = Some(waiting.drain(..take).collect());
+            }
+            let Some(body) = pending.clone() else { break };
+            match put_segment(&http, s, next, body).await {
+                Sent::Ok => {
+                    next += 1;
+                    pending = None;
+                    failures = 0;
+                }
+                Sent::Over(reason) => {
+                    log::info!("broadcast: the relay ended the broadcast ({reason})");
+                    out = true;
+                }
+                Sent::Failed => {
+                    failures += 1;
+                    retry_at = Instant::now() + backoff(failures);
+                }
+            }
+        }
+        if out {
+            waiting.clear();
+            pending = None;
+        }
+
+        let flushed = !watched || (pending.is_none() && waiting.is_empty());
+        if stalled && (flushed || out || session.is_none() || failures > 3) {
+            if let Some(s) = session.as_ref().filter(|_| !out) {
+                let _ = http
+                    .post(format!("{}/v2/broadcasts/{}/end", relay(), s.uid))
+                    .query(&[("session", s.session.as_str()), ("key", s.key.as_str())])
+                    .header(reqwest::header::CONTENT_TYPE, "application/json").body("{}")
                     .send()
                     .await;
             }
-            log::info!("transmissão: {jogo_id} terminou");
+            log::info!("broadcast: {jogo_id} finished ({next} segments)");
             return;
         }
-        tokio::time::sleep(INTERVALO_DE_ENVIO).await;
+        tokio::time::sleep(SEGMENT_PERIOD).await;
     }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Quem assiste
+// Viewer
 // ---------------------------------------------------------------------------------------------
 
 struct Assistindo {
@@ -398,7 +428,7 @@ fn assistindo() -> &'static Mutex<Option<Assistindo>> {
     ATUAL.get_or_init(|| Mutex::new(None))
 }
 
-/// Fecha a partida assistida (motor e download).
+/// Closes the watched match (engine and download).
 fn parar_atual() {
     if let Some(atual) = crate::util::travar(assistindo()).take() {
         atual.parar.store(true, Ordering::Relaxed);
@@ -412,10 +442,10 @@ struct EventoTransmissao {
     evento: serde_json::Value,
 }
 
-/// Linha `SHMUPX_CAST {...}` da saída do motor `pid`, repassada à interface como
-/// `transmissao://evento` (só a do motor de quem assiste interessa à interface).
+/// `SHMUPX_BROADCAST {...}` line of engine `pid`'s output, forwarded to the interface as
+/// `transmissao://evento` (only the viewer's engine matters to the interface).
 pub fn repassar_evento(pid: u32, linha: &str) {
-    let Some(json) = linha.strip_prefix("SHMUPX_CAST ") else { return };
+    let Some(json) = linha.strip_prefix("SHMUPX_BROADCAST ") else { return };
     let Ok(evento) = serde_json::from_str::<serde_json::Value>(json.trim()) else { return };
     if let Some(app) = APP.get() {
         let _ = app.emit("transmissao://evento", EventoTransmissao { pid, evento });
@@ -429,87 +459,225 @@ pub fn registrar_app(app: &AppHandle) {
     limpar_antigas();
 }
 
-struct Entrada {
-    corpo: Vec<u8>,
-    sessao: u64,
-    proximo: u64,
+#[derive(Deserialize)]
+struct Room {
+    #[serde(default)]
+    broadcasts: Vec<RoomEntry>,
 }
 
-/// Entra na transmissão: o cabeçalho e tudo desde o último quadro-chave completo.
-async fn entrar(uid: &str) -> Result<Entrada, String> {
-    let resposta = http()
-        .get(format!("{}/v1/casts/{uid}/watch", relay()))
+#[derive(Deserialize, Clone)]
+struct RoomEntry {
+    uid: String,
+    session: String,
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    segments: u64,
+    ended: bool,
+    /// When the relay last wrote it (ms since the epoch, relay clock): every upload rewrites it.
+    #[serde(default, rename = "updatedAt")]
+    updated_at: u64,
+    /// Set by `manifest`: no upload for `STALE` by storage's clock, so the player is gone (the relay's
+    /// sweep may not have ended it yet while its instance is idle).
+    #[serde(skip)]
+    stale: bool,
+}
+
+/// A broadcast with no upload for this long is over for viewers (the relay ends it after 30 s too).
+const STALE: Duration = Duration::from_secs(30);
+
+/// `Date` header (IMF-fixdate, "Wed, 03 Dec 2026 14:37:42 GMT") to ms since the epoch: storage's
+/// clock, so a viewer's wrong PC clock cannot make a live broadcast look stale.
+fn http_date_ms(value: &str) -> Option<u64> {
+    let parts: Vec<&str> = value.split_whitespace().collect();
+    let [_, day, month, year, time, "GMT"] = parts.as_slice() else { return None };
+    let day: i64 = day.parse().ok()?;
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|m| m == month)? as i64 + 1;
+    let year: i64 = year.parse().ok()?;
+    let hms: Vec<i64> = time.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    let [h, m, s] = hms.as_slice() else { return None };
+    // days from the civil date (Howard Hinnant's algorithm)
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(((days * 86_400) + h * 3600 + m * 60 + s) * 1000).ok()
+}
+
+fn valid_rom(rom: &str) -> bool {
+    !rom.is_empty() && rom.len() <= 32 && rom.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Live broadcasts of the room's ROMs. `Err` when storage could not be reached at all.
+async fn room_entries(roms: &[String]) -> Result<Vec<RoomEntry>, ()> {
+    let mut entries = Vec::new();
+    let mut reached = false;
+    for rom in roms.iter().map(|r| r.trim().to_ascii_lowercase()).filter(|r| valid_rom(r)) {
+        let Ok(response) = http().get(format!("{}/v1/rooms/{rom}.json", objects())).timeout(Duration::from_secs(10)).send().await else { continue };
+        reached = true;
+        if response.status().is_success() {
+            if let Ok(room) = response.json::<Room>().await {
+                entries.extend(room.broadcasts);
+            }
+        }
+    }
+    if reached || roms.is_empty() { Ok(entries) } else { Err(()) }
+}
+
+async fn manifest(base: &str) -> Result<Option<Manifest>, String> {
+    let response = http().get(format!("{base}manifest.json")).send().await.map_err(|e| e.to_string())?;
+    let now = response.headers().get(reqwest::header::DATE).and_then(|d| d.to_str().ok()).and_then(http_date_ms);
+    match response.status().as_u16() {
+        200 => {
+            let mut m = response.json::<Manifest>().await.map_err(|e| e.to_string())?;
+            m.stale = !m.ended && m.updated_at > 0 && now.is_some_and(|now| now.saturating_sub(m.updated_at) > STALE.as_millis() as u64);
+            Ok(Some(m))
+        }
+        403 | 404 => Ok(None),
+        other => Err(format!("manifest HTTP {other}")),
+    }
+}
+
+/// Segments `from..to`, in order (fetched a few at a time).
+async fn segments(base: &str, from: u64, to: u64) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut n = from;
+    while n < to {
+        let batch_end = (n + PARALLEL_DOWNLOADS as u64).min(to);
+        let mut tasks = tokio::task::JoinSet::new();
+        for k in n..batch_end {
+            let url = format!("{base}{k}.seg");
+            tasks.spawn(async move {
+                let response = http().get(url).send().await.map_err(|e| e.to_string())?;
+                if !response.status().is_success() {
+                    return Err(format!("segment {k} HTTP {}", response.status()));
+                }
+                response.bytes().await.map(|b| (k, b.to_vec())).map_err(|e| e.to_string())
+            });
+        }
+        let mut batch: Vec<(u64, Vec<u8>)> = Vec::new();
+        while let Some(result) = tasks.join_next().await {
+            batch.push(result.map_err(|e| e.to_string())??);
+        }
+        batch.sort_by_key(|(k, _)| *k);
+        for (_, bytes) in batch {
+            out.extend_from_slice(&bytes);
+        }
+        n = batch_end;
+    }
+    Ok(out)
+}
+
+async fn ask_to_watch(token: Option<String>, uid: &str, session: &str) -> Result<(), String> {
+    let Some(token) = token else {
+        log::warn!("watch: not signed in");
+        return Err("ASSISTIR_SEM_CONEXAO".into());
+    };
+    let response = http()
+        .post(format!("{}/v2/broadcasts/{uid}/watch", relay()))
+        .query(&[("session", session)])
+        .bearer_auth(token)
+        .header(reqwest::header::CONTENT_TYPE, "application/json").body("{}")
         .send()
         .await
         .map_err(|e| {
-            log::warn!("assistir: relay indisponível: {e}");
+            log::warn!("watch: relay unavailable ({e})");
             "ASSISTIR_SEM_CONEXAO".to_string()
         })?;
-    match resposta.status().as_u16() {
-        200 => {}
-        404 => return Err("ASSISTIR_NAO_TRANSMITE".into()),
-        204 => return Err("ASSISTIR_COMECANDO".into()),
-        outro => {
-            log::warn!("assistir: relay respondeu {outro}");
-            return Err("ASSISTIR_SEM_CONEXAO".into());
+    match response.status().as_u16() {
+        200..=299 => Ok(()),
+        404 | 410 => Err("ASSISTIR_NAO_TRANSMITE".into()),
+        status => {
+            log::warn!("watch: relay answered HTTP {status}");
+            Err("ASSISTIR_SEM_CONEXAO".into())
         }
     }
-    let numero = |nome: &str| resposta.headers().get(nome).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-    let (Some(sessao), Some(proximo)) = (numero("x-cast-session"), numero("x-cast-next")) else {
-        return Err("ASSISTIR_SEM_CONEXAO".into());
-    };
-    let corpo = resposta.bytes().await.map_err(|_| "ASSISTIR_SEM_CONEXAO".to_string())?.to_vec();
-    Ok(Entrada { corpo, sessao, proximo })
 }
 
-/// Baixa o resto da transmissão (long-poll) para o arquivo que o motor lê, até o fim ou até parar.
-async fn baixar(uid: String, mut arquivo: std::fs::File, sessao: u64, mut proximo: u64, parar: Arc<AtomicBool>, pid: u32) {
-    let mut falhas = 0u32;
+/// The match of `uid` so far, from storage: its folder, manifest and every segment. When nobody watched
+/// it yet, asks the relay (the player's Client starts uploading at its next heartbeat) and waits.
+async fn open_broadcast(token: Option<String>, uid: &str, session: &str) -> Result<(String, Manifest, Vec<u8>), String> {
+    let base = format!("{}/v1/b/{uid}/{session}/", objects());
+    let offline = |e: String| {
+        log::warn!("watch: {e}");
+        "ASSISTIR_SEM_CONEXAO".to_string()
+    };
+    let mut asked = false;
+    let deadline = Instant::now() + WATCH_WAIT;
+    let m = loop {
+        match manifest(&base).await.map_err(offline)? {
+            Some(m) if m.ended || m.stale => return Err("ASSISTIR_NAO_TRANSMITE".into()),
+            Some(m) if m.segments > 0 => break m,
+            _ if !asked => {
+                ask_to_watch(token.clone(), uid, session).await?;
+                asked = true;
+            }
+            _ if Instant::now() >= deadline => {
+                log::info!("watch: {uid}'s match did not reach storage in {} s", WATCH_WAIT.as_secs());
+                return Err("ASSISTIR_COMECANDO".into());
+            }
+            _ => tokio::time::sleep(Duration::from_secs(1)).await,
+        }
+    };
+    let start = segments(&base, 0, m.segments).await.map_err(offline)?;
+    Ok((base, m, start))
+}
+
+/// Appends new segments to the file the engine reads, until the match ends or watching stops.
+async fn baixar(base: String, mut arquivo: std::fs::File, mut have: u64, parar: Arc<AtomicBool>, pid: u32) {
+    let mut failures = 0u32;
     while !parar.load(Ordering::Relaxed) && super::detector::processo_vivo(pid) {
-        let resposta = http()
-            .get(format!("{}/v1/casts/{uid}/watch", relay()))
-            .query(&[("session", sessao.to_string()), ("from", proximo.to_string())])
-            .send()
-            .await;
-        let resposta = match resposta {
-            Ok(r) => r,
+        tokio::time::sleep(SEGMENT_PERIOD).await;
+        let m = match manifest(&base).await {
+            Ok(Some(m)) => m,
+            Ok(None) => return,
             Err(e) => {
-                falhas += 1;
-                log::info!("assistir: {e}");
-                tokio::time::sleep(Duration::from_millis(500 * u64::from(falhas.min(6)))).await;
+                failures += 1;
+                log::info!("watch: {e}");
+                tokio::time::sleep(backoff(failures.min(3))).await;
                 continue;
             }
         };
-        match resposta.status().as_u16() {
-            200 => {}
-            204 => continue,
-            status => {
-                // 410: quem joga começou outra partida (ou ficamos para trás demais); 404: acabou
-                log::info!("assistir: a transmissão de {uid} acabou ({status})");
-                return;
+        if m.segments > have {
+            match segments(&base, have, m.segments).await {
+                Ok(bytes) => {
+                    if arquivo.write_all(&bytes).is_err() || arquivo.flush().is_err() {
+                        log::warn!("watch: could not write the broadcast file");
+                        return;
+                    }
+                    have = m.segments;
+                    failures = 0;
+                }
+                Err(e) => {
+                    failures += 1;
+                    log::info!("watch: {e}");
+                    continue;
+                }
             }
         }
-        falhas = 0;
-        let numero = |nome: &str| resposta.headers().get(nome).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-        let novo_proximo = numero("x-cast-next");
-        let acabou = resposta.headers().get("x-cast-ended").is_some_and(|v| v == "1");
-        let Ok(bytes) = resposta.bytes().await else { continue };
-        if !bytes.is_empty() && (arquivo.write_all(&bytes).is_err() || arquivo.flush().is_err()) {
-            log::warn!("assistir: não foi possível gravar a transmissão");
+        if m.ended && have >= m.segments {
             return;
         }
-        proximo = novo_proximo.unwrap_or(proximo + bytes.len() as u64);
-        if acabou && bytes.is_empty() {
+        if m.stale && have >= m.segments {
+            // the player is gone without an end record: the engine would wait forever, so the room
+            // notice says the match is over (the window stays on the last frame)
+            log::info!("watch: no upload for {} s, the broadcast is over", STALE.as_secs());
+            if let Some(app) = APP.get() {
+                let _ = app.emit("transmissao://evento", EventoTransmissao { pid, evento: serde_json::json!({ "event": "ended", "reason": "stale" }) });
+            }
             return;
         }
     }
 }
 
-/// Dois cliques num jogador da sala jogando ranked: abre o ShmupX Emulator em modo telespectador,
-/// em janela, com a partida dele, e devolve o processo do motor (os eventos `transmissao://evento`
-/// dele são os desta partida). Erros para a interface: `ASSISTIR_NAO_TRANSMITE` (não está
-/// jogando no ShmupX Emulator ou acabou), `ASSISTIR_COMECANDO` (a partida ainda não tem quadro-chave),
-/// `ASSISTIR_SEM_CONEXAO`, `ASSISTIR_SEM_ROM:<rom>`, ou a mensagem do emulador.
+/// Double click on a player of the room in a ranked match: opens the ShmupX Emulator as a viewer, in
+/// a window, with that match, and returns the engine's process (its `transmissao://evento` events
+/// belong to this match). Errors for the interface: `ASSISTIR_NAO_TRANSMITE` (not broadcasting or
+/// over), `ASSISTIR_COMECANDO` (the match has not reached storage yet), `ASSISTIR_SEM_CONEXAO`,
+/// `ASSISTIR_SEM_ROM:<rom>`, or the emulator's message.
 #[tauri::command]
 pub async fn transmissao_assistir(
     app: AppHandle,
@@ -521,20 +689,26 @@ pub async fn transmissao_assistir(
         return Err("ASSISTIR_NAO_TRANSMITE".into());
     }
     parar_atual();
-    let entrada = entrar(&uid).await?;
-    let rom = jogo_do_cabecalho(&entrada.corpo).ok_or("ASSISTIR_SEM_CONEXAO")?;
-    // o jogo transmitido tem que ser um dos ROMs desta sala
+    let entries = room_entries(&roms).await.map_err(|_| "ASSISTIR_SEM_CONEXAO".to_string())?;
+    let Some(entry) = entries.into_iter().find(|e| e.uid == uid) else { return Err("ASSISTIR_NAO_TRANSMITE".into()) };
+    if !entry.session.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err("ASSISTIR_NAO_TRANSMITE".into());
+    }
+    let token = app.state::<crate::session::SessionState>().snapshot().token;
+    let (base, m, start) = open_broadcast(token, &uid, &entry.session).await?;
+    let rom = jogo_do_cabecalho(&start).ok_or("ASSISTIR_COMECANDO")?;
+    // the broadcast game must be one of this room's ROMs
     if !roms.iter().any(|r| r.trim().eq_ignore_ascii_case(&rom)) {
-        log::warn!("assistir: {uid} transmite {rom}, fora dos ROMs da sala {roms:?}");
+        log::warn!("watch: {uid} broadcasts {rom}, not one of the room's ROMs {roms:?}");
         return Err("ASSISTIR_NAO_TRANSMITE".into());
     }
     let destino = pasta_nova("assistir").ok_or("não foi possível preparar a pasta da transmissão")?;
     let mut arquivo = std::fs::File::create(destino.join(ARQUIVO)).map_err(|e| format!("não foi possível preparar a transmissão: {e}"))?;
-    arquivo.write_all(&entrada.corpo).map_err(|e| format!("não foi possível preparar a transmissão: {e}"))?;
+    arquivo.write_all(&start).map_err(|e| format!("não foi possível preparar a transmissão: {e}"))?;
     let _ = arquivo.flush();
 
     let video = super::emulador::VideoDoMotor {
-        // na TV do MiSTer fica a partida de quem joga no PC dele, não a assistida: aqui, só no monitor
+        // the MiSTer TV keeps showing the player's own games, not a watched one: here, the monitor only
         resolution: match motor_video.as_ref().map(|v| v.resolution.as_str()) {
             Some("mister") | None => "native".into(),
             Some(outra) => outra.into(),
@@ -551,7 +725,7 @@ pub async fn transmissao_assistir(
         Ok(aberto) => aberto,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&destino);
-            log::warn!("assistir: {e}");
+            log::warn!("watch: {e}");
             if e.contains("não está nas pastas de ROMs") {
                 return Err(format!("ASSISTIR_SEM_ROM:{rom}"));
             }
@@ -561,10 +735,10 @@ pub async fn transmissao_assistir(
     let pid = aberto.id;
     let parar = Arc::new(AtomicBool::new(false));
     *crate::util::travar(assistindo()) = Some(Assistindo { pid, parar: parar.clone() });
-    log::info!("assistir: {uid} ({rom}) no motor {pid}");
+    log::info!("watch: {uid} ({rom}) in engine {pid}");
     tauri::async_runtime::spawn(async move {
-        baixar(uid, arquivo, entrada.sessao, entrada.proximo, parar, pid).await;
-        // o motor fica no último quadro até o jogador fechar a janela; a pasta sai junto
+        baixar(base, arquivo, m.segments, parar, pid).await;
+        // the engine stays on the last frame until the viewer closes the window; the folder goes with it
         while super::detector::processo_vivo(pid) {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
@@ -577,159 +751,153 @@ pub async fn transmissao_assistir(
     Ok(pid)
 }
 
-/// Fecha a partida assistida.
+/// Closes the watched match.
 #[tauri::command]
 pub fn transmissao_parar_assistir() {
     parar_atual();
 }
 
-#[derive(Deserialize)]
-struct Ativas {
-    casts: Vec<Ativa>,
-}
-
-#[derive(Deserialize)]
-struct Ativa {
-    uid: String,
-}
-
-/// Quem está transmitindo a ranked deste jogo agora (para a sala mostrar quem dá para assistir).
+/// Who is broadcasting a ranked match of the room's ROMs now (so the room shows who can be watched).
+/// Empty while broadcasting is off: the relay ends every broadcast and the snapshots empty out.
 #[tauri::command]
-pub async fn transmissao_ativas(jogo_id: String) -> Vec<String> {
-    let resposta = http()
-        .get(format!("{}/v1/casts", relay()))
-        .query(&[("game", jogo_id.as_str())])
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
-    match resposta {
-        Ok(r) if r.status().is_success() => r.json::<Ativas>().await.map(|a| a.casts.into_iter().map(|c| c.uid).collect()).unwrap_or_default(),
-        _ => Vec::new(),
-    }
+pub async fn transmissao_ativas(roms: Vec<String>) -> Vec<String> {
+    // a player who is gone leaves the snapshot within a minute (the relay's sweep); watching them before
+    // that is refused by the relay
+    let mut uids: Vec<String> = room_entries(&roms).await.unwrap_or_default().into_iter().map(|e| e.uid).collect();
+    uids.sort();
+    uids.dedup();
+    uids
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn cabecalho(jogo: &str) -> Vec<u8> {
+    fn header(rom: &str) -> Vec<u8> {
         let mut h = Vec::new();
-        h.extend_from_slice(&0x5343_5853u32.to_le_bytes());
-        h.extend_from_slice(&1u32.to_le_bytes());
-        h.extend_from_slice(&[0; 12]);
-        h.extend_from_slice(&[0; 4]);
-        h.push(jogo.len() as u8);
-        h.extend_from_slice(jogo.as_bytes());
+        h.extend_from_slice(MAGIC);
+        h.extend_from_slice(&1u16.to_le_bytes());
+        let size = FIXED_HEADER_BYTES + 1 + rom.len() + 1;
+        h.extend_from_slice(&(size as u16).to_le_bytes());
+        h.resize(FIXED_HEADER_BYTES, 0);
+        h.push(rom.len() as u8);
+        h.extend_from_slice(rom.as_bytes());
+        h.push(0); // no real-time clocks
         h
     }
 
-    fn rec(tipo: u8, quadro: u32, extra: &[u8]) -> Vec<u8> {
-        let mut r = vec![tipo];
-        r.extend_from_slice(&quadro.to_le_bytes());
-        r.extend_from_slice(extra);
-        r
+    #[test]
+    fn reads_the_rom_once_the_header_is_complete() {
+        let h = header("ddonpach");
+        assert_eq!(header_size(&h[..7]), Ok(None));
+        assert_eq!(header_size(&h), Ok(Some(h.len())));
+        assert_eq!(jogo_do_cabecalho(&h[..h.len() - 1]), None);
+        assert_eq!(jogo_do_cabecalho(&h).as_deref(), Some("ddonpach"));
+        let mut stream = h.clone();
+        stream.extend_from_slice(&[1, 0, 0, 0, 0, 1, 0]);
+        assert_eq!(jogo_do_cabecalho(&stream).as_deref(), Some("ddonpach"));
     }
 
     #[test]
-    fn le_cabecalho_marcas_e_quadros_chave_em_pedacos() {
-        let mut arquivo = cabecalho("ddonpach");
-        assert_eq!(jogo_do_cabecalho(&arquivo).as_deref(), Some("ddonpach"));
-        let h = arquivo.len() as u64;
-        arquivo.extend(rec(REC_INPUT, 1, &[1, 0, 1, 0, 0, 0, 2, 0, 0, 0]));
-        let marca = arquivo.len() as u64;
-        arquivo.extend(rec(REC_KEYMARK, 1, &[]));
-        arquivo.extend(rec(REC_INPUT, 2, &[0]));
-        let mut kd = Vec::new();
-        kd.extend_from_slice(&7u32.to_le_bytes());
-        kd.extend_from_slice(&100u32.to_le_bytes());
-        kd.extend_from_slice(&3u32.to_le_bytes());
-        kd.extend_from_slice(&[9, 9, 9]);
-        arquivo.extend(rec(REC_KEYDATA, 1, &kd));
-        let fim_kd = arquivo.len() as u64;
-        arquivo.extend(rec(REC_END, 2, &[]));
-
-        let mut l = Leitura::default();
-        // chega em pedaços de 3 bytes: nada é lido pela metade
-        for pedaco in arquivo.chunks(3) {
-            l.acrescentar(pedaco).unwrap();
-        }
-        assert_eq!(l.cabecalho, Some(h as usize));
-        assert_eq!(l.analisado, arquivo.len() as u64);
-        assert_eq!(l.marcas.get(&marca), Some(&1));
-        assert_eq!(l.prontas.get(&fim_kd), Some(&1));
-        assert_eq!(l.ultima_pronta, Some(marca));
-        assert!(l.fim);
+    fn reads_storage_dates() {
+        assert_eq!(http_date_ms("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        assert_eq!(http_date_ms("Thu, 03 Dec 2026 14:37:42 GMT"), Some(1_796_308_662_000));
+        assert_eq!(http_date_ms("Tue, 29 Feb 2028 23:59:59 GMT"), Some(1_835_481_599_000));
+        assert_eq!(http_date_ms("Thursday, 03-Dec-26 14:37:42 GMT"), None);
+        assert_eq!(http_date_ms(""), None);
     }
 
-    /// Ponta a ponta com o relay local e o motor deste PC: a ranked de quem joga (entradas geradas) vai
-    /// ao relay pelo `enviar`; quem assiste entra no meio pelo `entrar`, recebe pelo `baixar` e refaz a
-    /// partida sem divergir. Relay: `shmupx-cast` com `SHMUPX_CAST_SEM_LOGIN=1`;
-    /// `SHMUPX_CAST_URL=http://127.0.0.1:8090 SHMUPX_TESTE_MOTOR=<pasta do motor>
-    /// SHMUPX_TESTE_ROMS=<pasta de ROMs> [SHMUPX_TESTE_JOGO=ddonpach]`.
+    /// The production relay behind Google's front end takes the body-less POSTs (a POST without a length
+    /// gets HTTP 411 there, never locally): an unknown session must come back as over, not as a failure.
     #[test]
-    #[ignore = "abre o ShmupX Emulator deste PC e usa o relay local"]
-    fn transmissao_ponta_a_ponta() {
+    #[ignore = "calls the production relay"]
+    fn relay_takes_heartbeats_through_google_front_end() {
+        let s = Started { uid: "nobody".into(), session: "none".into(), key: "none".into(), heartbeat_seconds: 5 };
+        let beat = tokio::runtime::Runtime::new().unwrap().block_on(heartbeat(&new_http_client(), &s));
+        assert!(matches!(beat, Beat::Over(ref reason) if reason == "session_closed"), "the relay answered the heartbeat");
+    }
+
+    #[test]
+    fn rejects_other_files() {
+        let mut h = header("ket");
+        h[0] = b'X';
+        assert!(header_size(&h).is_err());
+        let mut old = header("ket");
+        old[6] = 10;
+        old[7] = 0;
+        assert!(header_size(&old).is_err());
+        assert!(!valid_rom("../x") && valid_rom("ddp3"));
+    }
+
+    /// End to end with the local relay (`shmupx-cast` in local mode, which also serves the objects) and
+    /// this PC's engine: the player's ranked goes to the relay through `enviar`; the viewer joins late,
+    /// downloads through `segments`/`baixar` and replays the match to the end without a desync.
+    /// `SHMUPX_CAST_URL=http://127.0.0.1:8090 SHMUPX_BROADCAST_OBJECTS=http://127.0.0.1:8090/objects
+    /// SHMUPX_TEST_ENGINE=<engine folder> SHMUPX_TEST_ROMS=<ROM folder> [SHMUPX_TEST_GAME=ddonpach]`.
+    #[test]
+    #[ignore = "opens this PC's ShmupX Emulator and uses the local relay"]
+    fn broadcast_end_to_end() {
         use std::process::{Command, Stdio};
-        let motor = PathBuf::from(std::env::var("SHMUPX_TESTE_MOTOR").expect("SHMUPX_TESTE_MOTOR"));
-        let roms = std::env::var("SHMUPX_TESTE_ROMS").expect("SHMUPX_TESTE_ROMS");
-        let jogo = std::env::var("SHMUPX_TESTE_JOGO").unwrap_or_else(|_| "ddonpach".into());
-        let tmp = std::env::temp_dir().join("shmupx-teste-transmissao");
+        let engine = PathBuf::from(std::env::var("SHMUPX_TEST_ENGINE").expect("SHMUPX_TEST_ENGINE"));
+        let roms = std::env::var("SHMUPX_TEST_ROMS").expect("SHMUPX_TEST_ROMS");
+        let game = std::env::var("SHMUPX_TEST_GAME").unwrap_or_else(|_| "ddonpach".into());
+        let tmp = std::env::temp_dir().join("shmupx-broadcast-test");
         let _ = std::fs::remove_dir_all(&tmp);
-        let (pasta_jogador, pasta_espectador, dados) = (tmp.join("jogador"), tmp.join("espectador"), tmp.join("dados"));
-        for p in [&pasta_jogador, &pasta_espectador, &dados] {
+        let (player_dir, viewer_dir, data) = (tmp.join("player"), tmp.join("viewer"), tmp.join("data"));
+        for p in [&player_dir, &viewer_dir, &data] {
             std::fs::create_dir_all(p).unwrap();
         }
-        let d = dados.to_string_lossy().into_owned();
-        let comum = ["-rompath", &roms, "-cfg_directory", &d, "-nvram_directory", &d, "-inipath", &d, "-skip_gameinfo", "-window", "-plugin", "shmupx", "-video", "none", "-sound", "none"];
-        let exe = motor.join("shmupx-engine.exe");
-        let mut jogador = Command::new(&exe)
-            .arg(&jogo).args(comum).arg("-shmupx_ranked").arg("-shmupx_cast_out").arg(&pasta_jogador).arg("-shmupx_netplay_autoinput")
-            .current_dir(&motor).stdin(Stdio::piped()).stdout(std::fs::File::create(tmp.join("jogador.txt")).unwrap()).stderr(Stdio::null())
-            .spawn().expect("motor de quem joga");
-        let saida_espectador = tmp.join("espectador.txt");
+        let d = data.to_string_lossy().into_owned();
+        let common = ["-rompath", &roms, "-cfg_directory", &d, "-nvram_directory", &d, "-inipath", &d, "-skip_gameinfo", "-window", "-plugin", "shmupx", "-video", "none", "-sound", "none"];
+        let exe = engine.join("shmupx-engine.exe");
+        let mut player = Command::new(&exe)
+            .arg(&game).args(common).arg("-shmupx_ranked").arg(format!("-{OPCAO_ENVIO}")).arg(&player_dir)
+            .current_dir(&engine).stdin(Stdio::piped()).stdout(std::fs::File::create(tmp.join("player.txt")).unwrap()).stderr(Stdio::null())
+            .spawn().expect("player's engine");
+        let viewer_out = tmp.join("viewer.txt");
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
-            let token: Token = Arc::new(|| Some("teste:jogadorteste".to_string()));
-            let (pasta, pid) = (pasta_jogador.clone(), jogador.id());
-            let envio = tokio::spawn(async move { enviar(&token, &pasta, "dodonpachi", pid).await });
-            // quem assiste entra no meio da partida
+            let token: Token = Arc::new(|| Some("test:playertest".to_string()));
+            let (folder, pid) = (player_dir.clone(), player.id());
+            let upload = tokio::spawn(async move { enviar(&token, &folder, "test", pid).await });
+            // the viewer joins in the middle of the match
             tokio::time::sleep(Duration::from_secs(25)).await;
-            let entrada = entrar("jogadorteste").await.expect("entrar na transmissão");
-            assert_eq!(jogo_do_cabecalho(&entrada.corpo).as_deref(), Some(jogo.as_str()));
-            let mut arquivo = std::fs::File::create(pasta_espectador.join(ARQUIVO)).unwrap();
-            arquivo.write_all(&entrada.corpo).unwrap();
-            let mut espectador = Command::new(&exe)
-                .arg(&jogo).args(comum).arg("-shmupx_cast_in").arg(&pasta_espectador)
-                .current_dir(&motor).stdin(Stdio::piped()).stdout(std::fs::File::create(&saida_espectador).unwrap()).stderr(Stdio::null())
-                .spawn().expect("motor de quem assiste");
-            let parar = Arc::new(AtomicBool::new(false));
-            let baixa = tokio::spawn(baixar("jogadorteste".into(), arquivo, entrada.sessao, entrada.proximo, parar.clone(), espectador.id()));
+            let entries = room_entries(std::slice::from_ref(&game)).await.expect("room snapshot");
+            let entry = entries.into_iter().find(|e| e.uid == "playertest").expect("player listed in the room");
+            assert_eq!(transmissao_ativas(vec![game.clone()]).await, vec!["playertest".to_string()], "live broadcast shown in the room");
+            let base = format!("{}/v1/b/playertest/{}/", objects(), entry.session);
+            assert!(manifest(&base).await.unwrap().is_none(), "nothing uploaded before someone watches");
+            let asked = Instant::now();
+            let (base, m, start) = open_broadcast(Some("test:viewertest".into()), "playertest", &entry.session).await.expect("open the broadcast");
+            println!("the match reached storage {:.1} s after asking", asked.elapsed().as_secs_f32());
+            assert_eq!(jogo_do_cabecalho(&start).as_deref(), Some(game.as_str()));
+            let mut file = std::fs::File::create(viewer_dir.join(ARQUIVO)).unwrap();
+            file.write_all(&start).unwrap();
+            let mut viewer = Command::new(&exe)
+                .arg(&game).args(common).arg(format!("-{OPCAO_ASSISTIR}")).arg(&viewer_dir)
+                .current_dir(&engine).stdin(Stdio::piped()).stdout(std::fs::File::create(&viewer_out).unwrap()).stderr(Stdio::null())
+                .spawn().expect("viewer's engine");
+            let stop = Arc::new(AtomicBool::new(false));
+            let download = tokio::spawn(baixar(base, file, m.segments, stop.clone(), viewer.id()));
             tokio::time::sleep(Duration::from_secs(40)).await;
-            // quem joga fecha o jogo como o Client (comando `sair` do plugin)
-            jogador.stdin.as_mut().unwrap().write_all(b"sair\n").unwrap();
-            let _ = tokio::task::spawn_blocking(move || jogador.wait()).await;
-            tokio::time::timeout(Duration::from_secs(30), envio).await.expect("o envio termina com o fim do jogo").unwrap();
-            let limite = Instant::now() + Duration::from_secs(60);
-            while Instant::now() < limite && !std::fs::read_to_string(&saida_espectador).unwrap_or_default().contains("\"ended\"") {
+            // the player closes the game like the Client does (plugin command `sair`)
+            player.stdin.as_mut().unwrap().write_all(b"sair\n").unwrap();
+            let _ = tokio::task::spawn_blocking(move || player.wait()).await;
+            tokio::time::timeout(Duration::from_secs(40), upload).await.expect("the upload ends with the game").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while Instant::now() < deadline && !std::fs::read_to_string(&viewer_out).unwrap_or_default().contains("\"ended\"") {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
-            parar.store(true, Ordering::Relaxed);
-            let _ = espectador.kill();
-            let _ = baixa.await;
+            stop.store(true, Ordering::Relaxed);
+            let _ = viewer.kill();
+            let _ = download.await;
+            assert!(transmissao_ativas(vec![game.clone()]).await.is_empty(), "ended broadcast gone from the room");
         });
-        let eventos = std::fs::read_to_string(&saida_espectador).unwrap();
-        println!("{eventos}");
-        assert!(eventos.contains("\"synced\""), "quem assiste sincronizou");
-        assert!(eventos.contains("\"ended\""), "quem assiste chegou ao fim da partida");
-        assert!(!eventos.contains("\"desync\""), "sem divergência");
-        assert!(!eventos.contains("\"error\""), "sem erro");
-    }
-
-    #[test]
-    fn registro_desconhecido_e_erro() {
-        let mut l = Leitura::default();
-        let mut arquivo = cabecalho("x");
-        arquivo.extend(rec(9, 1, &[]));
-        assert!(l.acrescentar(&arquivo).is_err());
+        let events = std::fs::read_to_string(&viewer_out).unwrap();
+        println!("{events}");
+        assert!(events.contains("\"live\""), "the viewer caught up with the match");
+        assert!(events.contains("\"ended\""), "the viewer reached the end of the match");
+        assert!(!events.contains("\"desync\""), "no desync");
+        assert!(!events.contains("\"error\""), "no error");
     }
 }

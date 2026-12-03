@@ -134,11 +134,14 @@ pub fn run() {
             app.handle().plugin(
                 tauri_plugin_log::Builder::default()
                     .level(if cfg!(debug_assertions) { log::LevelFilter::Info } else { log::LevelFilter::Warn })
+                    // The broadcast logs a few lines per match (started, watched, ended, why it stopped):
+                    // kept in the installed version, where a failure must leave its one line.
+                    .level_for("shmupx_client_lib::steam::transmissao", log::LevelFilter::Info)
                     .build(),
             )?;
             // Treino em dupla: os eventos do motor (`SHMUPX_NETPLAY`) vão para a interface.
             steam::dupla::registrar_app(app.handle());
-            // Transmissão da partida: os eventos do motor de quem assiste (`SHMUPX_CAST`) vão para a interface.
+            // Transmissão da partida: os eventos do motor de quem assiste (`SHMUPX_BROADCAST`) vão para a interface.
             steam::transmissao::registrar_app(app.handle());
             steam::emulador::vigiar_roms(app.handle().clone());
             // Interface nova publicada para esta versão: entra agora (se já baixada) e é procurada.
