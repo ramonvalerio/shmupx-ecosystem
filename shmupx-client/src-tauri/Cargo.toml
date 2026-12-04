@@ -42,6 +42,8 @@ shmupx-mister-link = { path = "../../shmupx-mister-link" }
 
 # Captura da janela do jogo para a live (Windows Graphics Capture).
 [target.'cfg(windows)'.dependencies]
+# folder picker of Settings > Import games (ROMs folder)
+rfd = { version = "0.17", default-features = false }
 windows-capture = "2.0.1"
 # Área interna da janela (sem a barra de título), redução na placa de vídeo (gravação da run) e
 # som só do processo do jogo.

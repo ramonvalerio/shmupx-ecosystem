@@ -75,6 +75,7 @@ pub fn run() {
             steam::commands::steam_biblioteca,
             steam::commands::emulador_biblioteca,
             steam::commands::emulador_abrir_pasta_roms,
+            steam::commands::emulator_choose_roms_folder,
             steam::commands::emulador_monitores,
             steam::commands::emulador_identificar_monitor,
             steam::commands::salvar_cartao_jogador,

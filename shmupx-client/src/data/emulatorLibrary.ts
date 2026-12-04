@@ -168,6 +168,11 @@ export async function openRomsFolder(): Promise<void> {
   if (isTauri()) await invoke("emulador_abrir_pasta_roms");
 }
 
+/** The player chooses the folder the ROMs are read from. `false`: cancelled. */
+export async function chooseRomsFolder(title: string): Promise<boolean> {
+  return isTauri() ? invoke<boolean>("emulator_choose_roms_folder", { title }) : false;
+}
+
 /** Baixa os ROMs que faltam; se o download automático (ao abrir o Client) ainda está em andamento, espera ele terminar e baixa de novo. */
 async function downloadWhenFree(): Promise<RomDownload> {
   for (let attempt = 0; attempt < 600; attempt += 1) {

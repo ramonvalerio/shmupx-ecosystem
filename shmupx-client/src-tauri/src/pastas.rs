@@ -26,8 +26,27 @@ pub fn raiz() -> &'static Path {
     RAIZ.get_or_init(descobrir_raiz)
 }
 
-pub fn roms() -> PathBuf {
+/// File in the data folder with the ROMs folder the player chose.
+const ROMS_FOLDER_FILE: &str = "roms-folder.txt";
+
+fn default_roms() -> PathBuf {
     raiz().join(ROMS)
+}
+
+/// The folder the ROMs are read from: the one the player chose, or `roms` next to the Client while
+/// nothing was chosen or the chosen one is not there (a drive that is unplugged).
+pub fn roms() -> PathBuf {
+    chosen_roms(&dados()).unwrap_or_else(default_roms)
+}
+
+fn chosen_roms(data: &Path) -> Option<PathBuf> {
+    let saved = std::fs::read_to_string(data.join(ROMS_FOLDER_FILE)).ok()?;
+    let folder = PathBuf::from(saved.trim());
+    (folder.is_absolute() && folder.is_dir()).then_some(folder)
+}
+
+pub fn set_roms(folder: &Path) -> std::io::Result<()> {
+    std::fs::write(dados().join(ROMS_FOLDER_FILE), folder.to_string_lossy().as_bytes())
 }
 
 pub fn gravacoes() -> PathBuf {
@@ -65,7 +84,7 @@ pub fn preparar() -> Result<(), PathBuf> {
     if !gravavel(&dados) {
         return Err(dados);
     }
-    for pasta in [roms(), gravacoes()] {
+    for pasta in [default_roms(), gravacoes()] {
         std::fs::create_dir_all(&pasta).map_err(|_| pasta.clone())?;
     }
     Ok(())

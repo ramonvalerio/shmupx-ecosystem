@@ -1,8 +1,7 @@
 import { useI18n } from "../i18n";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { PageHeading, type Section } from "./ClientPages";
 import { defaultPreferences, type ClientPreferences } from "./settingsState";
-import ImportGamesDialog from "./ImportGamesDialog";
 import CabinetControlMapper from "./CabinetControlMapper";
 import MisterConnect from "./MisterConnect";
 import ProfileSettings from "./ProfileSettings";
@@ -11,7 +10,7 @@ import type { PlayerProfile } from "../auth/firebase";
 import { useYouTube } from "../data/useLive";
 import YouTubeNoChannelDialog from "./YouTubeNoChannelDialog";
 import { clearSteamLibrary, useSteamLibrary } from "../data/steamLibrary";
-import { openRomsFolder, romsFor, useEmulatorLibrary } from "../data/emulatorLibrary";
+import { chooseRomsFolder, openRomsFolder, romsFor, useEmulatorLibrary } from "../data/emulatorLibrary";
 import type { GameRoom } from "../types/room";
 import { defaultEmulatorSettings, useEmulatorSettings } from "../data/emulatorSettings";
 import GameVideoPanel from "./GameVideoPanel";
@@ -46,7 +45,7 @@ function EmulatorSettingsCard({ rooms }: { rooms: GameRoom[] }) {
   // Na prévia, o gabinete de um jogo que o jogador tem no emulador (ou o primeiro do catálogo).
   const room = rooms.find((candidate) => emulator.owns(candidate)) ?? rooms[0];
   return <>
-    <SettingsCard title="Vídeo do jogo" detail="Como os jogos de arcade abrem neste computador. Vale a partir do próximo jogo aberto.">
+    <SettingsCard title="Vídeo do jogo" detail="Como os jogos de arcade abrem neste computador. No monitor de PC moderno, a tela muda na hora; nos outros, no próximo jogo.">
       {room ? <GameVideoWithCabinet room={room} settings={settings} update={update} /> : <GameVideoPanel settings={settings} update={update} />}
     </SettingsCard>
     <SettingsCard title="Preferências do emulador"><p className="muted" role="status">{saved ? t("As alterações são salvas automaticamente neste computador.") : t("Preferências aplicadas nesta sessão. Não foi possível salvar neste dispositivo.")}</p><button className="secondary-action" onClick={() => update(defaultEmulatorSettings())}>{t("Restaurar padrão do emulador")}</button></SettingsCard>
@@ -82,11 +81,9 @@ function YouTubeCard() {
   </SettingsCard>;
 }
 
-/** Uma biblioteca conectada (Steam, ROMs do emulador, Local): situação, contagem e ações. */
-function LibraryRow({ icon, name, connected, soon, games, installed, installedLabel, syncedAt, folder, busy, onConnect, onSync, onDisconnect, onOpenFolder }: {
-  icon: ReactNode; name: string; connected: boolean; soon?: boolean; games?: number; installed?: number; installedLabel?: string; syncedAt?: number; folder?: string; busy?: boolean;
-  onConnect?: () => void; onSync?: () => void; onDisconnect?: () => void;
-  onOpenFolder?: () => void;
+/** A library (Steam, the emulator ROMs): status, counts and actions. */
+function LibraryRow({ icon, name, connected, games, installed, installedLabel, syncedAt, folder, children }: {
+  icon: ReactNode; name: string; connected: boolean; games?: number; installed?: number; installedLabel?: string; syncedAt?: number; folder?: string; children: ReactNode;
 }) {
   const { t, locale } = useI18n();
   const date = syncedAt ? runDate(syncedAt, locale) : null;
@@ -95,14 +92,9 @@ function LibraryRow({ icon, name, connected, soon, games, installed, installedLa
       <span className="library-row-icon" aria-hidden="true">{icon}</span>
       <div className="library-row-name">
         <strong>{name}</strong>
-        <small className={connected ? "is-connected" : ""}>{connected ? `✓ ${t("Conectada")}` : soon ? t("Em breve") : t("Não conectada")}</small>
+        <small className={connected ? "is-connected" : ""}>{connected ? `✓ ${t("Conectada")}` : t("Não conectada")}</small>
       </div>
-      <div className="library-row-actions">
-        {connected
-          ? <><button className="secondary-action" disabled={busy} onClick={onSync}>{t(busy ? "Sincronizando…" : "Sincronizar")}</button><button className="secondary-action" disabled={busy} onClick={onDisconnect}>{t("Desconectar")}</button></>
-          : <><button className="secondary-action" disabled={soon || busy} onClick={onConnect} title={soon ? t("A leitura desta biblioteca ainda não está disponível nesta versão.") : undefined}>{t(busy ? "Conectando…" : "Conectar")}</button></>}
-        {onOpenFolder && <button className="secondary-action" onClick={onOpenFolder}>{t("Abrir pasta")}</button>}
-      </div>
+      <div className="library-row-actions">{children}</div>
     </div>
     {connected && <div className="library-row-stats">
       <span>{installedLabel ? t("{games} jogos do ShmupX · {installed} ROMs", { games: games ?? 0, installed: installed ?? 0 }) : t("{games} jogos · {installed} instalados", { games: games ?? 0, installed: installed ?? 0 })}</span>
@@ -115,29 +107,36 @@ function LibraryRow({ icon, name, connected, soon, games, installed, installedLa
 const IconGamepad = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 8h12a4 4 0 0 1 4 4v1a4 4 0 0 1-7 2.6L14 15h-4l-1 .6A4 4 0 0 1 2 13v-1a4 4 0 0 1 4-4z" /><path d="M7 11v3M5.5 12.5h3" /><circle cx="16" cy="11.5" r=".6" fill="currentColor" /><circle cx="18" cy="13.5" r=".6" fill="currentColor" /></svg>;
 const IconFolder = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l2 2.2h8.8A1.5 1.5 0 0 1 21 8.7v9.8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" /></svg>;
 
-/** Configurações › Importar jogos: bibliotecas conectadas (como no Client antigo). */
-function ConnectedLibraries({ rooms, onImport }: { rooms: GameRoom[]; onImport: () => void }) {
+/** Configurações › Importar jogos: connected libraries. */
+function ConnectedLibraries({ rooms }: { rooms: GameRoom[] }) {
   const { t } = useI18n();
   const steam = useSteamLibrary();
   const emulator = useEmulatorLibrary();
+  const [busy, setBusy] = useState(false);
   const [emuBusy, setEmuBusy] = useState(false);
-  // Jogos do ShmupX que têm ROM na biblioteca do emulador.
+  const [error, setError] = useState<string | null>(null);
+  // ShmupX games with a ROM in the emulator library.
   const emuGames = emulator.library ? rooms.filter((room) => romsFor(room).some((rom) => emulator.library!.roms.includes(rom))).length : 0;
   async function syncEmulator() {
+    const result = await emulator.refresh();
+    if (result.found && result.roms.length === 0) setError(t("Não há ROMs na pasta de ROMs. Copie os ROMs (.zip) para ela ou escolha outra pasta."));
+  }
+  // The emulator has no Connect button: its folder is read as soon as the screen shows it missing.
+  useEffect(() => {
+    if (!emulator.library) void syncEmulator().catch((e) => setError(errorMessage(e)));
+  }, []);
+  async function chooseFolder() {
     setEmuBusy(true);
     setError(null);
     try {
-      const result = await emulator.refresh();
-      if (result.roms.length === 0) setError(t("Não há ROMs na pasta roms, ao lado do ShmupX. Copie os ROMs (.zip) para ela e sincronize de novo."));
+      if (await chooseRomsFolder(t("Definir pasta roms"))) await syncEmulator();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(t(errorMessage(e)));
     } finally {
       setEmuBusy(false);
     }
   }
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  async function syncSteam() {
+  async function connectSteam() {
     setBusy(true);
     setError(null);
     try {
@@ -151,18 +150,21 @@ function ConnectedLibraries({ rooms, onImport }: { rooms: GameRoom[]; onImport: 
   }
   return <SettingsCard title={t("Bibliotecas conectadas")} detail={t("Conecte suas plataformas para importar seus jogos automaticamente.")}>
     <div className="library-rows">
-      <LibraryRow icon={<IconGamepad />} name="Steam" connected={Boolean(steam.library)} games={steam.library?.total} installed={steam.library?.appIds.length} syncedAt={steam.library?.importedAt} busy={busy}
-        onConnect={() => void syncSteam()} onSync={() => void syncSteam()} onDisconnect={clearSteamLibrary} />
-      <LibraryRow icon={<IconFolder />} name={t("Emulador")} connected={Boolean(emulator.library)} games={emuGames} installed={emulator.library?.roms.length} installedLabel="ROMs" syncedAt={emulator.library?.importedAt} folder={emulator.library?.root} busy={emuBusy}
-        onConnect={() => void syncEmulator()} onSync={() => void syncEmulator()} onDisconnect={emulator.disconnect} onOpenFolder={() => void openRomsFolder().catch((e) => setError(errorMessage(e)))} />
-      <LibraryRow icon={<IconFolder />} name={t("Local")} connected={false} soon />
+      <LibraryRow icon={<IconGamepad />} name="Steam" connected={Boolean(steam.library)} games={steam.library?.total} installed={steam.library?.appIds.length} syncedAt={steam.library?.importedAt}>
+        {steam.library
+          ? <button className="secondary-action" onClick={clearSteamLibrary}>{t("Desconectar")}</button>
+          : <button className="secondary-action" disabled={busy} onClick={() => void connectSteam()}>{t(busy ? "Conectando…" : "Conectar")}</button>}
+      </LibraryRow>
+      <LibraryRow icon={<IconFolder />} name={t("Emulador")} connected={Boolean(emulator.library)} games={emuGames} installed={emulator.library?.roms.length} installedLabel="ROMs" syncedAt={emulator.library?.importedAt} folder={emulator.library?.root}>
+        <button className="secondary-action" disabled={emuBusy} onClick={() => void chooseFolder()}>{t("Definir pasta roms")}</button>
+        <button className="secondary-action" onClick={() => void openRomsFolder().catch((e) => setError(errorMessage(e)))}>{t("Abrir pasta roms")}</button>
+      </LibraryRow>
     </div>
     {error && <p className="mode-error" role="alert">{error}</p>}
-    <button className="primary-action library-import" onClick={onImport}><span aria-hidden="true">+</span> {t("Importar jogos")}</button>
   </SettingsCard>;
 }
 
-export default function SettingsPage({ rooms = [], preferences, onPreferences, storageError, onNavigate, profile, onProfile, onReplayTutorial }: {
+export default function SettingsPage({ rooms = [], preferences, onPreferences, storageError, profile, onProfile, onReplayTutorial }: {
   rooms?: GameRoom[]; preferences: ClientPreferences; onPreferences: (value: ClientPreferences) => void; storageError: boolean; onNavigate: (section: Section) => void;
   profile: PlayerProfile; onProfile: (profile: PlayerProfile) => void;
   /** "Rever tutorial": fecha as Configurações e abre o passo a passo de importar e jogar. */
@@ -170,10 +172,8 @@ export default function SettingsPage({ rooms = [], preferences, onPreferences, s
 }) {
   const { t } = useI18n();
   const [group, setGroup] = useState<typeof GROUPS[number]["id"]>("profile");
-  const [importOpen,setImportOpen] = useState(false);
 
   return <div className="client-page settings-page">
-    {importOpen && <ImportGamesDialog rooms={rooms} onClose={()=>setImportOpen(false)} onViewCollection={()=>onNavigate("collection")} />}
     <PageHeading title={t("Configurações")} detail={t("Biblioteca, captura e preferências do cliente.")} />
     <div className="settings-layout">
       <nav className="settings-menu" aria-label={t("Grupos de configurações")}>{GROUPS.map((item) => <button key={item.id} data-tutorial={`settings-group-${item.id}`} aria-current={group === item.id ? "page" : undefined} onClick={() => setGroup(item.id)}><span aria-hidden="true">{item.icon}</span><span><strong>{t(item.title)}</strong><small>{t(item.detail)}</small></span></button>)}</nav>
@@ -192,7 +192,7 @@ export default function SettingsPage({ rooms = [], preferences, onPreferences, s
           {onReplayTutorial && <SettingsCard title={t("Tutorial")} detail={t("Mostra de novo o passo a passo para importar os seus jogos e começar a jogar.")}><button className="secondary-action" onClick={onReplayTutorial}>{t("Rever tutorial")}</button></SettingsCard>}
           <SettingsCard title={t("Preferências da interface")}><p className="muted" role="status">{storageError ? t("Preferências aplicadas nesta sessão. Não foi possível salvar neste dispositivo.") : t("As alterações são aplicadas e salvas automaticamente neste dispositivo.")}</p><button className="secondary-action" onClick={() => onPreferences(defaultPreferences())}>{t("Restaurar preferências da interface")}</button></SettingsCard>
         </>}
-        {group === "connections" && <><ConnectedLibraries rooms={rooms} onImport={() => setImportOpen(true)} /><SettingsCard title={t("MiSTer FPGA")} detail={t("Jogue no MiSTer e as partidas entram no seu perfil e no ranking, como as do PC.")}><MisterConnect rooms={rooms} /></SettingsCard></>}
+        {group === "connections" && <><ConnectedLibraries rooms={rooms} /><SettingsCard title={t("MiSTer FPGA")} detail={t("Jogue no MiSTer e as partidas entram no seu perfil e no ranking, como as do PC.")}><MisterConnect rooms={rooms} /></SettingsCard></>}
         {group === "integrations" && <YouTubeCard />}
         {group === "emulator" && <EmulatorSettingsCard rooms={rooms} />}
         {group === "controller" && <><SettingsCard title="Controles do emulador" detail="Clique num botão do gabinete e aperte o botão do seu controle ou uma tecla. Vale para todos os jogos no ShmupX Emulator."><CabinetControlMapper /></SettingsCard></>}

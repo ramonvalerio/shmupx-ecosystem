@@ -233,7 +233,6 @@
 .library-row-actions { display: flex; gap: 6px; }
 .library-row-actions .secondary-action { padding: 6px 12px; font-size: 12px; }
 .library-row-stats { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12px; color: #d7e4e8; }
-.library-import { width: 100%; margin-top: 18px; padding: 12px; font-size: 14px; }
 
 /* Painel "Jogadores na sala": ocupa toda a altura, subindo até a linha das abas (que reservam o
    espaço à direita), e só a lista rola, para aguentar centenas de jogadores. */

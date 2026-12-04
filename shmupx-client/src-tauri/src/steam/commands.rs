@@ -378,6 +378,20 @@ pub async fn emulador_biblioteca(app: AppHandle) -> super::emulador::BibliotecaE
     b
 }
 
+/// Lets the player choose the folder the ROMs are read from. `false`: the player cancelled.
+#[tauri::command]
+pub async fn emulator_choose_roms_folder(app: AppHandle, window: tauri::WebviewWindow, title: String) -> Result<bool, String> {
+    let picked = rfd::AsyncFileDialog::new().set_title(title).set_directory(crate::pastas::roms()).set_parent(&window).pick_folder().await;
+    let Some(folder) = picked else { return Ok(false) };
+    crate::pastas::set_roms(folder.path()).map_err(|e| {
+        log::warn!("roms: could not save the chosen folder: {e}");
+        "Não foi possível salvar a pasta escolhida. Tente de novo.".to_string()
+    })?;
+    log::info!("roms: folder set to {}", folder.path().display());
+    super::emulador::vigiar_roms(app);
+    Ok(true)
+}
+
 #[tauri::command]
 pub fn emulador_abrir_pasta_roms() -> Result<(), String> {
     crate::util::abrir_pasta(&crate::pastas::roms())

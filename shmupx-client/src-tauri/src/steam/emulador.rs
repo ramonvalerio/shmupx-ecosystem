@@ -32,8 +32,11 @@ pub fn ler(pasta: &Path, emulador: bool) -> BibliotecaEmulador {
     BibliotecaEmulador { found, root: Some(pasta.to_string_lossy().into_owned()), roms, emulador }
 }
 
+/// Watches the ROMs folder. Called again when the player chooses another one: dropping the previous
+/// watcher ends its thread.
 pub fn vigiar_roms(app: AppHandle) {
     use notify::{EventKind, RecursiveMode, Watcher};
+    static WATCHER: std::sync::Mutex<Option<notify::RecommendedWatcher>> = std::sync::Mutex::new(None);
     std::thread::spawn(move || {
         let (aviso, avisos) = std::sync::mpsc::channel::<bool>();
         let vigia = notify::recommended_watcher(move |evento: notify::Result<notify::Event>| {
@@ -57,6 +60,7 @@ pub fn vigiar_roms(app: AppHandle) {
         if let Err(e) = vigia.watch(&crate::pastas::roms(), RecursiveMode::NonRecursive) {
             return log::warn!("roms: não deu para vigiar a pasta: {e}");
         }
+        *crate::util::travar(&WATCHER) = Some(vigia);
         while let Ok(mut lista) = avisos.recv() {
             while let Ok(outra) = avisos.recv_timeout(std::time::Duration::from_secs(1)) {
                 lista |= outra;
