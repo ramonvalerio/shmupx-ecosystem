@@ -25,11 +25,37 @@ só a `main` publica a `windows-latest`). Certificar a dupla com ele: skill `val
    para `src-tauri/bundle/engine/`. Puxar o motor novo: `npm run prod:motor` (`prod.ps1 -Preparar` refaz o bundle).
 4. Instaladores (Windows e Linux pelo Wine) levam `engine/`: conferir `engine\shmupx-engine.exe` no pacote (skill `client-release`).
 
+## Replays e versão do motor
+
+- A gravação de uma partida (replay do ranking) só toca na mesma emulação: o id da versão cobre `upstream.env`,
+  `src` e `patches`. **Mudar um deles deixa os replays antigos sem poder ser assistidos** (avisar o usuário antes);
+  plugin e mapas não. Estado inicial novo invalida só os replays daquele jogo.
+- Por isso plugin e mapas nunca escrevem na memória do jogo nem leem endereços com efeito colateral.
+- Com outro plugin, quem assiste não confere o placar quadro a quadro (`score_check_off`).
+- Mudança em `src/`, `patches/` ou plugin vai por PR: o `broadcast-guard` roda nele (~50 min); depois, merge e a
+  `main` publica a `windows-latest`. O motor novo só chega aos jogadores num instalador novo do Client.
+- Outros agentes deixam mudanças sem commit na pasta principal: commitar por um worktree no D:
+  (`git worktree add -b <branch> D:/tmp-build/<nome> origin/main`) aplicando só os próprios hunks.
+
 ## Plugin `shmupx` (`plugins/shmupx/`)
 
 - `init.lua`: telemetria (eventos `SHMUPX {...}` na saída padrão) e comandos pela entrada padrão: `trocar` (jogo novo
   na mesma janela; campos `rom=`, `arg=`, `padrao=<opção>` volta ao padrão, `env=`) e `sair`. Opção desconhecida no
-  `padrao` é ignorada.
+  `padrao` é ignorada. `message<TAB><texto>` mostra uma linha sobre o jogo (`popmessage`).
+- Ficha na tela de resultado do ranked (`caravana.lua`): o plugin lê a ficha direto dos dispositivos (a trava só
+  esconde do jogo) e manda `insert_coin`; o Client reabre o mesmo jogo pelo estado inicial e gasta outra ficha
+  (`data/insertCoin.ts`). Antes de reabrir, o Client manda `coin_spin` (`emulator_spin_coin`): a ficha gira 1,6 s no
+  lugar do painel (imagens `caravana/coin_*.png`, geradas por `tools/coin_textures.py`). Com o jogo pausado a tela se
+  redesenha a ~30 fps: animação ali precisa de movimento lento o bastante e de tempo por `osd_ticks`.
+- Ver a tela de resultado de verdade (fotos da janela, bgfx e gdi): `.claude/skills/engine/result_screen_shots.py`
+  (o cabeçalho diz o gancho de teste). `-seconds_to_run` conta o tempo emulado do estado ranked: o jogo fecha na hora.
+- Testar o plugin sem janela e sem apertar nada: copiar `dist/teste/plugins` + o `plugins/shmupx` do repo para uma
+  pasta de teste em `D:\tmp-build`, acrescentar na cópia um gancho em `emu.register_periodic` e rodar com
+  `-pluginspath <cópia> -video none -sound none -shmupx_ranked`, `cwd` em `dist/teste` (para achar `states/`), ROMs
+  da pasta `roms` do `target\release` do ecosystem. Apertar um botão:
+  `field:set_input_seq('standard', input:seq_from_tokens('NOT KEYCODE_F15'))` (soltar: `'KEYCODE_F15'`). Depois do
+  `sair`, fechar a entrada padrão, senão o processo não encerra.
+- A ferramenta Bash daqui come uma barra de `\\` em heredoc: script com escapes se grava com a ferramenta Write.
 - `maps/<rom>.lua`: mapas de memória (skill `mapa-de-memoria`). `caravana.lua`: modo Caravan.
 - No Client: opções que mudam de jogo para jogo ficam em `OPCOES_DA_PARTIDA` (`steam/emulador.rs`); opção nova que
   varia por partida entra lá, senão o valor do jogo anterior fica no jogo trocado.

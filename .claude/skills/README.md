@@ -17,6 +17,7 @@ o mapa do workspace é o `D:\repos\ShmupX_Services\CLAUDE.md`.
 | `roms` | `roms.json`, catálogo de ROMs do Lab, jogo novo de emulador | — |
 | `mapa-de-memoria` | runs validadas pela memória: mapa novo ou melhorar um existente | — |
 | `validacao-pela-memoria` | situação dos jogos publicados (memória, dupla online) e certificar a dupla | `situacao.py`, `dupla.sh` |
+| `ranking-run-fix` | achar uma run no banco pelo placar e corrigir o PROGRESSO (loop, fase, zerou) | `run_progress.py` |
 | `mister-groovy` | TV pelo MiSTer (core Groovy): protocolo, destravar, menu, medidas | `destravar.py` |
 | `tv-mister-steam` | protótipo de jogo da Steam na TV do MiSTer e o que já foi medido | — |
 

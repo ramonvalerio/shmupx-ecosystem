@@ -40,6 +40,9 @@ SEG=120 $S triagem    androdun ket raidendx      # SyncTest rápido sem limitar 
         $S certificar androdun ket raidendx      # oficial: SyncTest 600 s + 30 min entre dois motores (~40 min, em paralelo)
 ```
 
+- A janela de um jogador só fecha quando ele fecha: se o parceiro sai no meio da partida, o motor manda
+  `partner_gone` e segue sozinho (`shmupx-engine/docs/NETPLAY.md`). Conferir com dois motores no PC: um com `-str`
+  menor que o outro, e um caso matando o processo (o outro segue depois de 15 s).
 - Motor: `MOTOR=` (padrão `shmupx-engine/dist/teste`); ROMs: `ROMS=` (padrão `D:\ShmupXClient\roms`). Logs em
   `shmupx-engine/dist/cert/` (o C: vive cheio; o script põe o `%TMP%` lá). Cada jogo usa portas próprias (`-Porta`).
 - Aprovação (`tools/netplay/certificar.ps1`): SyncTest `ok`; 0 desync nos dois lados; rollbacks acima de um quadro

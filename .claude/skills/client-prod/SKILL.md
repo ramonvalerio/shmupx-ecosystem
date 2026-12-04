@@ -23,4 +23,6 @@ npm run prod:motor                                  # o mesmo, baixando antes o 
 - O build do `npm run prod` trava `target\release` enquanto o Client está aberto: gerar instalador ao mesmo
   tempo usa outra pasta (ver skill `client-release`).
 - Mudança só de interface (sem Rust) chega aos jogadores sem instalador: `scripts/publicar-interface.ps1`.
+- O `npm run prod` recopia `src-tauri\bundle\engine` por cima de `target\release\bin\engine`: plugin ou mapa
+  de teste copiado no motor tem que ser copiado de novo depois (ou vir pelo release do motor, `prod:motor`).
 - Configurações (`.env`) vêm do OpenBao (`shmupx/client`), nunca de arquivo; o script já lê.
