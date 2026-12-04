@@ -31,10 +31,13 @@ pwsh -NoProfile -File .claude/skills/client-release/build-windows.ps1 -Versao 0.
 
 Instalador assinado + `.sig` em `D:\tmp-build\target-client\release\bundle\nsis`, Portable + `.sha256` em `...\portable`.
 Conferir o motor dentro: `"C:\Program Files\7-Zip\7z.exe" l <setup.exe> | findstr shmupx-engine.exe` (a 0.1.13 saiu sem).
-Motor novo na versão: extrair `engine\shmupx-engine.exe` do setup e `usr\lib\ShmupX\engine\shmupx-engine.exe` do
+Motor novo na versão: extrair `bin\engine\shmupx-engine.exe` do setup e `usr\lib\ShmupX\bin\engine\shmupx-engine.exe` do
 AppImage (`7z e`), conferir que o SHA-256 é igual nos dois e procurar no exe uma string do recurso novo
 (`grep -c <texto> shmupx-engine.exe`). Os pacotes baixam a `windows-latest` na hora do build: esperar o build da
 `main` do shmupx-engine terminar antes.
+
+Tempos medidos (0.1.38): motor na `main` com mudança só em `src/emu` ~8 min; instalador do Windows ~8 min;
+AppImage ~10 min (os dois em paralelo). O Windows pode ser publicado antes do Linux ficar pronto.
 
 ## 4. Publicar
 
@@ -59,3 +62,5 @@ A versão só aparece no site e na atualização automática com `installer`/`li
 - Textos do instalador (`src-tauri/windows/*.nsh`) **sem BOM** (o Tauri põe; dois BOMs quebram o makensis).
 - C: quase cheio: o script põe `TEMP`/`TMP` e `CARGO_TARGET_DIR` no D:.
 - Chave do updater: `shmupx/updater` no OpenBao. Nunca gerar outra (Clients instalados recusariam a atualização).
+- OpenBao selado (`503 Vault is sealed`, o script acusa "nada em shmupx/client"): pedir ao usuário para rodar
+  `& "$env:USERPROFILE\.openbao\desbloquear.ps1"` (pede a chave dele) antes do build.
