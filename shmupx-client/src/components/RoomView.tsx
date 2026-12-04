@@ -1,5 +1,5 @@
 import { useI18n } from "../i18n";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ChatFeed from "./ChatFeed";
 import ChatInput from "./ChatInput";
 import type { ChatMessage, GameRoom } from "../types/room";
@@ -20,7 +20,7 @@ import { useMyJoinedAt } from "../data/useRoomPresence";
 import { connectionLevel, estimatePing, useNetProfile, type NetProfile } from "../data/connectionQuality";
 import { useNetplayPartner } from "../data/netplay";
 import { useLastRankedMode } from "../data/gameModes";
-import { stopGame as stopPlaying, useStoppingGame } from "../data/stopGame";
+import { useStoppingGame } from "../data/stopGame";
 import { openWatchWindow } from "./WatchWindow";
 import WatchMatchNotice from "./WatchMatchNotice";
 import { showWatchProblem, useActiveCasts, watchMatch } from "../data/watchMatch";
@@ -36,8 +36,15 @@ import { avatarOf, usePublicProfiles } from "../data/publicProfile";
 import { netplayCertified } from "../data/netplay";
 import { inviteToPlay } from "./NetplayCenter";
 import PlayerContextMenu from "./PlayerContextMenu";
-import { openInGameSettings } from "./InGameSettings";
-import { useRunningMatch } from "../data/runningMatch";
+import { lastOnlineText } from "../data/lastOnline";
+import { togglePanelSection, usePlayersPanel } from "../data/playersPanel";
+import PlayersPanelResizer from "./PlayersPanelResizer";
+import RoomNotice from "./RoomNotice";
+
+/** Blocks of the room player list, top to bottom. */
+const SECTION_ORDER = ["podium", "playing", "online", "offline"] as const;
+type RoomSection = (typeof SECTION_ORDER)[number];
+const SECTION_TITLE: Record<RoomSection, string> = { podium: "Top 3", playing: "Jogando ({count})", online: "Online ({count})", offline: "Offline ({count})" };
 
 
 
@@ -69,7 +76,6 @@ export interface RoomViewProps {
 
 /** Filtros do chat (não confundir com as abas de sala): todos ou só a conversa com o RobotX. */
 type ChatFilter = "everyone" | "robotx";
-type SortBy = "score" | "name";
 
 /** Modo do jogo aberto, em etiqueta ao lado do título na lista de jogadores. No treino, a lista não
  *  mostra o jogo: só "Treinando". */
@@ -136,7 +142,7 @@ function RunOutcome({ run, onOpenRanking }: { run: SessionRun; onOpenRanking: ()
   const { t } = useI18n();
   // Partida que começou com o servidor fora do ar: vale mesmo assim.
   if (run.status === "recording") return run.offline
-    ? <p className="room-banner" role="status">{t("O servidor do ShmupX não respondeu, mas esta partida vale: o placar fica salvo no seu PC e vai para o ranking online assim que o servidor voltar.")}</p>
+    ? <RoomNotice id={`${run.id}:offline`} remember>{t("O servidor do ShmupX não respondeu, mas esta partida vale: o placar fica salvo no seu PC e vai para o ranking online assim que o servidor voltar.")}</RoomNotice>
     : null;
   const tone = run.status === "submitted" ? "success" : run.status === "failed" ? "warning" : "";
   const text =
@@ -150,14 +156,14 @@ function RunOutcome({ run, onOpenRanking }: { run: SessionRun; onOpenRanking: ()
   const highlight = run.highlight;
   return (
     <>
-      <p className={`room-banner ${tone}`} role="status">
+      <RoomNotice id={`${run.id}:${run.status}`} tone={tone} remember>
         {text}
         {run.status === "submitted" && run.position !== undefined && run.position <= 3 && ` ${t("Você está em {place}º lugar no ranking!", { place: run.position })}`}
         <button type="button" className="text-action" onClick={onOpenRanking}>{t("Ver no ranking")}</button>
-      </p>
+      </RoomNotice>
       {/* Ranked com live no top 3: a live vai para o canal oficial da ShmupX. */}
       {highlight && (
-        <p className={`room-banner ${highlight.status === "posted" ? "success" : highlight.status === "failed" ? "warning" : ""}`} role="status">
+        <RoomNotice id={`${run.id}:live:${highlight.status}`} tone={highlight.status === "posted" ? "success" : highlight.status === "failed" ? "warning" : ""} remember>
           {highlight.status === "uploading"
             ? t("Sua live vai para o canal oficial da ShmupX, com seu nome, placar e posição. Enviando o vídeo… {percent}%", { percent: Math.round((highlight.progress ?? 0) * 100) })
             : highlight.status === "posted" ? t("Sua live está no canal oficial da ShmupX!")
@@ -165,7 +171,7 @@ function RunOutcome({ run, onOpenRanking }: { run: SessionRun; onOpenRanking: ()
           {highlight.status === "posted" && highlight.videoUrl && (
             <button type="button" className="text-action" onClick={() => void invoke("live_abrir", { url: highlight.videoUrl })}>{t("Assistir")}</button>
           )}
-        </p>
+        </RoomNotice>
       )}
     </>
   );
@@ -251,7 +257,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
     for (const place of lastRun.podium ?? []) onlineScores.set(place.jogador_id, place.score);
   }
   const [filter, setFilter] = useState<ChatFilter>("everyone");
-  const [sortBy, setSortBy] = useState<SortBy>("score");
+  const { closed: closedSections } = usePlayersPanel();
   // Respostas do RobotX desta sessão (locais, por sala).
   const [botReplies, setBotReplies] = useState<ChatMessage[]>(() => readRobotxReplies(playerId, room.id));
   const knowledge = room.robotx ?? [];
@@ -305,30 +311,12 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
     if (robotxReady && MENCAO_ROBOTX.test(text)) reply(text);
   }
 
-  // PARAR JOGO: o mesmo que o STOP do topo (data/stopGame).
-  async function handleStopGame() {
-    launcher.setError(null);
-    try {
-      await stopPlaying({ uid: playerId, recording: isRecording, practicePid });
-    } catch (error) {
-      launcher.setError(typeof error === "string" ? error : t("Não foi possível parar o jogo."));
-    }
-  }
-
   // Coming soon (sem script de validação): só treino; ranked e live ranked esperam o script.
   const comingSoon = !isSupported(room);
 
-  // INICIAR JOGO vira PARAR JOGO (vermelho) com o jogo aberto: run no PC (encerra a gravação e
-  // a análise tira o placar), jogo no MiSTer (volta ao menu; o agente registra o placar) ou
-  // treino no PC (fecha o jogo).
+  // With a game open (stopped by STOP GAME in the top bar): no new match, watching or invites from here.
   const gameOpen = isRecording || practicePid !== undefined || launcher.misterGame !== null;
   const stopping = useStoppingGame() || launcher.isStopping;
-  // A game of this room open in the ShmupX Emulator: its controls and monitor can change while playing.
-  const emulatorMatch = useRunningMatch(gameOpen);
-
-  // PARAR JOGO: run no PC (encerra a gravação e a análise tira o placar), jogo no MiSTer (volta ao
-  // menu; o agente registra o placar) ou treino no PC (fecha o jogo).
-  const stopGame = gameOpen ? () => void handleStopGame() : null;
 
   // Lista de jogadores (com o próprio jogador): pódio do ranking e depois a ordem de chegada; o
   // RobotX vem no fim e não conta como jogador.
@@ -340,37 +328,41 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
   const myGame = accountPlaying ? { id: accountPlaying.gameId, title: accountPlaying.title, kind: accountPlaying.kind,
     with: netplayPartner?.gameId === accountPlaying.gameId ? netplayPartner.name : undefined,
     mode: accountPlaying.kind !== "training" && myLastMode ? (myLastMode === "caravan" ? "caravan" as const : "highscore" as const) : undefined } : undefined;
-  const me = { id: "you", name: playerName, score: null as number | null, playing: isRecording || Boolean(myGame), status: (meLive ? "live" : presenceMode === "invisible" ? "offline" : presenceMode === "away" ? "away" : "online") as PresenceStatus, live: undefined as RoomPresence["live"], game: myGame, you: true, net: undefined as NetProfile | undefined };
+  const me = { id: "you", name: playerName, score: null as number | null, playing: isRecording || Boolean(myGame), status: (meLive ? "live" : presenceMode === "invisible" ? "offline" : presenceMode === "away" ? "away" : "online") as PresenceStatus, live: undefined as RoomPresence["live"], game: myGame, you: true, net: undefined as NetProfile | undefined, lastSeen: undefined as number | undefined };
   // Conexão com cada jogador (barrinhas): ping estimado pelos pontos de referência dos dois.
   const myNet = useNetProfile();
   const avatars = usePublicProfiles([playerId ?? "", ...others.map((o) => o.uid)]);
   const rest = others
-    .map((o) => ({ id: o.uid, name: o.name, score: null as number | null, playing: o.playing, status: o.status, live: o.live, game: o.game, you: false, joinedAt: o.joinedAt, net: o.net as NetProfile | undefined }));
-  // Ranking: 1º, 2º e 3º do ranking do jogo da sala primeiro; os outros na ordem em que chegaram à
-  // sala (quem não tem a chegada gravada, de um Client antigo, vai para o fim). Nome: alfabética.
-  // Players with a 1CC and no podium place come right after the podium.
-  const place = (p: { id: string; you: boolean }) => {
-    const id = p.you ? playerId ?? "" : p.id;
-    return podium.get(id) ?? (oneCredit.players.has(id) ? 4 : 99);
-  };
+    .map((o) => ({ id: o.uid, name: o.name, score: null as number | null, playing: o.playing, status: o.status, live: o.live, game: o.game, you: false, lastSeen: o.lastSeen, joinedAt: o.joinedAt, net: o.net as NetProfile | undefined }));
+  // The game's top 3 stays on top, whatever their status. Below, one section per status: playing,
+  // online (away included) and offline. A top 3 player who is playing or online is listed there too;
+  // an offline one only on top. Playing and online by score (without one, by arrival in the room,
+  // missing on old Clients: last); offline alphabetically.
+  const rankIdOf = (p: { id: string; you: boolean }) => p.you ? playerId ?? "" : p.id;
+  const statusOf = (p: { status: PresenceStatus; playing: boolean; game?: unknown }) =>
+    p.status === "offline" ? "offline" : p.game || p.playing || p.status === "live" ? "playing" : "online";
+  const scoreOf = (p: { id: string; you: boolean }) => onlineScores.get(rankIdOf(p)) ?? -1;
   const arrival = (p: { joinedAt?: number }) => p.joinedAt ?? Number.MAX_SAFE_INTEGER;
-  const sorted = [{ ...me, joinedAt: myJoinedAt }, ...rest].sort((a, b) =>
-    sortBy === "name" ? a.name.localeCompare(b.name) : place(a) - place(b) || arrival(a) - arrival(b) || a.name.localeCompare(b.name));
-  const players = sorted;
+  const everyone = [{ ...me, joinedAt: myJoinedAt }, ...rest];
+  const membersOf = (section: RoomSection) => everyone
+    .filter((p) => section === "podium" ? podium.has(rankIdOf(p))
+      : statusOf(p) === section && !(section === "offline" && podium.has(rankIdOf(p))))
+    .sort((a, b) => (section === "podium" ? (podium.get(rankIdOf(a)) ?? 0) - (podium.get(rankIdOf(b)) ?? 0)
+      : section === "offline" ? 0 : scoreOf(b) - scoreOf(a) || arrival(a) - arrival(b)) || a.name.localeCompare(b.name));
 
   // Clique direito num jogador › Convidar para jogar (treino em dupla online no ShmupX Emulator).
-  const [playerMenu, setPlayerMenu] = useState<{ x: number; y: number; player: (typeof sorted)[number] } | null>(null);
+  const [playerMenu, setPlayerMenu] = useState<{ x: number; y: number; player: (typeof everyone)[number] } | null>(null);
   const closePlayerMenu = useCallback(() => setPlayerMenu(null), []);
   // Dois cliques em quem joga a ranked no ShmupX Emulator: a partida abre no ShmupX Emulator deste
   // PC, em modo telespectador (sem vídeo).
   const casts = useActiveCasts(room);
-  const watchable = (player: (typeof sorted)[number]) => !player.you && !player.live && casts.has(player.id);
-  const startWatch = (player: (typeof sorted)[number]) => {
+  const watchable = (player: (typeof everyone)[number]) => !player.you && !player.live && casts.has(player.id);
+  const startWatch = (player: (typeof everyone)[number]) => {
     const who = { uid: player.id, name: player.name };
     if (gameOpen) showWatchProblem(room, who, "game-open");
     else void watchMatch(room, who);
   };
-  const inviteBlocked = (player: (typeof sorted)[number]): string | null =>
+  const inviteBlocked = (player: (typeof everyone)[number]): string | null =>
     !netplayCertified(room) ? t("{game} ainda não tem treino em dupla", { game: room.title })
     : !launcher.owns("emulator") ? t("Você precisa ter {game} no ShmupX Emulator", { game: room.title })
     : player.status === "offline" ? t("{name} está offline", { name: player.name })
@@ -395,15 +387,6 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
                 </dl>
               </div>
             </div>
-            {/* Jogar é pela ficha (Training ou Ranked); aqui só o Parar jogo, com um jogo aberto. */}
-            {(gameOpen || stopping) && (
-              <div className="game-room-actions">
-                {emulatorMatch && <button type="button" className="secondary-action" onClick={openInGameSettings} title={t("Também abre com F1 dentro do jogo")}>{t("Controle e monitor")}</button>}
-                <button type="button" className="room-action stop stop-action" onClick={stopGame ?? undefined} disabled={stopping || !stopGame}>
-                  <span className="action-icon is-square" aria-hidden="true" />{t(stopping ? "Parando…" : "Parar jogo")}
-                </button>
-              </div>
-            )}
             {comingSoon && <p className="room-soon-note"><span className="coming-soon-tag">{t("Em breve")}</span>{t("Por enquanto, só treino. O Ranked e a live ranked chegam quando o jogo for aprovado.")}</p>}
           </div>
           {/* Destaque à direita: a ficha é o Play Ranked (clique nela); abaixo, as opções da partida. */}
@@ -420,7 +403,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
             {live.state.watch_url && <button type="button" className="text-action" onClick={() => void live.open(live.state.watch_url!)}>{t("Abrir no YouTube")}</button>}
           </p>
         )}
-        {liveHere && live.state.status === "live" && live.state.game_open && live.state.silent && <p className="room-banner warning">{t("Não foi possível capturar o som do sistema: a live está sem áudio do jogo.")}</p>}
+        {liveHere && live.state.status === "live" && live.state.game_open && live.state.silent && <RoomNotice id="live-silent" tone="warning">{t("Não foi possível capturar o som do sistema: a live está sem áudio do jogo.")}</RoomNotice>}
         {/* Live Ranked: primeiro a live entra no ar; só então o jogo abre no modo ranked. */}
         {liveHere && (live.state.status === "preparing" || live.state.status === "connecting" || (live.state.status === "live" && !live.state.game_open)) && (
           <p className="room-banner" role="status">
@@ -429,13 +412,13 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
               : t("Live no ar! Abrindo o jogo no Ranked (1 ficha, sem continue)…")}
           </p>
         )}
-        {liveHere && live.state.status === "failed" && live.state.error && <p className="room-banner warning" role="alert">{t("A live não continuou: {reason}", { reason: t(live.state.error) })}</p>}
-        {liveHere && live.state.status === "idle" && live.state.ended_by_time_limit && <p className="room-banner">{t("A live terminou no limite de 45 minutos.")}</p>}
-        {liveError && <p className="room-banner warning" role="alert">{t(liveError)}</p>}
+        {liveHere && live.state.status === "failed" && live.state.error && <RoomNotice id={`live-failed:${live.state.error}`} tone="warning" role="alert">{t("A live não continuou: {reason}", { reason: t(live.state.error) })}</RoomNotice>}
+        {liveHere && live.state.status === "idle" && live.state.ended_by_time_limit && <RoomNotice id="live-time-limit">{t("A live terminou no limite de 45 minutos.")}</RoomNotice>}
+        {liveError && <RoomNotice id={liveError} tone="warning" role="alert">{t(liveError)}</RoomNotice>}
         {launcher.banners}
         {launcher.dialogs}
         <WatchMatchNotice roomId={room.id} kind="live" />
-        {startError && <p className="room-banner warning" role="alert">{t("A gravação não começou: {reason}", { reason: startError })}</p>}
+        {startError && <RoomNotice id={startError} tone="warning" role="alert">{t("A gravação não começou: {reason}", { reason: startError })}</RoomNotice>}
         {lastRun && <RunOutcome run={lastRun} onOpenRanking={onOpenRanking} />}
 
         <div className="room-chat-panel">
@@ -465,62 +448,73 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
         />
       </div>
 
+      <PlayersPanelResizer />
       <aside className="game-room-players" aria-label={t("Jogadores na sala")} data-tutorial="room-players">
-        <h2>{t("Jogadores na sala ({count})", { count: String(players.length) })}</h2>
-        <label className="room-sort">
-          <span>{t("Ordenar por")}</span>
-          <select value={sortBy} onChange={(event) => setSortBy(event.target.value as SortBy)}>
-            <option value="score">{t("Ranking")}</option>
-            <option value="name">{t("Nome")}</option>
-          </select>
-        </label>
         <ul>
-          {sorted.map((player) => {
-            const rankId = player.you ? playerId ?? "" : player.id;
-            const position = podium.get(rankId) ?? rankPositions.get(rankId);
-            const onlineScore = onlineScores.get(rankId);
+          {SECTION_ORDER.map((section) => {
+            // Every section heading shows, even with nobody in it.
+            const members = membersOf(section);
+            const count = String(members.length);
+            const open = !closedSections.includes(section);
             return (
-            <li key={player.id} className={`room-player ${player.you ? "is-you" : ""} ${player.live ? "is-live" : ""} ${watchable(player) ? "is-watchable" : ""} ${playerMenu?.player.id === player.id ? "is-menu-open" : ""}`}
-              title={player.live ? t("Clique duas vezes para assistir à live de {name}", { name: player.name })
-                : watchable(player) ? t("Clique duas vezes para assistir à partida de {name}", { name: player.name }) : undefined}
-              onContextMenu={player.you ? undefined : (event) => { event.preventDefault(); setPlayerMenu({ x: event.clientX, y: event.clientY, player }); }}
-              onDoubleClick={player.live ? () => void openWatchWindow(room.id, player.id, player.name, t("{name} · ao vivo · {game}", { name: player.name, game: room.title }))
-                : watchable(player) ? () => startWatch(player) : undefined}>
-              <span className="room-player-avatar" aria-hidden="true"><img className="avatar-img" src={avatarOf(avatars, player.you ? playerId : player.id)} alt="" /></span>
-              <span className="room-player-info">
-                <strong className="room-player-name">
-                  <span>{player.name}{player.you && ` ${t("(você)")}`}</span>
-                  <Medal place={podium.get(rankId)} />
-                  <OneCreditEmblem cleared={oneCredit.players.has(rankId)} />
-                </strong>
-                {player.game?.with
-                  ? <small className="room-player-game" title={t("Jogando {game} com {name}", { game: player.game.title, name: player.game.with })}>▶ {t("Jogando {game} com {name}", { game: player.game.title, name: player.game.with })}</small>
-                  : player.game?.kind === "training"
-                  ? <small className="room-player-game" title={t("Treinando {game}", { game: player.game.title })}>▶ {t("Treinando {game}", { game: player.game.title })}</small>
-                  : player.game
-                  ? <small className="room-player-game" title={t("Jogando {game}", { game: player.game.title })}>
-                      ▶ {t("Jogando {game}", { game: player.game.title })}
-                      {player.game.kind && <span className={`room-player-kind is-${player.game.kind}`}>{t(KIND_LABEL[player.game.kind])}{player.game.mode && ` ${MODE_LABEL[player.game.mode]}`}</span>}
-                      {watchable(player) && <span className="room-player-watch" aria-label={t("Dá para assistir")}>👁</span>}
-                    </small>
-                  // Sem jogo aberto: online, "Disponível para jogar" (verde); ausente ou offline, o status.
-                  : player.status === "away" || player.status === "offline"
-                  ? <small className={`room-player-idle is-${player.status}`}>{t(STATUS_LABEL[player.status])}</small>
-                  : <small className="room-player-idle is-available">{t("Disponível para jogar")}</small>}
-              </span>
-              <span className="room-player-state is-stacked">
-                <span className="room-player-status">
-                  {!player.you && player.status !== "offline" && <ConnectionBars ping={estimatePing(myNet, player.net)} />}
-                  {player.status === "live"
-                    ? <span className="live-badge" role="img" aria-label={t("Ao vivo")} title={t("Ao vivo")}>LIVE</span>
-                    : <>
-                      {position ? <span className="room-player-rank" title={t("{n}º no ranking online deste jogo ({mode})", { n: String(position), mode: MODE_LABEL[mode === "caravan" ? "caravan" : "highscore"] })}>#{position}</span> : null}
-                      <span className={`presence-dot is-${player.status}`} role="img" aria-label={t(STATUS_LABEL[player.status])} title={t(STATUS_LABEL[player.status])} />
-                    </>}
-                </span>
-                {onlineScore !== undefined && <span className={`room-player-score ${position === 1 ? "is-first" : ""}`} title={t("Pontuação no ranking online deste jogo ({mode})", { mode: MODE_LABEL[mode === "caravan" ? "caravan" : "highscore"] })}>{Math.trunc(onlineScore).toLocaleString(locale)}</span>}
-              </span>
-            </li>
+              <Fragment key={section}>
+                <li className="room-players-section">
+                  <h2>
+                    <button type="button" aria-expanded={open} onClick={() => togglePanelSection(section)}>
+                      <span>{t(SECTION_TITLE[section], { count })}</span>
+                      <span className="room-players-chevron" aria-hidden="true" />
+                    </button>
+                  </h2>
+                </li>
+                {open && members.map((player) => {
+                const rankId = player.you ? playerId ?? "" : player.id;
+                const position = podium.get(rankId) ?? rankPositions.get(rankId);
+                const onlineScore = onlineScores.get(rankId);
+                return (
+                <li key={player.id} className={`room-player ${player.you ? "is-you" : ""} ${player.live ? "is-live" : ""} ${watchable(player) ? "is-watchable" : ""} ${playerMenu?.player.id === player.id ? "is-menu-open" : ""} ${player.status === "offline" ? "is-offline" : ""}`}
+                  title={player.live ? t("Clique duas vezes para assistir à live de {name}", { name: player.name })
+                    : watchable(player) ? t("Clique duas vezes para assistir à partida de {name}", { name: player.name }) : undefined}
+                  onContextMenu={player.you ? undefined : (event) => { event.preventDefault(); setPlayerMenu({ x: event.clientX, y: event.clientY, player }); }}
+                  onDoubleClick={player.live ? () => void openWatchWindow(room.id, player.id, player.name, t("{name} · ao vivo · {game}", { name: player.name, game: room.title }))
+                    : watchable(player) ? () => startWatch(player) : undefined}>
+                  <span className="room-player-avatar" aria-hidden="true"><img className="avatar-img" src={avatarOf(avatars, player.you ? playerId : player.id)} alt="" /></span>
+                  <span className="room-player-info">
+                    <strong className="room-player-name">
+                      <span>{player.name}{player.you && ` ${t("(você)")}`}</span>
+                      <Medal place={podium.get(rankId)} />
+                      <OneCreditEmblem cleared={oneCredit.players.has(rankId)} />
+                    </strong>
+                    {player.game?.with
+                      ? <small className="room-player-game" title={t("Jogando {game} com {name}", { game: player.game.title, name: player.game.with })}>▶ {t("Jogando {game} com {name}", { game: player.game.title, name: player.game.with })}</small>
+                      : player.game?.kind === "training"
+                      ? <small className="room-player-game" title={t("Treinando {game}", { game: player.game.title })}>▶ {t("Treinando {game}", { game: player.game.title })}</small>
+                      : player.game
+                      ? <small className="room-player-game" title={t("Jogando {game}", { game: player.game.title })}>
+                          ▶ {t("Jogando {game}", { game: player.game.title })}
+                          {player.game.kind && <span className={`room-player-kind is-${player.game.kind}`}>{t(KIND_LABEL[player.game.kind])}{player.game.mode && ` ${MODE_LABEL[player.game.mode]}`}</span>}
+                          {watchable(player) && <span className="room-player-watch" aria-label={t("Dá para assistir")}>👁</span>}
+                        </small>
+                      // Sem jogo aberto: online, "Disponível para jogar" (verde); ausente ou offline, o status.
+                      : player.status === "away" || player.status === "offline"
+                      ? <small className={`room-player-idle is-${player.status}`}>{player.status === "offline" && player.lastSeen ? lastOnlineText(Date.now() - player.lastSeen, t) : t(STATUS_LABEL[player.status])}</small>
+                      : <small className="room-player-idle is-available">{t("Disponível para jogar")}</small>}
+                  </span>
+                  <span className="room-player-state is-stacked">
+                    <span className="room-player-status">
+                      {!player.you && player.status !== "offline" && <ConnectionBars ping={estimatePing(myNet, player.net)} />}
+                      {player.status === "live"
+                        ? <span className="live-badge" role="img" aria-label={t("Ao vivo")} title={t("Ao vivo")}>LIVE</span>
+                        : <>
+                          {position ? <span className="room-player-rank" title={t("{n}º no ranking online deste jogo ({mode})", { n: String(position), mode: MODE_LABEL[mode === "caravan" ? "caravan" : "highscore"] })}>#{position}</span> : null}
+                          <span className={`presence-dot is-${player.status}`} role="img" aria-label={t(STATUS_LABEL[player.status])} title={t(STATUS_LABEL[player.status])} />
+                        </>}
+                    </span>
+                    {onlineScore !== undefined && <span className={`room-player-score ${position === 1 ? "is-first" : ""}`} title={t("Pontuação no ranking online deste jogo ({mode})", { mode: MODE_LABEL[mode === "caravan" ? "caravan" : "highscore"] })}>{Math.trunc(onlineScore).toLocaleString(locale)}</span>}
+                  </span>
+                </li>
+                );
+                })}
+              </Fragment>
             );
           })}
           <li className={`room-player is-bot ${robotxReady ? "" : "is-soon"}`} title={robotxReady ? t("Mencione @RobotX no chat para perguntar sobre o jogo.") : t("O RobotX ainda não chegou a esta sala.")}>

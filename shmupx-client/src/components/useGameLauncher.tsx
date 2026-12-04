@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import RoomNotice from "./RoomNotice";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "../i18n";
@@ -430,8 +431,8 @@ export function useGameLauncher(room: GameRoom, { onLive, recordingWindowed = fa
   </>;
 
   const banners: ReactNode = <>
-    {error && <p className="room-banner warning" role="alert">{t(error)}</p>}
-    {notice && <p className="room-banner" role="status">{notice}</p>}
+    {error && <RoomNotice id={error} tone="warning" role="alert" onClose={() => setError(null)}>{t(error)}</RoomNotice>}
+    {notice && <RoomNotice id={notice} onClose={() => setNotice(null)}>{notice}</RoomNotice>}
   </>;
 
   return {

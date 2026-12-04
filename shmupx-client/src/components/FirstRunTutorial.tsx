@@ -33,16 +33,20 @@ function playedBefore() {
   try { return Object.keys(readRoomPlays()).length > 0; } catch { return false; }
 }
 
+/** Off for now, may come back: set to true to open the tutorial on its own again. */
+const AUTO_START_TUTORIAL: boolean = false;
+
 /**
- * Abre o tutorial uma vez, depois do primeiro login (catálogo carregado). Quem já tem biblioteca e
- * já jogou neste PC não vê sozinho; "Rever tutorial" (Configurações › Interface) abre de novo.
+ * Abre o tutorial uma vez, depois do primeiro login (catálogo carregado), se `AUTO_START_TUTORIAL`.
+ * Quem já tem biblioteca e já jogou neste PC não vê sozinho; "Rever tutorial" (Configurações ›
+ * Interface) abre quando o jogador pedir.
  */
 export function useFirstRunTutorial(uid: string, rooms: GameRoom[]) {
   const playable = usePlatformOwnership();
   const [topic, setTopic] = useState<TutorialTopic | null>(null);
   const loaded = rooms.length > 0;
   useEffect(() => {
-    if (!loaded || readTutorialStatus(uid) || (playable.anyLibrary && playedBefore())) return;
+    if (!AUTO_START_TUTORIAL || !loaded || readTutorialStatus(uid) || (playable.anyLibrary && playedBefore())) return;
     const timer = window.setTimeout(() => setTopic("full"), 700);
     return () => window.clearTimeout(timer);
     // Decide uma vez por login, quando o catálogo chega.
@@ -177,7 +181,7 @@ function flowStep(id: FlowStep, stage: Stage, topic: TutorialTopic): Omit<StepIn
     case "go-collection": return { code: importing ? "1.1" : stage === "controller" ? "2.1" : "3.1", index: 1, target: "crumb-collection", hand: true, block: true,
       title: "Volte para a coleção", text: "Toque em Minhas coleções para ver os seus jogos." };
     case "import-source": return { code: "1.2", index: 2, target: "import-sources", hand: true, block: true, point: ".import-card:nth-child(2) .import-card-cta",
-      title: "De onde vêm os seus jogos?", text: "Em Steam, toque em Importar agora. Em Emulador, toque em Importar ROMs: o ShmupX lê os ROMs (.zip) da pasta roms, ao lado do ShmupX." };
+      title: "De onde vêm os seus jogos?", text: "Em Steam, toque em Conectar. Em Emulador, toque em Importar ROMs: o ShmupX lê os ROMs (.zip) da pasta roms, ao lado do ShmupX." };
     case "import-run": return { code: "1.3", index: 3, target: "import-run", hand: true, block: true,
       title: "Leia a sua biblioteca", text: "Toque aqui. O ShmupX procura os jogos sozinho e marca na coleção os que você tem." };
     case "import-scanning": return { code: "1.3", index: 3, target: "import-dialog", hand: false, block: true,

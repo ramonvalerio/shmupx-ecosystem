@@ -1,3 +1,4 @@
+import PlayersPanelResizer from "./PlayersPanelResizer";
 import { useI18n } from "../i18n";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -563,7 +564,6 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
                     <img src={avatarOf(profiles, record.uid)} alt="" />
                     <span className="rk-who">
                       <strong>{nick}</strong>
-                      {online_ && record.verified === false && <span className="rk-review" title={t("Resultado em revisão")}> *</span>}
                       {sub && <small>{sub}</small>}
                     </span>
                     {record.you && online_ && <span className="rk-tag is-you">{t("Você")}</span>}
@@ -601,15 +601,11 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
               );
             })}
           </ol>
-          {online_ && onlineRecords.some((record) => record.verified === false) && (
-            <footer className="rk-table-foot">
-              <span><span className="rk-review">*</span> {t("Resultado em revisão pela equipe ShmupX")}</span>
-            </footer>
-          )}
           {scope === "local" && localRecords.length > 0 && <p className="muted room-ranking-note">{t("Todas as suas runs válidas deste jogo neste PC. Só o seu recorde vai para o ranking online.")}</p>}
         </div>
       </div>
 
+      <PlayersPanelResizer />
       <aside className="room-ranking-details rk-details" aria-label={t("Detalhes do registro")}>
         <h2>{t("DETALHES DO REGISTRO")}</h2>
         {current ? (() => {

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import RoomNotice from "./RoomNotice";
 import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../i18n";
 import { dismissWatch, stopWatching, useWatchState, type WatchKind, type WatchProblem, type WatchState } from "../data/watchMatch";
@@ -185,9 +186,9 @@ export default function WatchMatchNotice({ roomId, kind }: { roomId: string; kin
     return <WatchProblemDialog problem={watch.problem} kind={kind} name={watch.name} game={watch.game} onClose={dismissWatch} />;
   }
   return (
-    <p className="room-banner watch-banner" role="status">
+    <RoomNotice id={`${watch.kind}:${watch.name}:${watch.status}`} tone="watch-banner">
       <span>{statusText(watch, t)}</span>
       {watch.status !== "opening" && <button type="button" className="text-action" onClick={stopWatching}>{t(watch.status === "ended" ? "Fechar a janela" : "Parar de assistir")}</button>}
-    </p>
+    </RoomNotice>
   );
 }

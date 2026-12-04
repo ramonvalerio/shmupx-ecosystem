@@ -11,7 +11,7 @@ import DialogClose from "./DialogClose";
 import { errorMessage } from "../data/errorMessage";
 
 const SOURCES = [
-  { id: "steam", title: "Steam", icon: "S", detail: "Biblioteca da Steam", short: "Importe os jogos instalados na sua Steam.", cta: "Importar agora", body: "Leia os jogos instalados na Steam deste computador para marcar na coleção os que você tem." },
+  { id: "steam", title: "Steam", icon: "S", detail: "Biblioteca da Steam", short: "Importe os jogos instalados na sua Steam.", cta: "Conectar", body: "Leia os jogos instalados na Steam deste computador para marcar na coleção os que você tem." },
   { id: "emulator", title: "Emulador", icon: "E", detail: "ROMs do ShmupX Emulator", short: "Importe os ROMs (.zip) da pasta roms, ao lado do ShmupX.", cta: "Importar ROMs", body: "Leia os ROMs da pasta roms para marcar na coleção os jogos que você tem. Eles abrem no ShmupX Emulator." },
   { id: "mister", title: "MiSTer FPGA", icon: "M", detail: "Jogos do MiSTer na rede", short: "Importe os jogos do seu MiSTer pela rede.", cta: "Conectar MiSTer", body: "Informe o IP do MiSTer (Menu › Sistema mostra o endereço). Os jogos de arcade, Mega Drive e Neo Geo dele que têm sala no ShmupX ficam marcados na coleção, e as partidas valem para o ranking." },
 ] as const;
@@ -34,9 +34,8 @@ export default function ImportGamesDialog({ onClose, onViewCollection, rooms = [
   const source = SOURCES.find((candidate) => candidate.id === sourceId);
   const playable = usePlatformOwnership();
   const emulatorLibrary = useEmulatorLibrary().library;
-  /** Cartão com ação em andamento (importar, escolher a pasta, atualizar). */
+  /** Cartão com ação em andamento (importar, escolher a pasta). */
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   /** Motivo, em português, de a última ação de um cartão não ter dado certo. */
   const [cardError, setCardError] = useState<{ id: string; message: string } | null>(null);
   /** Importou alguma biblioteca nesta janela (o tutorial passa ao "Jogos importados!"). */
@@ -47,13 +46,12 @@ export default function ImportGamesDialog({ onClose, onViewCollection, rooms = [
     return { owned: tagged.filter((tag) => tag.owned).length, total: tagged.length };
   }
   /** Roda a ação do cartão, marcando-o como ocupado e guardando o erro, se houver. */
-  async function run(id: string, action: () => Promise<void>, refresh = false) {
+  async function run(id: string, action: () => Promise<void>) {
     setBusyId(id);
-    setRefreshing(refresh);
     setCardError(null);
     try { await action(); }
     catch (error) { setCardError({ id, message: errorMessage(error) }); }
-    finally { setBusyId(null); setRefreshing(false); }
+    finally { setBusyId(null); }
   }
   /** Steam: lê os jogos instalados e já importa, direto no cartão. */
   const importSteamNow = () => run("steam", async () => {
@@ -66,7 +64,6 @@ export default function ImportGamesDialog({ onClose, onViewCollection, rooms = [
     await importEmulator();
     setImportedHere(true);
   });
-  const refreshLibrary = (id: PlayOn) => run(id, async () => { await playable.library(id).refresh(rooms); }, true);
   function back() { if (sourceId) setSourceId(null); else onClose(); }
   const dialogRef = useDialogFocus(true, back);
   useEffect(() => { dialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus(); }, [sourceId, dialogRef]);
@@ -85,10 +82,6 @@ export default function ImportGamesDialog({ onClose, onViewCollection, rooms = [
             const busy = busyId === item.id;
             const locked = busyId !== null;
             const error = cardError?.id === item.id ? cardError.message : null;
-            const actions = connected && <div className="import-card-row">
-              <button type="button" className="import-card-secondary" disabled={locked} onClick={() => void refreshLibrary(id)} title={t("Lê de novo e importa os jogos instalados depois da última vez")}>{t(busy && refreshing ? "Atualizando…" : "Atualizar")}</button>
-              <button type="button" className="import-card-secondary" disabled={locked} onClick={() => { setCardError(null); lib.disconnect(); }}>{t("Desconectar")}</button>
-            </div>;
             return <article key={item.id} className={`import-card is-${state}`}>
               <SourceIcon id={item.id} />
               <h3>{t(item.title)}</h3>
@@ -103,10 +96,10 @@ export default function ImportGamesDialog({ onClose, onViewCollection, rooms = [
               {error && <p className="import-card-error" role="alert">{t(error)}</p>}
               <div className="import-card-foot">
                 {item.id === "steam" && !connected && <button type="button" className="import-card-cta" disabled={locked} onClick={() => void importSteamNow()}>{t(busy ? "Importando…" : item.cta)}</button>}
-                {item.id === "emulator" && !connected && <button type="button" className="import-card-cta" disabled={locked} onClick={() => void importRoms()}>{t(busy && !refreshing ? "Importando…" : item.cta)}</button>}
+                {item.id === "steam" && connected && <button type="button" className="import-card-secondary" disabled={locked} onClick={() => { setCardError(null); lib.disconnect(); }}>{t("Desconectar")}</button>}
+                {item.id === "emulator" && !connected && <button type="button" className="import-card-cta" disabled={locked} onClick={() => void importRoms()}>{t(busy ? "Importando…" : item.cta)}</button>}
                 {item.id === "emulator" && <button type="button" className="import-card-secondary" onClick={() => void openRomsFolder().catch((error) => setCardError({ id: item.id, message: errorMessage(error) }))}>{t("Abrir pasta de ROMs")}</button>}
                 {item.id === "mister" && <button type="button" className="import-card-cta" disabled={locked} onClick={() => setSourceId(item.id)}>{t(connected ? "Gerenciar" : item.cta)}</button>}
-                {actions}
               </div>
             </article>;
           })}</div>

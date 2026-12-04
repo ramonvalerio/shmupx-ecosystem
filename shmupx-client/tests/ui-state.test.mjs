@@ -343,3 +343,64 @@ test("progress cell joins loop and stage, and ALL replaces the stage once cleare
   assert.equal(format({ loop: 2 }), null);
   assert.equal(format({}), null);
 });
+
+const recovery = await sourceModule("../src/auth/loginRecovery.ts");
+function memoryStorage() {
+  const items = new Map();
+  return { getItem: (key) => items.get(key) ?? null, setItem: (key, value) => items.set(key, String(value)), removeItem: (key) => items.delete(key) };
+}
+function freshStorage() {
+  Object.defineProperty(globalThis, "localStorage", { value: memoryStorage(), configurable: true, writable: true });
+  Object.defineProperty(globalThis, "sessionStorage", { value: memoryStorage(), configurable: true, writable: true });
+}
+
+test("a step that never settles is rejected, a settled one passes through", async () => {
+  await assert.rejects(recovery.withDeadline(new Promise(() => {}), 5, "sign-in"), (error) => error instanceof recovery.AuthStallError && error.step === "sign-in");
+  assert.equal(await recovery.withDeadline(Promise.resolve(7), 50, "sign-in"), 7);
+  await assert.rejects(recovery.withDeadline(Promise.reject(new Error("boom")), 50, "profile"), /boom/);
+});
+test("a stuck sign-in switches to safe storage at once and never loops", () => {
+  freshStorage();
+  assert.equal(recovery.usesSafeStorage(), false);
+  assert.equal(recovery.prepareRecovery("sign-in", 1000), "reload-safe-storage");
+  assert.equal(recovery.usesSafeStorage(), true);
+  assert.equal(recovery.takeRecoveryNotice(), recovery.RECOVERED_MESSAGE);
+  assert.equal(recovery.takeRecoveryNotice(), undefined);
+  assert.equal(recovery.prepareRecovery("sign-in", 2000), "reload-safe-storage");
+  assert.equal(recovery.prepareRecovery("sign-in", 3000), "give-up");
+  assert.equal(recovery.prepareRecovery("sign-in", 3000 + 31 * 60_000), "reload-safe-storage");
+});
+test("a startup stall keeps the saved session on the first reload", () => {
+  freshStorage();
+  assert.equal(recovery.prepareRecovery("startup", 1000), "reload");
+  assert.equal(recovery.usesSafeStorage(), false);
+  assert.equal(recovery.prepareRecovery("startup", 2000), "reload-safe-storage");
+  recovery.clearStalls();
+  assert.equal(recovery.prepareRecovery("profile", 3000), "reload");
+});
+test("without storage to count stalls there is no reload", () => {
+  freshStorage();
+  globalThis.localStorage.setItem = () => { throw new Error("full"); };
+  assert.equal(recovery.prepareRecovery("sign-in", 1000), "give-up");
+});
+
+const panel = await sourceModule("../src/data/playersPanelState.ts");
+test("the saved player panel stays within limits and survives bad data", () => {
+  assert.deepEqual(panel.parsePlayersPanel(null), { width: 336, closed: [] });
+  assert.deepEqual(panel.parsePlayersPanel("{broken"), { width: 336, closed: [] });
+  assert.deepEqual(panel.parsePlayersPanel('{"width":9999,"closed":["offline",3]}'), { width: 560, closed: ["offline"] });
+  assert.equal(panel.clampPanelWidth(10), 260);
+});
+
+const lastOnline = await sourceModule("../src/data/lastOnline.ts");
+test("last online reads like Steam", () => {
+  const hour = 3_600_000, day = 24 * hour;
+  const text = (ms) => lastOnline.lastOnlineParts(ms).map(({ count, unit }) => `${count} ${unit}`).join(" + ");
+  assert.equal(text(0), "1 minute");
+  assert.equal(text(17 * hour + 5000), "17 hour");
+  assert.equal(text(day + 10 * hour), "1 day + 10 hour");
+  assert.equal(text(4 * day), "4 day");
+  assert.equal(text(15 * day), "2 week");
+  assert.equal(text(250 * day), "8 month");
+  assert.equal(text(3 * 365 * day + day), "3 year");
+});

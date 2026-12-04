@@ -5,14 +5,16 @@ import { defaultEmulatorSettings, useEmulatorSettings } from "../data/emulatorSe
 import { useDialogFocus } from "./useDialogFocus";
 import DialogClose from "./DialogClose";
 import GameVideoPanel from "./GameVideoPanel";
+import EmulatorDialogTabs, { type EmulatorDialog } from "./EmulatorDialogTabs";
 
 /**
  * Vídeo do jogo (clique na tela do gabinete em Minhas coleções e na sala): o painel de vídeo
  * (GameVideoPanel) com o gabinete do jogo, as mesmas opções de Configurações › Emulador, salvas na
  * hora. Fecha no X, no Esc ou clicando fora.
  */
-export default function GameVideoDialog({ onClose, art, game, cabinet }: {
+export default function GameVideoDialog({ onClose, onSwitch, art, game, cabinet }: {
   onClose: () => void;
+  onSwitch: (next: EmulatorDialog) => void;
   art?: string;
   game?: string;
   /** O gabinete do jogo com a prévia na tela (quem abre a modal desenha o gabinete). */
@@ -28,7 +30,8 @@ export default function GameVideoDialog({ onClose, art, game, cabinet }: {
         <header className="am-head">
           <div>
             <h2 id="game-video-title">{t("Vídeo do jogo")}</h2>
-            <p>{t("Como os jogos de arcade abrem neste computador. Vale a partir do próximo jogo aberto.")}</p>
+            <p>{t("Como os jogos de arcade abrem neste computador. No monitor de PC moderno, a tela muda na hora; nos outros, no próximo jogo.")}</p>
+            <EmulatorDialogTabs current="video" onSwitch={onSwitch} />
           </div>
           <DialogClose onClick={onClose} />
         </header>

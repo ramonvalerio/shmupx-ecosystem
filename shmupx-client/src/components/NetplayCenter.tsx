@@ -113,6 +113,8 @@ function noticeFor(reason: string, partner: string, game: string, t: Translate):
         text: t("Algo impediu {game} de abrir agora.", { game }),
         steps: [t("Confira se o jogo abre no Play Training."), t("Depois, convide de novo.")],
       };
+    // A canceled invite needs no dialog: the invite card in the chat of both players already says it.
+    case "canceled":
     case "local_exit":
     case "closed":
     case "replaced":

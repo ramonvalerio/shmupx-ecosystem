@@ -1,16 +1,15 @@
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { GameRoom } from "../types/room";
 import { useGameArt } from "../data/gameArt";
-import { createPortal } from "react-dom";
 import { setCabinetMuted, setCabinetVolume, useCabinetMuted, useCabinetVolume, useGameVideo } from "../data/gameVideo";
-import { useDialogFocus } from "./useDialogFocus";
 import { useI18n } from "../i18n";
 import { useControlMapping, type ControlId } from "../data/emulatorControls";
 import { useEngineCapture } from "../data/engineCapture";
 import { useCabinetPanel, type LeverGeometry } from "./cabinetPanel";
+import type { EmulatorDialog } from "./EmulatorDialogTabs";
 import EmulatorControlsDialog from "./EmulatorControlsDialog";
 import GameVideoDialog from "./GameVideoDialog";
-import DialogClose from "./DialogClose";
+import { ExpandIcon, SpeakerIcon, VideoModal } from "./VideoModal";
 
 /**
  * Monitor TATE (vertical) quando a arte do jogo é mais alta que larga: as artes de jogos de tela
@@ -68,15 +67,6 @@ function useWindowActive() {
     };
   }, []);
   return active;
-}
-
-function SpeakerIcon({ silent }: { silent: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" />
-      {silent ? <path d="M17 9l5 6M22 9l-5 6" /> : <path d="M17 8.5a5 5 0 0 1 0 7M19.5 6a8.5 8.5 0 0 1 0 12" />}
-    </svg>
-  );
 }
 
 /**
@@ -160,40 +150,10 @@ function CabinetVideo({ src, paused, resume, onFail, onExpand, onClick }: { src:
         <input className="cabinet-volume" type="range" min={0} max={1} step={0.05} value={silent ? 0 : volume} aria-label={t("Volume do vídeo")} title={t("Volume do vídeo")}
           onChange={(event) => { const next = Number(event.target.value); setCabinetVolume(next); if (next > 0 && silent) { setBlocked(false); setCabinetMuted(false); } }} />
         <button type="button" className="cabinet-control cabinet-expand" aria-label={t("Ver o vídeo grande")} title={t("Ver o vídeo grande")} onClick={expand}>
-          <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
-          </svg>
+          <ExpandIcon />
         </button>
       </div>
     </div>
-  );
-}
-
-/**
- * Vídeo do jogo grande, numa janela no centro: controles do player (volume, avanço), com o volume
- * e o som do gabinete. Fecha no X, no Esc ou clicando fora.
- */
-function VideoModal({ title, src, start, onClose }: { title: string; src: string; start: number; onClose: (time: number) => void }) {
-  const { t } = useI18n();
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  // Fecha informando onde o vídeo parou, para o gabinete continuar dali.
-  const close = () => onClose(videoRef.current?.currentTime ?? start);
-  const ref = useDialogFocus(true, close);
-  const muted = useCabinetMuted();
-  const volume = useCabinetVolume();
-  return createPortal(
-    <div className="controller-dialog-backdrop video-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={t("Vídeo de {game}", { game: title })} tabIndex={-1} className="video-modal">
-        <header>
-          <strong>{title}</strong>
-          <DialogClose onClick={close} />
-        </header>
-        <video src={src} controls autoPlay loop playsInline
-          ref={(video) => { videoRef.current = video; if (video && !video.dataset.ready) { video.dataset.ready = "1"; video.currentTime = start; video.volume = volume; video.muted = muted; } }}
-          onVolumeChange={(event) => { setCabinetVolume(event.currentTarget.volume); setCabinetMuted(event.currentTarget.muted); }} />
-      </div>
-    </div>,
-    document.body,
   );
 }
 
@@ -209,8 +169,8 @@ function VideoModal({ title, src, start, onClose }: { title: string; src: string
 export function ArcadeCabinet({ room, className = "", video: withVideo = false, controls = false, screen: screenContent, active = true }: { room: GameRoom; className?: string; video?: boolean; controls?: boolean; screen?: ReactNode; active?: boolean }) {
   const { t } = useI18n();
   const art = useGameArt(room);
-  const [configuring, setConfiguring] = useState(false);
-  const [monitorOpen, setMonitorOpen] = useState(false);
+  // Controls or game video: one dialog at a time, each with the buttons to switch to the other.
+  const [dialog, setDialog] = useState<EmulatorDialog | null>(null);
   const windowActive = useWindowActive();
   const live = controls && windowActive && active;
   const { merged } = useControlMapping();
@@ -218,6 +178,8 @@ export function ArcadeCabinet({ room, className = "", video: withVideo = false, 
   const { pressed, lever } = useCabinetPanel(merged, held, LEVER, live);
   const press = (id: ControlId) => (pressed.has(id) ? "is-pressed" : "");
   const video = useGameVideo(room, withVideo);
+  const cabinetMuted = useCabinetMuted();
+  const cabinetVolume = useCabinetVolume();
   const [videoFailed, setVideoFailed] = useState(false);
   const [modalStart, setModalStart] = useState<number | null>(null);
   const [resume, setResume] = useState<{ time: number } | null>(null);
@@ -233,12 +195,22 @@ export function ArcadeCabinet({ room, className = "", video: withVideo = false, 
   const id = (name: string) => `${name}-${uid}`;
   return (
     <>
-    {configuring && <EmulatorControlsDialog onClose={() => setConfiguring(false)} />}
-    {monitorOpen && <GameVideoDialog art={art.src} game={room.title} onClose={() => setMonitorOpen(false)}
+    {dialog === "controls" && <EmulatorControlsDialog onClose={() => setDialog(null)} onSwitch={setDialog} />}
+    {dialog === "video" && <GameVideoDialog art={art.src} game={room.title} onClose={() => setDialog(null)} onSwitch={setDialog}
       cabinet={(preview) => <ArcadeCabinet room={room} className="am-cabinet" screen={preview} />} />}
-    {showVideo && modalStart !== null && <VideoModal title={room.title} src={video!} start={modalStart} onClose={(time) => { setResume({ time }); setModalStart(null); }} />}
+    {showVideo && modalStart !== null && (
+      <VideoModal
+        title={room.title}
+        src={video!}
+        start={modalStart}
+        initialMuted={cabinetMuted}
+        initialVolume={cabinetVolume}
+        onVolumeChange={(nextVolume, nextMuted) => { setCabinetVolume(nextVolume); setCabinetMuted(nextMuted); }}
+        onClose={(time) => { setResume({ time }); setModalStart(null); }}
+      />
+    )}
     <svg className={`arcade-cabinet ${tate ? "is-tate" : ""} ${controls ? "is-configurable" : ""} ${className}`} viewBox="22 0 276 327" role="img" aria-label={room.title}
-      onClick={controls ? (event) => { if ((event.target as Element).closest("[data-cabinet-screen]")) setMonitorOpen(true); else setConfiguring(true); } : undefined}>
+      onClick={controls ? (event) => { setDialog((event.target as Element).closest("[data-cabinet-screen]") ? "video" : "controls"); } : undefined}>
       {controls && <title>{t("Clique para configurar os controles")}</title>}
       {/* Inspirado no Sega Astro City: corpo claro de cantos redondos, marquise iluminada (sem texto),
           monitor fundo em moldura escura, painel preto largo e porta da ficha embaixo. */}
@@ -267,7 +239,7 @@ export function ArcadeCabinet({ room, className = "", video: withVideo = false, 
         : showVideo
         // Sem clip-path no foreignObject: o Chromium deixa de entregar o mouse aos controles. O canto
         // arredondado da tela vem do CSS (.cabinet-video).
-        ? <foreignObject {...screen}><CabinetVideo src={video!} paused={!active || modalStart !== null || configuring || monitorOpen}resume={resume} onFail={() => setVideoFailed(true)} onExpand={setModalStart} onClick={controls ? () => setMonitorOpen(true) : undefined} /></foreignObject>
+        ? <foreignObject {...screen}><CabinetVideo src={video!} paused={!active || modalStart !== null || dialog !== null} resume={resume} onFail={() => setVideoFailed(true)} onExpand={setModalStart} onClick={controls ? () => setDialog("video") : undefined} /></foreignObject>
         : <image className={art.grayscale ? "is-not-owned" : ""} href={art.src} {...screen} preserveAspectRatio="xMidYMid meet" clipPath={`url(#${id("screen")})`} onError={art.onError} />}
       <rect {...screen} fill={`url(#${id("glass")})`} pointerEvents="none" />
       </g>

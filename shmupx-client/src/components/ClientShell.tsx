@@ -1,5 +1,5 @@
 import { useI18n } from "../i18n";
-import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { GameRoom } from "../types/room";
@@ -28,6 +28,7 @@ import { DEFAULT_AVATAR, useMyPublicProfile } from "../data/publicProfile";
 import { savePresenceMode, usePresenceMode } from "../data/presenceMode";
 import PlayerStatus from "./PlayerStatus";
 import { visibleDialog } from "./navigationInput";
+import { usePlayersPanel } from "../data/playersPanel";
 import FirstRunTutorial, { useFirstRunTutorial, type TutorialTopic } from "./FirstRunTutorial";
 import HowToUseDialog from "./HowToUseDialog";
 import GameControlButton from "./GameControlButton";
@@ -43,6 +44,8 @@ const openRoomsKey = (uid: string) => `shmupx.client.openRooms.v1.${uid}`;
 const MAX_OPEN_ROOMS = 5;
 /** Alvos do tutorial no menu do topo: Minhas coleções, o jogo (sala) e o Ranking dele. */
 const CRUMB_TARGETS = ["crumb-collection", "crumb-room", "crumb-ranking"];
+/** The room's Events tab is not open to players yet: its crumb shows as "coming soon" and does nothing. */
+const EVENTS_TAB_RELEASED = false;
 
 /**
  * Uma tela do palco (Coleção, sala, Ranking, Eventos), que fica montada ao trocar de aba. Escondida,
@@ -169,6 +172,8 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
   const [closingRoomId, setClosingRoomId] = useState<string | null>(null);
   const closingRoom = rooms.find((room) => room.id === closingRoomId) ?? null;
   const closeDialogRef = useDialogFocus(closingRoom !== null, () => setClosingRoomId(null));
+  // The player panel width also sizes the START GAME button above it.
+  const playersPanel = usePlayersPanel();
   // Tutorial da primeira vez (importar os jogos e jogar), uma vez por conta neste PC.
   const tutorial = useFirstRunTutorial(profile.uid, rooms);
 
@@ -283,7 +288,7 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
   const startRoom = activeRoom ?? selectedRoom;
   function showGameRoom(id: string) { if (openRoomIds.includes(id)) showRoom(id); else openGame(id); }
   const crumbRoom = isLibrary ? activeRoom ?? selectedRoom : null;
-  const crumbs: { label: string; onClick: () => void; current: boolean }[] = [{ label: t("Minhas coleções"), onClick: showCollection, current: isLibrary && !activeRoom }];
+  const crumbs: { label: string; onClick: () => void; current: boolean; soon?: boolean }[] = [{ label: t("Minhas coleções"), onClick: showCollection, current: isLibrary && !activeRoom }];
   if (crumbRoom) {
     const inRoom = activeRoom !== null;
     const inRanking = inRoom && rankingRoomIds.includes(crumbRoom.id);
@@ -293,7 +298,7 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
     if (isSupported(crumbRoom)) {
       crumbs.push({ label: t("Ranking"), onClick: () => (inRoom ? setRanking(crumbRoom.id, true) : openGame(crumbRoom.id, "ranking")), current: inRanking });
       // Eventos: depois do Ranking. Fora da sala, abre a sala já nessa aba.
-      crumbs.push({ label: t("Eventos"), onClick: () => (inRoom ? setEvents(crumbRoom.id, true) : openGame(crumbRoom.id, "events")), current: inEvents });
+      crumbs.push({ label: t("Eventos"), onClick: () => (inRoom ? setEvents(crumbRoom.id, true) : openGame(crumbRoom.id, "events")), current: inEvents && EVENTS_TAB_RELEASED, soon: !EVENTS_TAB_RELEASED });
     }
   }
 
@@ -317,7 +322,7 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
   }, [section, activeRoomId, rankingRoomIds, eventsRoomIds, bigPicture.active]);
 
   return (
-    <main ref={bigPicture.rootRef} className={`client-shell theme-${preferences.appearance} ${preferences.compact ? "dense-collection" : ""} ${bigPicture.active ? "big-picture" : ""}`}>
+    <main ref={bigPicture.rootRef} style={{ "--players-panel-width": `min(${playersPanel.width}px, 45vw)` } as CSSProperties} className={`client-shell theme-${preferences.appearance} ${preferences.compact ? "dense-collection" : ""} ${bigPicture.active ? "big-picture" : ""}`}>
       <nav className="navigation-rail" aria-label={t("Navegação principal")}>
         {/* Menu lateral: só os jogos abertos (os mesmos das abas da sala). A Coleção, o Dashboard e as
             Configurações ficam fora daqui (aba "← Coleção" e menu do perfil). */}
@@ -369,7 +374,9 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
             {crumbs.map((crumb, index) => {
               return (
                 <li key={index}>
-                  {crumb.current
+                  {crumb.soon
+                    ? <button type="button" className="crumb is-soon" disabled title={t("Em breve")}><span className="crumb-label">{crumb.label}</span><small className="coming-soon-tag">{t("Em breve")}</small></button>
+                    : crumb.current
                     ? <span className="crumb" aria-current="page" title={crumb.label} data-tutorial={CRUMB_TARGETS[index]}><span className="crumb-label">{crumb.label}</span></span>
                     : <button type="button" className="crumb" onClick={crumb.onClick} title={crumb.label} data-tutorial={CRUMB_TARGETS[index]}><span className="crumb-label">{crumb.label}</span></button>}
                 </li>

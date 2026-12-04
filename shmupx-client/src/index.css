@@ -518,6 +518,7 @@ button:disabled { opacity: .5; cursor: default; }
 /* Fichas no canto superior direito */
 /* Fichas (coins): sem moldura, a moeda e o número à vista. */
 .credits-badge { display: flex; align-items: center; gap: 7px; padding: 0; border: 0; background: none; color: #f2c14e; font-size: 13px; white-space: nowrap; }
+.credits-badge .credits-count { display: contents; }
 .credits-badge strong { font-size: 18px; color: #ffd76a; }
 .credits-badge .credits-coin { font-size: 15px; }
 .credits-badge.is-low { color: #ff8b92; }

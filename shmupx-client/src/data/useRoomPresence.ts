@@ -33,6 +33,8 @@ export interface RoomPresence {
   joinedAt?: number;
   /** Ping até os pontos de referência (connectionQuality), para estimar a conexão com ele. */
   net?: NetProfile;
+  /** Last heartbeat in this room (server ms): what "last online" counts from. */
+  lastSeen?: number;
   /** Player of this room whose ranked match they are watching now. */
   watching?: string;
 }
@@ -85,7 +87,7 @@ function presenceFrom(uid: string, data: Record<string, unknown>, now: number, p
         mode: data.playingMode === "highscore" || data.playingMode === "caravan" ? data.playingMode as RankedMode : undefined } : undefined;
   const joinedAt = (data.joinedAt as Timestamp | null | undefined)?.toMillis?.();
   const watching = !offline && typeof data.watchingUid === "string" && data.watchingUid ? data.watchingUid : undefined;
-  return { uid, name: nickOf(profiles, uid), status, playing: !offline && (state === "playing" || Boolean(game)), live, game, joinedAt, net: offline ? undefined : netProfileFrom(data.net), watching };
+  return { uid, name: nickOf(profiles, uid), status, playing: !offline && (state === "playing" || Boolean(game)), live, game, joinedAt, net: offline ? undefined : netProfileFrom(data.net), watching, lastSeen };
 }
 
 /**

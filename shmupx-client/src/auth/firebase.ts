@@ -1,10 +1,11 @@
 import { initializeApp } from "firebase/app";
 import { browserLocalPersistence, connectAuthEmulator, createUserWithEmailAndPassword, GoogleAuthProvider, indexedDBLocalPersistence, initializeAuth, linkWithCredential, sendEmailVerification, sendPasswordResetEmail, signInWithCredential, signInWithEmailAndPassword, signInWithPopup, signOut, updateProfile, type AuthCredential, type User } from "firebase/auth";
 import { FirebaseError } from "firebase/app";
-import { clearIndexedDbPersistence, connectFirestoreEmulator, doc, initializeFirestore, persistentLocalCache, persistentMultipleTabManager, runTransaction, serverTimestamp, terminate, updateDoc } from "firebase/firestore";
+import { clearIndexedDbPersistence, connectFirestoreEmulator, doc, initializeFirestore, memoryLocalCache, persistentLocalCache, persistentMultipleTabManager, runTransaction, serverTimestamp, terminate, updateDoc } from "firebase/firestore";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import type { Language } from "../i18nMessages";
 import { errorMessage } from "../data/errorMessage";
+import { BROWSER_DEADLINE_MS, errorTag, logAuthStep, SIGN_IN_DEADLINE_MS, usesSafeStorage, withDeadline } from "./loginRecovery";
 
 /**
  * Ambiente: `dev` usa os emuladores do Firebase em Docker (shmupx-infra/firebase, projeto
@@ -33,8 +34,10 @@ const app = initializeApp(
 );
 
 // Sessão persistida no IndexedDB da WebView: o jogador continua conectado ao reabrir o app.
-export const auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
-export const db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+// After a stalled sign-in (see loginRecovery) this PC stays off IndexedDB, for the session and the cache.
+const safeStorage = usesSafeStorage();
+export const auth = initializeAuth(app, { persistence: safeStorage ? [browserLocalPersistence] : [indexedDBLocalPersistence, browserLocalPersistence] });
+export const db = initializeFirestore(app, { localCache: safeStorage ? memoryLocalCache() : persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 if (AMBIENTE === "dev") {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
   connectFirestoreEmulator(db, "127.0.0.1", 8088);
@@ -49,17 +52,37 @@ export interface PlayerProfile { uid: string; displayName: string; locale: Langu
  * Desktop: o Rust conduz o OAuth no navegador do sistema e devolve o id_token do Google.
  * Prévia no navegador: popup do próprio Firebase (localhost é domínio autorizado por padrão).
  */
-export async function signInWithGoogle(): Promise<User> {
+export async function signInWithGoogle({ isCurrent, onEntering }: GoogleSignInHooks): Promise<User> {
   if (!isTauri()) {
     try { return (await signInWithPopup(auth, new GoogleAuthProvider())).user; }
     catch (error) { throw pendingLinkOr(error, GoogleAuthProvider.credentialFromError(error as FirebaseError), ""); }
   }
   if (!DESKTOP_CLIENT_ID) throw new Error("Login Google não configurado nesta build (VITE_GOOGLE_DESKTOP_CLIENT_ID).");
-  const { id_token: idToken } = await invoke<{ id_token: string }>("login_google_desktop", { clientId: DESKTOP_CLIENT_ID });
+  logAuthStep("google: waiting for the browser", safeStorage ? "storage=safe" : "");
+  const { id_token: idToken } = await withDeadline(invoke<{ id_token: string }>("login_google_desktop", { clientId: DESKTOP_CLIENT_ID }), BROWSER_DEADLINE_MS, "browser");
+  // Cancelled or replaced while the browser was open: a late answer must not sign anyone in.
+  if (!isCurrent()) { logAuthStep("google: late answer ignored"); throw new SupersededSignIn(); }
+  logAuthStep("google: token received, entering");
+  onEntering();
   const credential = GoogleAuthProvider.credential(idToken);
-  try { return (await signInWithCredential(auth, credential)).user; }
-  catch (error) { throw pendingLinkOr(error, credential, emailDoIdToken(idToken)); }
+  try {
+    const { user } = await withDeadline(signInWithCredential(auth, credential), SIGN_IN_DEADLINE_MS, "sign-in");
+    logAuthStep("google: signed in");
+    return user;
+  } catch (error) {
+    logAuthStep("google: sign-in failed", errorTag(error));
+    throw pendingLinkOr(error, credential, emailDoIdToken(idToken));
+  }
 }
+
+export interface GoogleSignInHooks {
+  /** `false` once the player cancelled or started another attempt. */
+  isCurrent: () => boolean;
+  /** The browser part is done; the app is now signing in. */
+  onEntering: () => void;
+}
+
+export class SupersededSignIn extends Error {}
 
 /**
  * O Google entrou com um e-mail que já tem cadastro por senha. Para e-mails do Gmail o Firebase
@@ -182,9 +205,10 @@ export function hasGoogle(): boolean { return !!auth.currentUser?.providerData.s
 export function signOutPlayer() { return signOut(auth); }
 
 export async function signOutAndForget() {
-  await signOut(auth);
-  await terminate(db);
-  await clearIndexedDbPersistence(db).catch((error) => console.warn("não deu para apagar o cache do Firestore:", error));
+  // Stuck storage must not leave the player on a dead "sign out": each step has a limit and the reload always happens.
+  const limited = (work: Promise<unknown>) => withDeadline(work, 10_000, "sign-in").catch((error) => logAuthStep("sign-out step failed", errorTag(error)));
+  await limited(signOut(auth));
+  await limited(terminate(db).then(() => clearIndexedDbPersistence(db)));
   window.location.reload();
 }
 

@@ -1,3 +1,4 @@
+import PlayersPanelResizer from "./PlayersPanelResizer";
 import { useI18n } from "../i18n";
 import { useEffect, useState } from "react";
 import { useDialogFocus } from "./useDialogFocus";
@@ -279,6 +280,7 @@ export default function CollectionPane({ uid, rooms, runs, selectedRoomId, recor
     </section>
 
     {aboutRoom && <GameAboutDialog room={aboutRoom} tags={playable.tags(aboutRoom)} owned={inLibrary(aboutRoom)} onClose={() => setAboutId(null)} />}
+    {!compact && <PlayersPanelResizer />}
     {!compact && <aside className="collection-details" data-tutorial="game-details" aria-label={t("Detalhes do jogo")}>
       {selected ? <>
         <header>

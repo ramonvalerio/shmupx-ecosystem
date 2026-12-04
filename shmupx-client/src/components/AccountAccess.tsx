@@ -2,6 +2,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { looksLikeEmail, MIN_PASSWORD } from "../auth/firebase";
 import type { Auth } from "../auth/useAuth";
+import { authTrail, RECOVERED_MESSAGE, STUCK_MESSAGE } from "../auth/loginRecovery";
 import { useI18n } from "../i18n";
 
 type Mode = "signin" | "signup" | "reset";
@@ -22,13 +23,14 @@ export default function AccountAccess({ auth, primaryClass, secondaryClass }: { 
       onForgot={() => { setEmail(state.linkEmail ?? ""); setMode("reset"); auth.cancelSignIn(); }} />;
   }
   const googleBusy = state.status === "signed-out" && !!state.busy;
+  const entering = state.status === "signed-out" && !!state.entering;
   const googleError = state.status === "signed-out" ? state.error : undefined;
   return (
     <>
       {mode === "signin" && <SignInForm auth={auth} email={email} onEmail={setEmail} primaryClass={primaryClass} onMode={setMode} disabled={googleBusy} />}
       {mode === "signup" && <SignUpForm auth={auth} email={email} onEmail={setEmail} primaryClass={primaryClass} onMode={setMode} />}
       {mode === "reset" && <ResetForm auth={auth} email={email} onEmail={setEmail} primaryClass={primaryClass} onMode={setMode} />}
-      {mode !== "reset" && <GoogleButton auth={auth} busy={googleBusy} error={googleError} secondaryClass={secondaryClass} />}
+      {mode !== "reset" && <GoogleButton auth={auth} busy={googleBusy} entering={entering} error={googleError} secondaryClass={secondaryClass} />}
     </>
   );
 }
@@ -132,17 +134,21 @@ function ResetForm({ auth, email, onEmail, primaryClass, onMode }: FormProps) {
   );
 }
 
-function GoogleButton({ auth, busy, error, secondaryClass }: { auth: Auth; busy: boolean; error?: string; secondaryClass: string }) {
+function GoogleButton({ auth, busy, entering, error, secondaryClass }: { auth: Auth; busy: boolean; entering: boolean; error?: string; secondaryClass: string }) {
   const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const stalled = error === STUCK_MESSAGE || error === RECOVERED_MESSAGE;
   return (
     <div className="auth-google">
       <div className="auth-divider"><span>{t("ou")}</span></div>
-      <button type="button" className={secondaryClass} disabled={busy} onClick={() => void auth.signIn()}>{busy ? t("Aguardando o Google…") : t("Entrar com Google")}</button>
-      {busy && isTauri() && <p className="auth-note" role="status">
+      <button type="button" className={secondaryClass} disabled={busy} onClick={() => void auth.signIn()}>{entering ? t("Entrando…") : busy ? t("Aguardando o Google…") : t("Entrar com Google")}</button>
+      {busy && !entering && isTauri() && <p className="auth-note" role="status">
         {t("Escolha sua conta Google no navegador que abriu. Ao terminar, o ShmupX volta sozinho para a frente.")}
         {" "}<button type="button" className="text-action" onClick={auth.cancelSignIn}>{t("Cancelar")}</button>
       </p>}
       <Message error={error} />
+      {/* For support: the technical steps go to the clipboard, never to the screen. */}
+      {stalled && <button type="button" className="text-action" onClick={() => void navigator.clipboard.writeText(authTrail()).then(() => setCopied(true), () => setCopied(false))}>{copied ? t("Detalhes copiados") : t("Copiar detalhes para o suporte")}</button>}
     </div>
   );
 }
