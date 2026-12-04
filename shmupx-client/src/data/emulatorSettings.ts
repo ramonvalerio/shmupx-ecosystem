@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { readMisterLibrary } from "./misterLibrary";
 import { misterAuth } from "./misterPlayer";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -132,10 +132,40 @@ function applyDisplayToRunningGame(before: EmulatorSettings, next: EmulatorSetti
   invoke("engine_apply_display", { monitor: next.monitor, windowed: next.windowed }).catch((error) => console.warn("display: not applied to the running game:", error));
 }
 
+/** Every `useEmulatorSettings` on screen reloads when the settings change outside of it. */
+const CHANGED_EVENT = "shmupx:emulator-settings";
+
+/**
+ * The engine reports how the running game is shown now ("window|\\.\DISPLAY2"): double click,
+ * Alt+Enter, maximizing into fullscreen or dragging it to another monitor. The settings follow it;
+ * nothing is applied back to the game. The primary monitor is saved as "", as when the player picks it.
+ */
+export async function followShownDisplay(shown: string) {
+  const [mode, id] = shown.split("|");
+  const found = (await listMonitors()).find((m) => m.id === id);
+  const settings = readEmulatorSettings();
+  if (!found || (mode !== "window" && mode !== "fullscreen") || settings.resolution !== "native") return;
+  const monitor = found.principal ? "" : found.id;
+  const windowed = mode === "window";
+  if (settings.monitor === monitor && settings.windowed === windowed) return;
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify({ ...settings, monitor, windowed }));
+  } catch (error) {
+    console.warn("display: the shown screen was not saved:", error);
+    return;
+  }
+  window.dispatchEvent(new Event(CHANGED_EVENT));
+}
+
 /** Preferências do emulador com gravação automática neste computador. `saved` = false se o armazenamento falhou. */
 export function useEmulatorSettings() {
   const [settings, setSettings] = useState<EmulatorSettings>(readEmulatorSettings);
   const [saved, setSaved] = useState(true);
+  useEffect(() => {
+    const reload = () => setSettings(readEmulatorSettings());
+    window.addEventListener(CHANGED_EVENT, reload);
+    return () => window.removeEventListener(CHANGED_EVENT, reload);
+  }, []);
   const update = useCallback((next: EmulatorSettings) => {
     applyDisplayToRunningGame(readEmulatorSettings(), next);
     setSettings(next);

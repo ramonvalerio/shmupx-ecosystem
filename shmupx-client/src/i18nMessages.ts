@@ -296,7 +296,7 @@ const LAUNCH_PROBLEM_ENGLISH: Record<string, string> = {
   "Baixe o jogo e espere terminar.": "Download the game and wait for it to finish.",
   "Volte aqui e tente de novo.": "Come back here and try again.",
   "O jogo não abriu": "The game didn't start",
-  "Como os jogos de arcade abrem neste computador. Vale a partir do próximo jogo aberto.": "How arcade games open on this computer. Applies from the next game you open.",
+  "Como os jogos de arcade abrem neste computador. No monitor de PC moderno, a tela muda na hora; nos outros, no próximo jogo.": "How arcade games open on this computer. On a modern PC monitor the screen changes right away; on the others, with the next game.",
   "Prévia: {mode} no {monitor}": "Preview: {mode} on {monitor}",
   "tela cheia": "fullscreen",
   "janela": "window",

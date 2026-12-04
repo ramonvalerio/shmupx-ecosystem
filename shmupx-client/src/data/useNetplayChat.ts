@@ -13,7 +13,7 @@ const VOICE_SECONDS = 10;
 
 interface OverlayEvent {
   pid: number;
-  kind: "chat" | "voice" | "open_settings";
+  kind: "chat" | "voice" | "open_settings" | "display";
   text: string | null;
 }
 

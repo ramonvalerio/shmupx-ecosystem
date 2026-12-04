@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useI18n } from "../i18n";
-import { useEmulatorSettings } from "../data/emulatorSettings";
+import { followShownDisplay, useEmulatorSettings } from "../data/emulatorSettings";
 import { runningMatch, type RunningMatch } from "../data/runningMatch";
 import CabinetControlMapper from "./CabinetControlMapper";
 import GameVideoPanel from "./GameVideoPanel";
@@ -25,7 +25,10 @@ export default function InGameSettings() {
   useEffect(() => {
     const show = () => setOpen(true);
     window.addEventListener(OPEN_EVENT, show);
-    const stop = isTauri() ? listen<{ kind: string }>("engine://overlay", ({ payload }) => { if (payload.kind === "open_settings") show(); }) : null;
+    const stop = isTauri() ? listen<{ kind: string; text: string | null }>("engine://overlay", ({ payload }) => {
+      if (payload.kind === "open_settings") show();
+      if (payload.kind === "display" && payload.text) followShownDisplay(payload.text).catch((error) => console.warn("display: could not follow the shown screen:", error));
+    }) : null;
     return () => {
       window.removeEventListener(OPEN_EVENT, show);
       void stop?.then((unlisten) => unlisten());

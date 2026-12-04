@@ -1,7 +1,7 @@
 //! What the interface shows and changes over a running game of the ShmupX Emulator (engine plugin
 //! `overlay.lua`): controls and monitor changed while playing, the spectator count of a ranked match
 //! and the online co-op chat. Commands go through the engine's standard input; the plugin's
-//! requests (F1, a chat message, the voice button) reach the interface as `engine://overlay`.
+//! requests (F1, a chat message, the voice button, a new screen mode or monitor) reach the interface as `engine://overlay`.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -137,13 +137,17 @@ struct OverlayEvent {
 
 /// Events of the plugin that belong to the overlay; they are not telemetry of the match.
 pub fn is_overlay_event(kind: &str) -> bool {
-    matches!(kind, "chat" | "voice" | "open_settings")
+    matches!(kind, "chat" | "voice" | "open_settings" | "display")
 }
 
 /// Forwards an overlay event of match `match_id` (a `SHMUPX {...}` line) to the interface.
 pub fn forward(match_id: u32, line: &str) {
     let Some(event) = line.strip_prefix("SHMUPX ").and_then(|json| serde_json::from_str::<serde_json::Value>(json.trim()).ok()) else { return };
     let Some(kind) = event["ev"].as_str().filter(|k| is_overlay_event(k)) else { return };
+    // only a game on a modern PC monitor changes the screen settings: never a CRT or the MiSTer TV
+    if kind == "display" && !running_game().is_some_and(|g| g.match_id == match_id && g.live_display) {
+        return;
+    }
     let Some(app) = APP.get() else { return };
     if kind == "open_settings" {
         bring_client_to_front(app);
@@ -188,7 +192,7 @@ mod tests {
 
     #[test]
     fn only_overlay_events_are_taken_from_the_telemetry() {
-        assert!(is_overlay_event("chat") && is_overlay_event("voice") && is_overlay_event("open_settings"));
+        assert!(is_overlay_event("chat") && is_overlay_event("voice") && is_overlay_event("open_settings") && is_overlay_event("display"));
         assert!(!is_overlay_event("result") && !is_overlay_event("start"));
     }
 }
