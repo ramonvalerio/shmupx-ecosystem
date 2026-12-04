@@ -756,7 +756,6 @@ const IN_GAME_ENGLISH: Record<string, string> = {
   "Espaço (sempre)": "Space (always)",
   "Sem botão": "No button",
   "Chat na dupla online": "Online co-op chat",
-  "Na dupla online, o Espaço abre o chat e o Enter envia. Na mensagem de voz, o microfone fica aberto por 10 segundos e a sua fala vira texto.": "In online co-op, Space opens the chat and Enter sends. With a voice message, the microphone stays open for 10 seconds and what you say becomes text.",
   "Enter: enviar   Esc: cancelar": "Enter: send   Esc: cancel",
   "Gravando a sua voz… {s}": "Recording your voice… {s}",
   "Aperte Espaço para conversar com {name}.": "Press Space to chat with {name}.",

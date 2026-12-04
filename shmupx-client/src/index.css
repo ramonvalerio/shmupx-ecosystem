@@ -613,7 +613,12 @@ button:disabled { opacity: .5; cursor: default; }
 .cabinet-mapper-row.is-mapped .cabinet-mapper-binding { color: var(--cyan); }
 .cabinet-mapper-actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
 .cabinet-mapper-group { margin: 14px 0 6px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: #9aa3a9; }
-.cabinet-mapper-note { margin: 8px 0 0; font-size: 12px; }
+/* The controller picker drives the whole mapping screen: it has to read as a control, not as a caption. */
+.cabinet-mapper .cabinet-mapper-device { margin: 0 0 16px; gap: 8px; color: var(--cyan); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
+.cabinet-mapper .cabinet-mapper-device select { width: 100%; max-width: 100%; padding: 12px 14px; font-size: 15px; background: color-mix(in srgb, var(--cyan) 10%, var(--surface-recessed)); border: 2px solid var(--cyan); border-radius: 4px; cursor: pointer; }
+.cabinet-mapper .cabinet-mapper-device select:hover { background: color-mix(in srgb, var(--cyan) 18%, var(--surface-recessed)); }
+.cabinet-mapper .cabinet-mapper-device select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.cabinet-mapper .cabinet-mapper-device select option { background: var(--surface-recessed); }
 /* Controle e monitor com o jogo aberto (F1 no jogo ou o botão na sala). */
 .ingame-settings-dialog { width: min(1180px, 96vw); }
 .ingame-settings-tabs { display: flex; gap: 8px; margin: 0 0 12px; }

@@ -239,7 +239,6 @@ export default function CabinetControlMapper() {
         <ul className="cabinet-mapper-list">{CONTROLS.map((control) => row(control.id))}</ul>
         <h4 className="cabinet-mapper-group">{t("Chat na dupla online")}</h4>
         <ul className="cabinet-mapper-list">{CHAT_CONTROLS.map((control) => row(control.id))}</ul>
-        <p className="muted cabinet-mapper-note">{t("Na dupla online, o Espaço abre o chat e o Enter envia. Na mensagem de voz, o microfone fica aberto por 10 segundos e a sua fala vira texto.")}</p>
         <p className="muted cabinet-mapper-help" role="status">
           {engine === "unavailable"
             ? t("O mapeamento usa o ShmupX Emulator, que não foi encontrado neste computador.")
