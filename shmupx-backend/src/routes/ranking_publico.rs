@@ -28,6 +28,7 @@ use crate::firestore::valor::{filtro, ler_booleano, ler_data, ler_inteiro, ler_m
 use crate::firestore::{Campos, Firestore};
 use crate::services::gameplays::id_valido;
 use crate::services::placar::{self, Partida};
+use crate::services::replays;
 
 /// Estados de gameplay que contam para o ranking. `approved` ainda não é gravado por nenhum
 /// fluxo; quando a revisão existir, basta tirar `needs_review` daqui.
@@ -94,6 +95,7 @@ where
         .route("/api/ranking/jogos", get(jogos))
         .route("/api/ranking/global", get(global))
         .route("/api/ranking/jogos/{jogo_id}", get(do_jogo))
+        .route("/api/replays/{run_id}", get(replay))
         .layer(Extension(firestore))
 }
 
@@ -124,6 +126,13 @@ struct Filtros {
     limite: Option<usize>,
     modo: Option<String>,
     versao: Option<String>,
+}
+
+/// The controls recording of a run, public like the ranking that lists it.
+async fn replay(Extension(firestore): Extension<Arc<Firestore>>, Path(run_id): Path<String>) -> Result<Response, AppError> {
+    let bytes = replays::load(&firestore, &run_id).await?.ok_or_else(|| AppError::not_found("recording not found"))?;
+    // A run's recording never changes.
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream"), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response())
 }
 
 fn responder(valor: Value) -> Response {
@@ -266,7 +275,7 @@ async fn consultar_partidas(fs: &Firestore, jogo: Option<&str>) -> Result<(Vec<P
         ] } }),
         None => status,
     };
-    let campos_lidos: Vec<Value> = ["ownerId", "gameId", "status", "mode", "gameVersion", "source", "result", "live"]
+    let campos_lidos: Vec<Value> = ["ownerId", "gameId", "status", "mode", "gameVersion", "source", "platform", "result", "live", "replay"]
         .iter()
         .map(|c| json!({ "fieldPath": c }))
         .collect();
@@ -300,13 +309,17 @@ fn partida(run_id: String, campos: &Campos) -> Option<Partida> {
         nave: ler_texto(&resultado, "ship"),
         sobrevivencia_ms: ler_inteiro(&resultado, "survivalMs").and_then(|v| v.try_into().ok()),
         estagio: ler_inteiro(&resultado, "stageReached").and_then(|v| v.try_into().ok()),
+        loop_number: ler_inteiro(&resultado, "loop").and_then(|v| v.try_into().ok()),
         zerou: ler_booleano(&resultado, "cleared") == Some(true),
         modo: ler_texto(campos, "mode"),
         versao: ler_texto(campos, "gameVersion"),
         origem: ler_texto(campos, "source"),
+        platform: ler_texto(campos, "platform")
+            .or_else(|| (ler_texto(campos, "source").as_deref() == Some("mister")).then(|| "mister".into())),
         verificada: ler_texto(campos, "status").as_deref() == Some("approved"),
         enviada_em: ler_data(&resultado, "submittedAt"),
         live_url: ler_mapa(campos, "live").and_then(|live| ler_texto(&live, "watchUrl")),
+        has_replay: ler_mapa(campos, "replay").is_some(),
     })
 }
 
@@ -367,6 +380,32 @@ mod tests {
         let p = partida("run".into(), &doc).expect("partida");
         assert_eq!((p.jogador.as_str(), p.jogo.as_str(), p.score, p.verificada), ("ana", "earthion", 1234, false));
         assert_eq!(p.modo.as_deref(), Some("1cc"));
+    }
+
+    #[test]
+    fn loop_and_stage_reach_the_public_ranking() {
+        let result = campos(&[("score", inteiro(1_158_200)), ("stageReached", inteiro(2)), ("loop", inteiro(1))]);
+        let doc = campos(&[("ownerId", texto("ana")), ("gameId", texto("aero-fighters-2")), ("result", mapa(result))]);
+        let entry = crate::services::placar::ranking_do_jogo(&[partida("run".into(), &doc).expect("run")], "aero-fighters-2", None, None).remove(0);
+        let json = serde_json::to_value(entry).expect("json");
+        assert_eq!((json["loop"].as_i64(), json["estagio"].as_i64()), (Some(1), Some(2)));
+    }
+
+    #[test]
+    fn platform_and_replay_reach_the_public_ranking() {
+        let result = campos(&[("score", inteiro(10))]);
+        let doc = campos(&[
+            ("ownerId", texto("ana")),
+            ("gameId", texto("aero-fighters-2")),
+            ("platform", texto("emulator")),
+            ("replay", mapa(campos(&[("size", inteiro(1))]))),
+            ("result", mapa(result.clone())),
+        ]);
+        let entry = crate::services::placar::ranking_do_jogo(&[partida("run".into(), &doc).expect("run")], "aero-fighters-2", None, None).remove(0);
+        let json = serde_json::to_value(entry).expect("json");
+        assert_eq!((json["plataforma"].as_str(), json["replay_run_id"].as_str()), (Some("emulator"), Some("run")));
+        let mister = campos(&[("ownerId", texto("ana")), ("gameId", texto("x")), ("source", texto("mister")), ("result", mapa(result))]);
+        assert_eq!(partida("m".into(), &mister).and_then(|p| p.platform).as_deref(), Some("mister"));
     }
 
     #[test]

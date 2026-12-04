@@ -34,16 +34,22 @@ pub struct Partida {
     pub sobrevivencia_ms: Option<i32>,
     /// Fase mais longe alcançada (1 = a primeira), nos jogos em que o motor lê a fase.
     pub estagio: Option<i32>,
+    /// Loop the stage belongs to (`result.loop`, 1 is the first), for games with loops.
+    pub loop_number: Option<i32>,
     /// O jogador zerou o jogo (`result.cleared`).
     pub zerou: bool,
     pub modo: Option<String>,
     pub versao: Option<String>,
     pub origem: Option<String>,
+    /// `steam`, `emulator` or `mister`; unknown for runs of older Clients.
+    pub platform: Option<String>,
     /// `true` só para gameplays aprovadas; `needs_review` aparece como pendente de revisão.
     pub verificada: bool,
     pub enviada_em: Option<DateTime<Utc>>,
     /// Live do YouTube da partida (`live.watchUrl`), quando o jogador transmitiu a run.
     pub live_url: Option<String>,
+    /// The run has a stored controls recording (`replay`), which other players can watch.
+    pub has_replay: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -61,11 +67,15 @@ pub struct EntradaJogo {
     pub sobrevivencia_ms: Option<i32>,
     /// Fase alcançada e se zerou com 1 crédito (a coluna PROGRESSO: 1CC ou Stage N).
     pub estagio: Option<i32>,
+    #[serde(rename = "loop")]
+    pub loop_number: Option<i32>,
     pub um_credito: bool,
     pub runs: usize,
     pub modo: Option<String>,
     pub versao: Option<String>,
     pub origem: Option<String>,
+    #[serde(rename = "plataforma")]
+    pub platform: Option<String>,
     pub verificada: bool,
     pub conquistado_em: Option<DateTime<Utc>>,
     /// Gameplay do registro (o melhor placar do jogador): não vai na resposta.
@@ -74,6 +84,8 @@ pub struct EntradaJogo {
     /// Vídeo da live da run no canal oficial da ShmupX (só quem chegou ao top 3 com live tem; o
     /// registro guarda o vídeo mesmo se cair de posição depois).
     pub youtube_url: Option<String>,
+    /// Id of the record's run when it has a recording to watch (`GET /api/replays/{id}`).
+    pub replay_run_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -259,16 +271,19 @@ pub fn ranking_do_jogo(partidas: &[Partida], jogo: &str, modo: Option<&str>, ver
             nave: p.nave.clone(),
             sobrevivencia_ms: p.sobrevivencia_ms,
             estagio: p.estagio,
+            loop_number: p.loop_number,
             um_credito: e_um_credito(p.modo.as_deref(), p.zerou, p.continues.into()),
             runs,
             modo: p.modo.clone(),
             versao: p.versao.clone(),
             origem: p.origem.clone(),
+            platform: p.platform.clone(),
             verificada: p.verificada,
             conquistado_em: p.enviada_em,
             run_id: p.run_id.clone(),
             // A live da própria run; a rota pública troca pelo vídeo do canal oficial, se houver.
             youtube_url: p.live_url.clone(),
+            replay_run_id: p.has_replay.then(|| p.run_id.clone()),
         });
     }
     entradas
@@ -325,6 +340,7 @@ mod tests {
 
     fn partida(jogador: &str, jogo: &str, score: i64) -> Partida {
         Partida {
+            loop_number: None,
             run_id: format!("{jogador}-{score}"),
             jogador: jogador.into(),
             jogo: jogo.into(),
@@ -340,9 +356,11 @@ mod tests {
             modo: None,
             versao: None,
             origem: Some("pc".into()),
+            platform: None,
             verificada: false,
             enviada_em: None,
             live_url: None,
+            has_replay: false,
         }
     }
 

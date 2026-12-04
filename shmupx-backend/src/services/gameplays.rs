@@ -84,6 +84,18 @@ pub struct Detalhes {
     /// Evento em que a partida vale (o jogador se inscreveu pagando as fichas do evento). A run
     /// continua gastando 1 ficha e entra no ranking; o evento guarda a run pelo `eventId`.
     pub evento_id: Option<String>,
+    /// Where the player chose to play (`PLATFORMS`). Older Clients do not send it.
+    pub platform: Option<String>,
+}
+
+/// Where a run can be played; a MiSTer credential always means `mister`.
+pub(crate) const PLATFORMS: [&str; 3] = ["steam", "emulator", "mister"];
+
+pub(crate) fn valid_platform(platform: Option<&str>) -> Result<(), AppError> {
+    match platform {
+        Some(platform) if !PLATFORMS.contains(&platform) => Err(AppError::bad_request("invalid platform")),
+        _ => Ok(()),
+    }
 }
 
 /// Modos de partida e o modo do catálogo (`games.modes`) a que pertencem. No 1CC a partida usa
@@ -131,6 +143,7 @@ pub async fn iniciar(fs: &Firestore, uid: &str, game_id: &str, detalhes: &Detalh
     if detalhes.evento_id.as_deref().is_some_and(|id| !id_valido(id)) {
         return Err(AppError::bad_request("id do evento inválido"));
     }
+    valid_platform(detalhes.platform.as_deref())?;
     let tx = fs.iniciar_transacao().await?;
     let resultado = iniciar_na_transacao(fs, &tx, uid, game_id, detalhes).await;
     if resultado.is_err() {
@@ -194,6 +207,10 @@ async fn iniciar_na_transacao(
     }
     if let Some(modo) = &detalhes.modo {
         campos_gameplay.insert("mode".into(), texto(modo));
+    }
+    let platform = if detalhes.origem == "mister" { Some("mister") } else { detalhes.platform.as_deref() };
+    if let Some(platform) = platform {
+        campos_gameplay.insert("platform".into(), texto(platform));
     }
     if let Some(versao) = &detalhes.versao {
         campos_gameplay.insert("gameVersion".into(), texto(versao));

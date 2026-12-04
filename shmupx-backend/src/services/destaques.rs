@@ -258,15 +258,18 @@ mod tests {
             nave: None,
             sobrevivencia_ms: None,
             estagio: None,
+            loop_number: None,
             um_credito: false,
             runs: 1,
             modo: None,
             versao: None,
             origem: None,
+            platform: None,
             verificada: false,
             conquistado_em: None,
             run_id: format!("run-{jogador}"),
             youtube_url: None,
+            replay_run_id: None,
         }
     }
 

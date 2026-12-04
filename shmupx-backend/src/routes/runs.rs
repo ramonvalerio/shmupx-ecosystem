@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
+use axum::body::Bytes;
+use axum::extract::Path;
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
-use axum::routing::post;
+use axum::routing::{post, put};
 use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +18,7 @@ use crate::routes::ranking_publico;
 use crate::services::destaques::{self, DepoisDoEnvio};
 use crate::services::gameplays::{self, Detalhes, Resultado, RunEncerrada, RunIniciada, RunSubmetida};
 use crate::services::youtube::YouTube;
-use crate::services::{estatisticas, jogo_aberto, placar, recordes, sincronizacao, titulos, usuarios, versoes};
+use crate::services::{estatisticas, jogo_aberto, placar, recordes, replays, sincronizacao, titulos, usuarios, versoes};
 
 /// O jogador vem sempre da credencial (`Extension<FirebaseUser>`), nunca do payload: ID token do
 /// Firebase (Client de PC) ou token do MiSTer (`middleware::jogador`, ADR 008).
@@ -30,6 +32,7 @@ where
         .route("/api/runs/end", post(encerrar_run))
         .route("/api/runs", post(submeter_run))
         .route("/api/runs/sync", post(sincronizar_run))
+        .route("/api/runs/{run_id}/replay", put(upload_replay))
         .route("/api/runs/destaque", post(destaque_enviado))
         .route("/api/mister/playing", post(jogo_aberto_no_mister))
         .route_layer(middleware::from_fn(exigir_jogador))
@@ -52,6 +55,9 @@ struct IniciarRunPayload {
     /// Partida valendo num evento em que o jogador se inscreveu.
     #[serde(default)]
     evento_id: Option<String>,
+    /// `steam`, `emulator` or `mister`, chosen before the match.
+    #[serde(default)]
+    platform: Option<String>,
 }
 
 /// `POST /api/runs/start`: debita 1 ficha e abre a gameplay (ver `services::gameplays`). Antes,
@@ -76,7 +82,7 @@ async fn iniciar_run(
     versao_em_dia?;
     let live_broadcast_id = payload.live_broadcast_id.filter(|id| !id.is_empty());
     let evento_id = payload.evento_id.filter(|id| !id.is_empty());
-    let detalhes = Detalhes { modo: payload.modo, versao: payload.versao, origem, live_broadcast_id, evento_id };
+    let detalhes = Detalhes { modo: payload.modo, versao: payload.versao, origem, live_broadcast_id, evento_id, platform: payload.platform };
     // Totais do jogador neste jogo (fichas gastas, tempo de jogo): criados antes da run nova, com o
     // que as gameplays antigas registram, e somados depois que ela começa.
     if gameplays::id_valido(&payload.jogo_id) {
@@ -193,6 +199,22 @@ struct RespostaEnvio {
     depois: DepoisDoEnvio,
 }
 
+/// `PUT /api/runs/{run_id}/replay`: the controls recording of the player's own run, sent right after a
+/// result that entered the online ranking (`services::replays`).
+async fn upload_replay(
+    Extension(firestore): Extension<Arc<Firestore>>,
+    Extension(usuario): Extension<FirebaseUser>,
+    Path(run_id): Path<String>,
+    body: Bytes,
+) -> Result<StatusCode, AppError> {
+    if let Some(reason) = usuarios::bloqueio(&firestore, &usuario.uid).await? {
+        return Err(AppError::forbidden(reason));
+    }
+    let game = replays::store(&firestore, &usuario.uid, &run_id, &body).await?;
+    ranking_publico::resultado_novo(&game);
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Depois de o resultado entrar numa gameplay (envio normal ou sincronização): só o recorde fica no
 /// ranking online (a run atual contra o que está no banco), e a resposta leva a posição, o pódio e o
 /// destaque. Run abaixo do recorde: sem registro no ranking, mas com o RANK que o placar teria.
@@ -257,6 +279,8 @@ struct SincronizarRunPayload {
     jogo_id: String,
     #[serde(default)]
     modo: Option<String>,
+    #[serde(default)]
+    platform: Option<String>,
     /// Fim da partida, pelo relógio do PC (ms desde a época Unix).
     jogada_em_ms: i64,
     #[serde(flatten)]
@@ -282,6 +306,7 @@ async fn sincronizar_run(
         offline: payload.offline,
         jogo_id: payload.jogo_id,
         modo: payload.modo.filter(|m| !m.is_empty()),
+        platform: payload.platform.filter(|p| !p.is_empty()),
         jogada_em,
         resultado: payload.resultado.into(),
     };

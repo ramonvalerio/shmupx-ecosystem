@@ -19,7 +19,7 @@ use crate::firestore::valor::{booleano, data, inteiro, ler_booleano, ler_data, l
 use crate::firestore::{Campos, Firestore};
 use crate::services::catalogo::DURACAO_PADRAO_SEGUNDOS;
 use crate::services::gameplays::{
-    atualizar, campos, campos_do_resultado, criar, debito_na_carteira, exigir_modo_do_jogo, id_valido, ler_resultado, validar_resultado, Resultado,
+    atualizar, campos, campos_do_resultado, criar, debito_na_carteira, exigir_modo_do_jogo, id_valido, ler_resultado, valid_platform, validar_resultado, Resultado,
     TOLERANCIA_ENVIO_SEGUNDOS,
 };
 
@@ -36,6 +36,8 @@ pub struct RunLocal {
     pub offline: bool,
     pub jogo_id: String,
     pub modo: Option<String>,
+    /// `steam` or `emulator`; older Clients do not send it.
+    pub platform: Option<String>,
     /// Quando a partida terminou, pelo relógio do PC.
     pub jogada_em: DateTime<Utc>,
     pub resultado: Resultado,
@@ -63,6 +65,7 @@ pub async fn sincronizar(fs: &Firestore, uid: &str, run: &RunLocal, agora: DateT
         return Err(AppError::bad_request("id da run ou do jogo inválido"));
     }
     validar_resultado(&run.resultado)?;
+    valid_platform(run.platform.as_deref())?;
     if run.jogada_em > agora + ChronoDuration::minutes(FOLGA_RELOGIO_MINUTOS) {
         return Err(AppError::bad_request("a data da partida está no futuro: confira o relógio do PC"));
     }
@@ -159,6 +162,9 @@ async fn sincronizar_na_transacao(fs: &Firestore, tx: &str, uid: &str, run: &Run
             if let Some(modo) = &run.modo {
                 campos_gameplay.insert("mode".into(), texto(modo));
             }
+            if let Some(platform) = &run.platform {
+                campos_gameplay.insert("platform".into(), texto(platform));
+            }
             escritas.push(criar(fs, &caminho, campos_gameplay));
             true
         }
@@ -207,6 +213,7 @@ mod tests {
             offline: true,
             jogo_id: jogo.clone(),
             modo: Some("highscore".into()),
+            platform: Some("emulator".into()),
             jogada_em: agora - ChronoDuration::hours(2),
             resultado: resultado(8_077_040),
         };

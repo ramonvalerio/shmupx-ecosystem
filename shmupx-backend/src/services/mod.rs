@@ -19,6 +19,7 @@ pub mod planos;
 pub mod placar;
 pub mod ranking;
 pub mod recordes;
+pub mod replays;
 pub mod robotx;
 pub mod roms;
 pub mod sincronizacao;

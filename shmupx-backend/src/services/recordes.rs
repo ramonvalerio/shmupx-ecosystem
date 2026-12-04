@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use crate::error::AppError;
 use crate::firestore::valor::{ler_booleano, ler_data, ler_inteiro, ler_mapa, ler_texto, texto_igual};
 use crate::firestore::{Campos, Firestore};
-use crate::services::placar;
+use crate::services::{placar, replays};
 
 /// Estados de uma gameplay com resultado (os do ranking).
 const COM_RESULTADO: [&str; 2] = ["needs_review", "approved"];
@@ -126,6 +126,8 @@ pub async fn manter_so_os_recordes(fs: &Firestore, uid: &str, jogo: &str, run_id
     for r in registros.iter().filter(|r| !ficam.contains(&r.id)) {
         if let Err(e) = fs.apagar(&format!("gameplays/{}", r.id)).await {
             eprintln!("recordes: não apagou a gameplay {} ({uid}, {jogo}): {e:?}", r.id);
+        } else if let Err(e) = replays::remove(fs, &r.id).await {
+            eprintln!("replays: recording of the removed run {} was not deleted: {e:?}", r.id);
         }
     }
     Ok(ficam.contains(run_id))
