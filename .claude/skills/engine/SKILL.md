@@ -21,6 +21,9 @@ só a `main` publica a `windows-latest`). Certificar a dupla com ele: skill `val
 1. Push na `main` do `shmupx-engine` → `.github/workflows/build-windows.yml` compila e publica o zip + `.sha256` na
    release fixa **`windows-latest`** (pública).
 2. Client em dev usa `shmupx-engine/dist/teste/shmupx-engine.exe` (ao lado do `shmupx-ecosystem`).
+   O `dist/teste` não se atualiza sozinho: motor velho ali faz função nova "não funcionar" só em dev (ex.: controles
+   ao vivo). Conferir `dist/teste/VERSION.txt` contra a `main`; atualizar baixando a `windows-latest` numa pasta nova no
+   D:, conferindo o SHA-256 e copiando por cima (exe em uso pode ser renomeado).
 3. Client em prod/instalador: `shmupx-client/scripts/prepare-bundle.ps1` baixa a `windows-latest` (confere o SHA-256)
    para `src-tauri/bundle/engine/`. Puxar o motor novo: `npm run prod:motor` (`prod.ps1 -Preparar` refaz o bundle).
 4. Instaladores (Windows e Linux pelo Wine) levam `engine/`: conferir `engine\shmupx-engine.exe` no pacote (skill `client-release`).
