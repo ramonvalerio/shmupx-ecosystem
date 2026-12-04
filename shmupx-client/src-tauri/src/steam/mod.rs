@@ -12,6 +12,7 @@ pub mod groovy;
 pub mod mister;
 pub mod mister_ssh;
 pub mod monitor;
+pub mod overlay;
 pub mod replay;
 pub mod roms_auto;
 pub mod sessao_motor;

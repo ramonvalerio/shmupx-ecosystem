@@ -18,6 +18,7 @@ pub mod pastas;
 pub mod session;
 pub mod steam;
 mod util;
+pub mod voice;
 
 
 #[tauri::command]
@@ -96,6 +97,15 @@ pub fn run() {
             steam::treino::treino_parar,
             steam::commands::emulator_show_message,
             steam::commands::emulator_spin_coin,
+            steam::overlay::engine_running_match,
+            steam::overlay::engine_apply_controls,
+            steam::overlay::engine_apply_display,
+            steam::overlay::engine_set_spectators,
+            steam::overlay::engine_chat_message,
+            steam::overlay::engine_chat_voice,
+            steam::overlay::engine_chat_note,
+            steam::overlay::engine_chat_labels,
+            voice::voice_message,
             steam::transmissao::transmissao_assistir,
             steam::transmissao::transmissao_parar_assistir,
             steam::transmissao::transmissao_ativas,
@@ -155,6 +165,8 @@ pub fn run() {
             }
             // Treino em dupla: os eventos do motor (`SHMUPX_NETPLAY`) vão para a interface.
             steam::dupla::registrar_app(app.handle());
+            // Overlay of the running game: the plugin's chat, voice button and F1 reach the interface.
+            steam::overlay::register_app(app.handle());
             // Transmissão da partida: os eventos do motor de quem assiste (`SHMUPX_BROADCAST`) vão para a interface.
             steam::transmissao::registrar_app(app.handle());
             steam::emulador::vigiar_roms(app.handle().clone());

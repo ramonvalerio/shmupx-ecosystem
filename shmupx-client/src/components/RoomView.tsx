@@ -36,6 +36,8 @@ import { avatarOf, usePublicProfiles } from "../data/publicProfile";
 import { netplayCertified } from "../data/netplay";
 import { inviteToPlay } from "./NetplayCenter";
 import PlayerContextMenu from "./PlayerContextMenu";
+import { openInGameSettings } from "./InGameSettings";
+import { useRunningMatch } from "../data/runningMatch";
 
 
 
@@ -321,6 +323,8 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
   // treino no PC (fecha o jogo).
   const gameOpen = isRecording || practicePid !== undefined || launcher.misterGame !== null;
   const stopping = useStoppingGame() || launcher.isStopping;
+  // A game of this room open in the ShmupX Emulator: its controls and monitor can change while playing.
+  const emulatorMatch = useRunningMatch(gameOpen);
 
   // PARAR JOGO: run no PC (encerra a gravação e a análise tira o placar), jogo no MiSTer (volta ao
   // menu; o agente registra o placar) ou treino no PC (fecha o jogo).
@@ -394,6 +398,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
             {/* Jogar é pela ficha (Training ou Ranked); aqui só o Parar jogo, com um jogo aberto. */}
             {(gameOpen || stopping) && (
               <div className="game-room-actions">
+                {emulatorMatch && <button type="button" className="secondary-action" onClick={openInGameSettings} title={t("Também abre com F1 dentro do jogo")}>{t("Controle e monitor")}</button>}
                 <button type="button" className="room-action stop stop-action" onClick={stopGame ?? undefined} disabled={stopping || !stopGame}>
                   <span className="action-icon is-square" aria-hidden="true" />{t(stopping ? "Parando…" : "Parar jogo")}
                 </button>

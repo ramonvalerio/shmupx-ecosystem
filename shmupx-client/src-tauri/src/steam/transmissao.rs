@@ -260,10 +260,28 @@ pub(super) fn recording_of(match_id: u32) -> Option<PathBuf> {
     crate::util::travar(recordings()).get(&match_id).map(|folder| folder.join(ARQUIVO))
 }
 
-/// Uploads the match that engine `id` writes in `pasta` until the engine closes the game, from a
-/// thread of its own at the lowest priority.
+/// Ranked matches already over (the result screen is up), by match id.
+fn finished_matches() -> &'static Mutex<std::collections::HashSet<u32>> {
+    static FINISHED: OnceLock<Mutex<std::collections::HashSet<u32>>> = OnceLock::new();
+    FINISHED.get_or_init(Default::default)
+}
+
+/// Ranked match `match_id` showed its result: the engine pauses there until the player stops, so the
+/// broadcast ends now instead of leaving the viewers waiting.
+pub(super) fn match_finished(match_id: u32) {
+    crate::util::travar(finished_matches()).insert(match_id);
+}
+
+fn is_finished(match_id: u32) -> bool {
+    crate::util::travar(finished_matches()).contains(&match_id)
+}
+
+/// Uploads the match that engine `id` writes in `pasta` until the engine closes the game or the
+/// match shows its result, from a thread of its own at the lowest priority.
 pub fn iniciar_envio(app: AppHandle, pasta: PathBuf, jogo_id: String, id: u32) {
     crate::util::travar(recordings()).insert(id, pasta.clone());
+    // a process id may come back
+    crate::util::travar(finished_matches()).remove(&id);
     let token: Token = Arc::new(move || app.state::<crate::session::SessionState>().snapshot().token);
     let spawned = std::thread::Builder::new().name("broadcast-upload".into()).spawn(move || {
         lower_thread_priority();
@@ -316,16 +334,32 @@ async fn enviar(token: &Token, pasta: &Path, jogo_id: &str, id: u32) {
     // nothing goes up until a viewer asks: the match waits in `waiting` (about 100 bytes a second)
     let mut watched = false;
     let mut beat_at = Instant::now();
+    // the match showed its result: the stream was closed there and nothing more is read
+    let mut sealed = false;
     loop {
+        if !sealed && is_finished(id) {
+            sealed = true;
+            tokio::time::sleep(super::replay::WRITER_SETTLE).await;
+            match std::fs::read(&path).ok().and_then(|stream| super::replay::closed_stream(&stream)) {
+                Some(closed) if closed.len() as u64 >= read => {
+                    if !out {
+                        waiting.extend_from_slice(&closed[read as usize..]);
+                    }
+                    read = closed.len() as u64;
+                    log::info!("broadcast: {jogo_id} showed its result, ending the broadcast");
+                }
+                _ => log::warn!("broadcast: could not close the recording of {jogo_id} at the result"),
+            }
+        }
         let mut fresh = Vec::new();
-        if file.seek(SeekFrom::Start(read)).is_ok() && file.read_to_end(&mut fresh).is_ok() && !fresh.is_empty() {
+        if !sealed && file.seek(SeekFrom::Start(read)).is_ok() && file.read_to_end(&mut fresh).is_ok() && !fresh.is_empty() {
             read += fresh.len() as u64;
             last_growth = Instant::now();
             if !out {
                 waiting.extend_from_slice(&fresh);
             }
         }
-        let stalled = last_growth.elapsed() > STALLED && !engine_alive();
+        let stalled = sealed || (last_growth.elapsed() > STALLED && !engine_alive());
 
         if !out && session.is_none() && Instant::now() >= retry_at {
             match header_size(&waiting) {

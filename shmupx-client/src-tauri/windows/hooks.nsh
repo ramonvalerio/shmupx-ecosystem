@@ -32,11 +32,27 @@
   ${EndIf}
 !macroend
 
+; Desktop shortcut after every installation, without depending on the finish page (the player may
+; close the installer before reaching it). An update creates it once for those who never got it; after
+; that, a deleted shortcut stays deleted. /NS still skips it.
+!macro SHMUPX_DESKTOP_SHORTCUT
+  ReadRegStr $0 HKCU "${MANUPRODUCTKEY}" "DesktopShortcutCreated"
+  ${If} $NoShortcutMode <> 1
+    ${If} $UpdateMode <> 1
+    ${OrIf} $0 != "1"
+      CreateShortcut "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+      !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
+      WriteRegStr HKCU "${MANUPRODUCTKEY}" "DesktopShortcutCreated" "1"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro SHMUPX_LIMPAR_LAYOUT_ANTIGO
   CreateDirectory "$INSTDIR\roms"
   CreateDirectory "$INSTDIR\recordings"
   CreateDirectory "$INSTDIR\user-data"
+  !insertmacro SHMUPX_DESKTOP_SHORTCUT
 !macroend
 
 ; Desinstalar: roms e recordings ficam; user-data sai só com "Apagar os dados do aplicativo" marcado

@@ -261,10 +261,17 @@ pub fn acompanhar(pid: u32, saida: impl Read + Send + 'static) {
             if !linha.starts_with("SHMUPX ") {
                 continue;
             }
+            let evento = serde_json::from_str::<Evento>(&linha["SHMUPX ".len()..]).ok();
+            // Online co-op chat, voice button and F1: for the interface; what the players write stays
+            // out of the log.
+            if let Some(evento) = evento.as_ref().filter(|e| super::overlay::is_overlay_event(&e.ev)) {
+                log::info!("motor {pid}: overlay event {}", evento.ev);
+                super::overlay::forward(super::sessao_motor::partida_do_motor(pid), &linha);
+                continue;
+            }
             log::info!("motor {pid}: {linha}");
             // Troca de jogo no mesmo processo: a resposta ao `trocar` e, no fim do jogo anterior, a
             // partida nova passa a receber a telemetria (a anterior fica encerrada, como um processo).
-            let evento = serde_json::from_str::<Evento>(&linha["SHMUPX ".len()..]).ok();
             if let Some(evento) = evento.as_ref().filter(|e| e.ev == "switch") {
                 super::sessao_motor::resposta(pid, if evento.ok.unwrap_or(false) { Ok(()) } else { Err(evento.reason.clone().unwrap_or_default()) });
                 continue;
@@ -280,6 +287,10 @@ pub fn acompanhar(pid: u32, saida: impl Read + Send + 'static) {
             }
             if let Ok(mut mapa) = registro().lock() {
                 mapa.entry(partida).or_default().aplicar(&linha);
+            }
+            // The ranked match is over and the game stays paused on the result: so does the broadcast.
+            if evento.as_ref().is_some_and(|e| e.ev == "result") {
+                super::transmissao::match_finished(partida);
             }
             if evento.as_ref().is_some_and(|e| e.ev == "stop") {
                 if let Some((anterior, nova)) = super::sessao_motor::fim_do_jogo(pid) {

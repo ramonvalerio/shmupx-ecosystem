@@ -612,6 +612,14 @@ button:disabled { opacity: .5; cursor: default; }
 .cabinet-mapper-binding { color: #9aa3a9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cabinet-mapper-row.is-mapped .cabinet-mapper-binding { color: var(--cyan); }
 .cabinet-mapper-actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.cabinet-mapper-group { margin: 14px 0 6px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: #9aa3a9; }
+.cabinet-mapper-note { margin: 8px 0 0; font-size: 12px; }
+/* Controle e monitor com o jogo aberto (F1 no jogo ou o botão na sala). */
+.ingame-settings-dialog { width: min(1180px, 96vw); }
+.ingame-settings-tabs { display: flex; gap: 8px; margin: 0 0 12px; }
+.ingame-settings-tabs button { height: 32px; padding: 0 16px; border: 1px solid var(--stroke); border-radius: 4px; background: var(--gray-1d1d1d); color: #ddd; cursor: pointer; }
+.ingame-settings-tabs button[aria-selected="true"] { border-color: var(--cyan); color: var(--cyan); }
+.ingame-settings-note { margin: 0 0 12px; }
 
 /* Interruptor liga/desliga (ToggleSwitch): Live no YouTube e Gravar gameplay na sala. */
 .toggle-switch { display: inline-flex; align-items: center; gap: 10px; height: 32px; padding: 0; border: 0; background: none; color: #d7e4e8; cursor: pointer; }

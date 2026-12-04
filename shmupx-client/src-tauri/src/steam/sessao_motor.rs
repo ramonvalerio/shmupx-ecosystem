@@ -143,6 +143,17 @@ pub fn spin_coin(match_id: u32) -> bool {
 ")
 }
 
+/// Sends a plugin command with TAB-separated fields to the engine showing match `match_id`.
+pub fn send_fields<S: AsRef<str>>(match_id: u32, fields: &[S]) -> bool {
+    send_command(match_id, &command_line(fields))
+}
+
+/// One command line: a TAB or line break inside a field would split it.
+fn command_line<S: AsRef<str>>(fields: &[S]) -> String {
+    let fields: Vec<String> = fields.iter().map(|f| f.as_ref().replace(['\t', '\r', '\n'], " ")).collect();
+    fields.join("\t") + "\n"
+}
+
 /// Writes a plugin command line to the engine that is showing match `match_id`.
 fn send_command(match_id: u32, line: &str) -> bool {
     let mut state = travar();

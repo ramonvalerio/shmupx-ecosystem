@@ -259,6 +259,8 @@ test("room presence: each player writes only their own entry, with profile name 
   await assertSucceeds(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ ...k, playingKind: "training", playingWithUid: "bob" })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ playingWithUid: "bob" })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ ...k, playingWithUid: "Bob Silva" })));
+  await assertSucceeds(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ watchingUid: "bob" })));
+  await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ watchingUid: "Bob Silva" })));
   await assertSucceeds(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ net: { sa: 14, use: 129, euw: 153 } })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ net: { sa: 14, ip: 1 } })));
   await assertFails(setDoc(doc(alice, "rooms/earthion/presence/alice"), presence({ net: { sa: "14" } })));
@@ -381,4 +383,22 @@ test("netplay: invite to play, only the two players read and each side changes i
   await assertSucceeds(updateDoc(doc(bob, "netplaySessions/s0"), { status: "declined", active: false }));
   await assertFails(deleteDoc(doc(bob, "netplaySessions/s1")));
   await assertSucceeds(deleteDoc(doc(alice, "netplaySessions/s1")));
+});
+
+test("netplay chat: only the two players, while the match is on", async () => {
+  const key = "0123456789abcdef0123456789abcdef";
+  const message = (authorId, extra = {}) => ({ authorId, text: "let's go", createdAt: serverTimestamp(), ...extra });
+  const alice = db("alice");
+  const bob = db("bob");
+  await assertSucceeds(setDoc(doc(alice, "netplaySessions/chat1"), { hostUid: "alice", guestUid: "bob", gameId: "earthion", title: "Earthion", key, status: "invited", active: true, createdAt: serverTimestamp() }));
+  await assertSucceeds(setDoc(doc(alice, "netplaySessions/chat1/chat/m1"), message("alice")));
+  await assertSucceeds(setDoc(doc(bob, "netplaySessions/chat1/chat/m2"), message("bob")));
+  await assertSucceeds(getDocs(collection(bob, "netplaySessions/chat1/chat")));
+  await assertFails(getDocs(collection(db("carol"), "netplaySessions/chat1/chat")));
+  await assertFails(setDoc(doc(db("carol"), "netplaySessions/chat1/chat/m3"), message("carol")));
+  await assertFails(setDoc(doc(bob, "netplaySessions/chat1/chat/m4"), message("alice")));
+  await assertFails(setDoc(doc(bob, "netplaySessions/chat1/chat/m5"), message("bob", { text: "x".repeat(121) })));
+  await assertFails(updateDoc(doc(bob, "netplaySessions/chat1/chat/m2"), { text: "changed" }));
+  await assertSucceeds(updateDoc(doc(bob, "netplaySessions/chat1"), { status: "declined", active: false }));
+  await assertFails(setDoc(doc(alice, "netplaySessions/chat1/chat/m6"), message("alice")));
 });

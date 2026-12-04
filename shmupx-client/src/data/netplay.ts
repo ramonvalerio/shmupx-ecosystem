@@ -185,6 +185,23 @@ export function useNetplayPartner(): NetplayPartner | null {
   return useSyncExternalStore(subscribePartnerListeners, () => partner);
 }
 
+/** What became of an invite shown in the room chat. */
+export type InviteOutcome = "pending" | "accepted" | "declined" | "canceled" | "closed";
+
+/** An invite in the room chat of the two players, kept after the answer. `sent`: by this player. */
+export interface ChatInvite {
+  session: NetplaySession;
+  sent: boolean;
+  outcome: InviteOutcome;
+}
+
+/** The outcome after the session reaches `status`. An accepted invite stays accepted, whatever happens to the match later. */
+export function inviteOutcome(previous: InviteOutcome, status: string): InviteOutcome {
+  if (previous === "accepted" || status === "accepted" || status === "ready") return "accepted";
+  if (status === "invited") return "pending";
+  return status === "declined" || status === "canceled" ? status : "closed";
+}
+
 /**
  * Convites recebidos pendentes, para o sininho também mostrar Aceitar/Recusar. O NetplayCenter (no App)
  * publica; o sininho lê. `busy` = este Client já está numa dupla (o convite espera, sem aceitar).
@@ -194,11 +211,14 @@ export interface NetplayInvites {
   /** Convite enviado por este jogador, ainda sem resposta. */
   outgoing: { partner: string; title: string } | null;
   busy: boolean;
+  /** Invites sent and received since the Client opened, for the room chat. */
+  log: ChatInvite[];
   accept: (session: NetplaySession) => void;
   decline: (session: NetplaySession) => void;
+  cancel: (session: NetplaySession) => void;
   cancelOutgoing: () => void;
 }
-export const noInvites: NetplayInvites = { invites: [], outgoing: null, busy: false, accept: () => {}, decline: () => {}, cancelOutgoing: () => {} };
+export const noInvites: NetplayInvites = { invites: [], outgoing: null, busy: false, log: [], accept: () => {}, decline: () => {}, cancel: () => {}, cancelOutgoing: () => {} };
 let invites: NetplayInvites = noInvites;
 const inviteListeners = new Set<() => void>();
 const subscribeInviteListeners = (listener: () => void) => { inviteListeners.add(listener); return () => { inviteListeners.delete(listener); }; };

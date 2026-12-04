@@ -68,6 +68,13 @@ export function useWatchState(): WatchState | null {
   return useSyncExternalStore(subscribe, () => state);
 }
 
+/** The live match being watched now: shown to its player as one more spectator. */
+export function useWatchedPlayer(): { roomId: string; uid: string } | null {
+  const watch = useWatchState();
+  const watching = watch && watch.kind === "live" && watch.status !== "ended" && watch.status !== "problem";
+  return watching ? { roomId: watch.roomId, uid: watch.uid } : null;
+}
+
 export function dismissWatch() {
   set(null);
 }

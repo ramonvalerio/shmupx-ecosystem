@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
-import { CONTROLS, describeInput, useControlMapping, type ControlId, type MappedControl } from "../data/emulatorControls";
+import { ALL_CONTROLS, CHAT_CONTROLS, CONTROLS, describeInput, useControlMapping, type CabinetControlId, type ControlId, type MappedControl } from "../data/emulatorControls";
 import { useEngineCapture, type CaptureEvent } from "../data/engineCapture";
 import { useCabinetPanel, type LeverGeometry } from "./cabinetPanel";
 import { acceptsInput, sameController, useConnectedControllers, useControllerChoice, type ControllerChoice } from "../data/connectedControllers";
@@ -12,7 +12,7 @@ import { useMisterLibrary } from "../data/misterLibrary";
  * `ArcadeCabinet` (o mesmo da Coleção, em dobro), com o painel um pouco mais fundo para os
  * botões ficarem fáceis de clicar.
  */
-const SPOTS: Record<ControlId, { x: number; y: number; r: number }> = {
+const SPOTS: Record<CabinetControlId, { x: number; y: number; r: number }> = {
   up: { x: 186, y: 452, r: 14 },
   down: { x: 186, y: 520, r: 14 },
   left: { x: 150, y: 486, r: 14 },
@@ -24,7 +24,7 @@ const SPOTS: Record<ControlId, { x: number; y: number; r: number }> = {
   button4: { x: 492, y: 482, r: 18 },
   coin: { x: 462, y: 590, r: 0 },
 };
-const ARROW: Partial<Record<ControlId, number>> = { up: 0, right: 90, down: 180, left: 270 };
+const ARROW: Partial<Record<CabinetControlId, number>> = { up: 0, right: 90, down: 180, left: 270 };
 
 /** Base da alavanca, bola em repouso (um pouco acima, pela perspectiva) e quanto ela anda até o fim. */
 const LEVER: LeverGeometry = { base: { x: 186, y: 486 }, ball: { x: 185, y: 482 }, travel: 12 };
@@ -62,9 +62,9 @@ export default function CabinetControlMapper() {
     const item: MappedControl = { code: data.code, label: data.label ?? data.code, device: data.device, deviceName: data.deviceName };
     const moved = assign(control, item);
     setWaiting(null);
-    const name = CONTROLS.find((c) => c.id === control)!.label;
+    const name = labelKey(control);
     const text = moved
-      ? t("{control}: {input}. Saiu de {other}, que voltou ao padrão.", { control: t(name), input: describeInput(item, t), other: t(CONTROLS.find((c) => c.id === moved)!.label) })
+      ? t("{control}: {input}. Saiu de {other}, que voltou ao padrão.", { control: t(name), input: describeInput(item, t), other: t(labelKey(moved)) })
       : t("{control}: {input}", { control: t(name), input: describeInput(item, t) });
     setFlash({ control, text });
   };
@@ -93,9 +93,11 @@ export default function CabinetControlMapper() {
     setFlash(null);
     setWaiting((current) => (current === control ? null : control));
   };
-  const labelOf = (id: ControlId) => t(CONTROLS.find((c) => c.id === id)!.label);
+  const labelOf = (id: ControlId) => t(labelKey(id));
   const bindingOf = (id: ControlId) => {
     const items = shown(id);
+    const chat = CHAT_CONTROLS.find((c) => c.id === id);
+    if (chat) return items.length ? items.map((item) => describeInput(item, t)).join(" · ") : t(chat.hint);
     if (!items.length) return t("Padrão ({key})", { key: t(CONTROLS.find((c) => c.id === id)!.fallback) });
     // Vários aparelhos (em "Qualquer controle"): cada um com o seu, separados por " · ".
     return items.map((item) => describeInput(item, t)).join(" · ");
@@ -110,8 +112,8 @@ export default function CabinetControlMapper() {
 
   const { pressed, lever } = useCabinetPanel(merged, held, LEVER);
 
-  const spotClass = (id: ControlId) => `mapper-spot ${pressed.has(id) ? "is-pressed" : ""} ${waiting === id ? "is-waiting" : ""} ${flash?.control === id ? "is-saved" : ""} ${hover === id ? "is-hover" : ""} ${shown(id).length ? "is-mapped" : ""}`;
-  const spotProps = (id: ControlId) => ({
+  const spotClass = (id: CabinetControlId) => `mapper-spot ${pressed.has(id) ? "is-pressed" : ""} ${waiting === id ? "is-waiting" : ""} ${flash?.control === id ? "is-saved" : ""} ${hover === id ? "is-hover" : ""} ${shown(id).length ? "is-mapped" : ""}`;
+  const spotProps = (id: CabinetControlId) => ({
     className: spotClass(id),
     role: "button",
     tabIndex: -1,
@@ -120,6 +122,22 @@ export default function CabinetControlMapper() {
     onMouseEnter: () => setHover(id),
     onMouseLeave: () => setHover(null),
   });
+
+  const row = (id: ControlId) => (
+    <li key={id}>
+      <button
+        type="button"
+        className={`cabinet-mapper-row ${waiting === id ? "is-waiting" : ""} ${hover === id ? "is-hover" : ""} ${shown(id).length ? "is-mapped" : ""}`}
+        disabled={engine !== "ready"}
+        onClick={() => pick(id)}
+        onMouseEnter={() => setHover(id)}
+        onMouseLeave={() => setHover(null)}
+      >
+        <span className="cabinet-mapper-name">{labelOf(id)}</span>
+        <span className="cabinet-mapper-binding">{waiting === id ? t("Aperte agora…") : bindingOf(id)}</span>
+      </button>
+    </li>
+  );
 
   return (
     <div className={`cabinet-mapper ${engine !== "ready" ? "is-busy" : ""}`}>
@@ -164,7 +182,7 @@ export default function CabinetControlMapper() {
           <circle cx={LEVER.ball.x} cy={LEVER.ball.y} r="14" fill="url(#mapper-red)" />
           <circle cx={LEVER.ball.x - 4} cy={LEVER.ball.y - 5} r="4" fill="#fff" fillOpacity=".35" />
         </g>
-        {(["up", "right", "down", "left"] as ControlId[]).map((id) => (
+        {(["up", "right", "down", "left"] as CabinetControlId[]).map((id) => (
           <g key={id} {...spotProps(id)}>
             <circle cx={SPOTS[id].x} cy={SPOTS[id].y} r={SPOTS[id].r} className="mapper-hit" />
             <path d="M0 -7 L7 5 H-7 Z" transform={`translate(${SPOTS[id].x} ${SPOTS[id].y}) rotate(${ARROW[id]})`} className="mapper-arrow" />
@@ -180,7 +198,7 @@ export default function CabinetControlMapper() {
         </g>
 
         {/* 4 botões vermelhos em arco */}
-        {(["button1", "button2", "button3", "button4"] as ControlId[]).map((id, index) => (
+        {(["button1", "button2", "button3", "button4"] as CabinetControlId[]).map((id, index) => (
           <g key={id} {...spotProps(id)}>
             <circle cx={SPOTS[id].x} cy={SPOTS[id].y} r={SPOTS[id].r + 5} className="mapper-hit" />
             <ellipse cx={SPOTS[id].x + 2} cy={SPOTS[id].y + 4} rx={SPOTS[id].r} ry={SPOTS[id].r * 0.8} fill="#0b0d0f" />
@@ -218,23 +236,10 @@ export default function CabinetControlMapper() {
         <PlayOnMister />
         {controllers.length === 0 && <p className="muted">{t("Nenhum controle conectado. Plugue o controle e aperte um botão para ele aparecer na lista.")}</p>}
         {choice.kind === "pad" && !controllers.find((pad) => pad.name === choice.name)?.connected && <p className="mode-error" role="status">{t("{controller} está desconectado. Plugue o controle para mapear os botões.", { controller: choice.name })}</p>}
-        <ul className="cabinet-mapper-list">
-          {CONTROLS.map((control) => (
-            <li key={control.id}>
-              <button
-                type="button"
-                className={`cabinet-mapper-row ${waiting === control.id ? "is-waiting" : ""} ${hover === control.id ? "is-hover" : ""} ${shown(control.id).length ? "is-mapped" : ""}`}
-                disabled={engine !== "ready"}
-                onClick={() => pick(control.id)}
-                onMouseEnter={() => setHover(control.id)}
-                onMouseLeave={() => setHover(null)}
-              >
-                <span className="cabinet-mapper-name">{t(control.label)}</span>
-                <span className="cabinet-mapper-binding">{waiting === control.id ? t("Aperte agora…") : bindingOf(control.id)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <ul className="cabinet-mapper-list">{CONTROLS.map((control) => row(control.id))}</ul>
+        <h4 className="cabinet-mapper-group">{t("Chat na dupla online")}</h4>
+        <ul className="cabinet-mapper-list">{CHAT_CONTROLS.map((control) => row(control.id))}</ul>
+        <p className="muted cabinet-mapper-note">{t("Na dupla online, o Espaço abre o chat e o Enter envia. Na mensagem de voz, o microfone fica aberto por 10 segundos e a sua fala vira texto.")}</p>
         <p className="muted cabinet-mapper-help" role="status">
           {engine === "unavailable"
             ? t("O mapeamento usa o ShmupX Emulator, que não foi encontrado neste computador.")
@@ -250,6 +255,10 @@ export default function CabinetControlMapper() {
       </div>
     </div>
   );
+}
+
+function labelKey(id: ControlId): string {
+  return ALL_CONTROLS.find((c) => c.id === id)!.label;
 }
 
 function choiceValue(choice: ControllerChoice): string {

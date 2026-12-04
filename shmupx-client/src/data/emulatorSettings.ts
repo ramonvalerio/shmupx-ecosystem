@@ -123,11 +123,21 @@ export function readEmulatorSettings(): EmulatorSettings {
   }
 }
 
+/**
+ * The monitor and window/fullscreen of a game open now change at once (Rust `engine_apply_display`).
+ * A CRT or MiSTer monitor only takes effect on the next game.
+ */
+function applyDisplayToRunningGame(before: EmulatorSettings, next: EmulatorSettings) {
+  if (!isTauri() || next.resolution !== "native" || (before.monitor === next.monitor && before.windowed === next.windowed)) return;
+  invoke("engine_apply_display", { monitor: next.monitor, windowed: next.windowed }).catch((error) => console.warn("display: not applied to the running game:", error));
+}
+
 /** Preferências do emulador com gravação automática neste computador. `saved` = false se o armazenamento falhou. */
 export function useEmulatorSettings() {
   const [settings, setSettings] = useState<EmulatorSettings>(readEmulatorSettings);
   const [saved, setSaved] = useState(true);
   const update = useCallback((next: EmulatorSettings) => {
+    applyDisplayToRunningGame(readEmulatorSettings(), next);
     setSettings(next);
     try {
       window.localStorage.setItem(KEY, JSON.stringify(next));

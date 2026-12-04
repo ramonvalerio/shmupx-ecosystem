@@ -732,6 +732,51 @@ const WATCH_ENGLISH: Record<string, string> = {
 };
 for (const [key, value] of Object.entries(WATCH_ENGLISH)) ENGLISH[key] ??= value;
 
+// Netplay invite in the chat, online co-op chat (text and voice), controls and monitor while playing.
+const IN_GAME_ENGLISH: Record<string, string> = {
+  "Você convidou {name} para jogar {game} em dupla": "You invited {name} to play {game} as a duo",
+  "Esperando {name} aceitar.": "Waiting for {name} to accept.",
+  "{name} aceitou o convite.": "{name} accepted the invite.",
+  "Você aceitou o convite.": "You accepted the invite.",
+  "{name} recusou o convite.": "{name} declined the invite.",
+  "Você recusou o convite.": "You declined the invite.",
+  "Você cancelou o convite.": "You canceled the invite.",
+  "{name} cancelou o convite.": "{name} canceled the invite.",
+  "Este convite não vale mais.": "This invite is no longer valid.",
+  "Só vocês dois veem": "Only the two of you can see this",
+  "Aceito": "Accepted",
+  "Recusado": "Declined",
+  "Cancelado": "Canceled",
+  "Encerrado": "Closed",
+  "Abrir o chat": "Open the chat",
+  "Mensagem de voz": "Voice message",
+  "Espaço (sempre)": "Space (always)",
+  "Sem botão": "No button",
+  "Chat na dupla online": "Online co-op chat",
+  "Na dupla online, o Espaço abre o chat e o Enter envia. Na mensagem de voz, o microfone fica aberto por 10 segundos e a sua fala vira texto.": "In online co-op, Space opens the chat and Enter sends. With a voice message, the microphone stays open for 10 seconds and what you say becomes text.",
+  "Enter: enviar   Esc: cancelar": "Enter: send   Esc: cancel",
+  "Gravando a sua voz… {s}": "Recording your voice… {s}",
+  "Aperte Espaço para conversar com {name}.": "Press Space to chat with {name}.",
+  "A dupla terminou: não há para quem enviar.": "The co-op match is over: there is no one to send to.",
+  "Você": "You",
+  "A mensagem não foi enviada. Tente de novo.": "The message was not sent. Try again.",
+  "Não encontramos um microfone. Ligue o microfone e tente de novo.": "We could not find a microphone. Plug it in and try again.",
+  "Não ouvimos nada. Aperte o botão e fale em seguida.": "We heard nothing. Press the button and then speak.",
+  "Não deu para entender a fala. Tente de novo.": "We could not understand that. Try again.",
+  "A mensagem de voz não funcionou agora. Escreva com o Espaço.": "The voice message did not work right now. Type it with Space.",
+  "Controle e monitor": "Controls and monitor",
+  "Também abre com F1 dentro do jogo": "Also opens with F1 inside the game",
+  "Para voltar ao jogo, feche esta janela e clique na tela do jogo. No Ranked, o jogo continua rodando enquanto você ajusta.": "To get back to the game, close this window and click the game screen. In Ranked, the game keeps running while you adjust.",
+  "Controle": "Controls",
+  "Monitor": "Monitor",
+  "Neste jogo o controle é o ligado no MiSTer. O que mudar aqui vale nos jogos com o controle deste PC.": "This game uses the controller plugged into the MiSTer. Changes here apply to games using this PC's controller.",
+  "O que mudar aqui já vale no jogo aberto.": "Changes here apply to the open game right away.",
+  "Neste jogo o monitor é o de tubo ou o do MiSTer. O que mudar aqui vale a partir do próximo jogo.": "This game uses the CRT or MiSTer monitor. Changes here apply from the next game.",
+  "O monitor e a tela cheia mudam na hora. A resolução e o monitor do MiSTer valem a partir do próximo jogo.": "The monitor and fullscreen change right away. Resolution and the MiSTer monitor apply from the next game.",
+  "A partida terminou. Aperte Esc para fechar.": "The match is over. Press Esc to close.",
+};
+for (const [key, value] of Object.entries(IN_GAME_ENGLISH)) ENGLISH[key] ??= value;
+
 // Ficha em inglês é "coin" (não "credit", que nos modos de jogo é o crédito do arcade).
 for (const [key, value] of Object.entries(ENGLISH)) {
   if (/ficha/i.test(key) && !/cr[ée]dito/i.test(key)) ENGLISH[key] = value.replace(/\b(C|c)redit(s?)\b/g, (_match, c: string, plural: string) => `${c === "C" ? "C" : "c"}oin${plural}`);

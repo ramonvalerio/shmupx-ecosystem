@@ -73,6 +73,34 @@ pub async fn chamar_json(
     responder_ou_erro(response).await
 }
 
+#[derive(Deserialize)]
+struct Transcription {
+    #[serde(default)]
+    text: String,
+}
+
+/// Turns a voice message (16 kHz mono WAV) into text. `Err` carries the HTTP status when the backend
+/// answered.
+pub async fn transcribe(token: &str, language: &str, wav: Vec<u8>) -> Result<String, (Option<u16>, String)> {
+    let response = client()
+        .map_err(|e| (None, e))?
+        .post(format!("{BACKEND_BASE_URL}/api/voice/transcriptions"))
+        .query(&[("language", language)])
+        .bearer_auth(token)
+        .header(reqwest::header::CONTENT_TYPE, "audio/wav")
+        .timeout(Duration::from_secs(30))
+        .body(wav)
+        .send()
+        .await
+        .map_err(|e| (None, format!("network failure: {e}")))?;
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err((Some(status.as_u16()), format!("HTTP {status}: {body}")));
+    }
+    response.json::<Transcription>().await.map(|t| t.text).map_err(|e| (Some(status.as_u16()), e.to_string()))
+}
+
 #[derive(Debug, Serialize)]
 struct IniciarRunPayload<'a> {
     jogo_id: &'a str,

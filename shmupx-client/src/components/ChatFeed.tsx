@@ -7,7 +7,7 @@ import type { ChatStatus } from "../data/useRoomChat";
 import { censor } from "../data/profanity";
 import { avatarOf, nickOf, usePublicProfiles } from "../data/publicProfile";
 import { REPORT_REASONS, reportMessage, useBlockedAuthors, type ReportReason } from "../data/chatSafety";
-import { useNetplayInvites, type NetplaySession } from "../data/netplay";
+import { useNetplayInvites, type ChatInvite, type InviteOutcome, type NetplayInvites } from "../data/netplay";
 
 interface ChatFeedProps {
   messages: ChatMessage[];
@@ -19,11 +19,11 @@ interface ChatFeedProps {
   roomId?: string;
   /** Texto quando não há mensagens (a visão "Só RobotX" tem o seu). */
   emptyText?: string;
-  /** Convites de dupla recebidos aparecem no meio das mensagens, só para este jogador (o convidado). */
+  /** Netplay invites show among the messages, only to the two players: the sender and the invited one. */
   showInvites?: boolean;
 }
 
-const NO_INVITES: NetplaySession[] = [];
+const NO_INVITES: ChatInvite[] = [];
 
 /** Menu aberto numa mensagem: escolher a ação, o motivo da denúncia ou confirmar o bloqueio. */
 type Panel = { id: string; stage: "menu" | "report" | "block" | "busy" } | { id: string; stage: "done"; text: string; failed?: boolean };
@@ -66,11 +66,12 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
   const placed = useRef(false);
   const count = useRef(0);
   const netplay = useNetplayInvites();
-  const invites = showInvites ? netplay.invites : NO_INVITES;
-  const inviteKey = invites.map((s) => s.id).join(",");
+  // This room's invites, plus one waiting for an answer from any other room.
+  const invites = showInvites ? netplay.log.filter((invite) => invite.session.gameId === roomId || (!invite.sent && invite.outcome === "pending")) : NO_INVITES;
+  const inviteKey = invites.map((invite) => invite.session.id).join(",");
   count.current = messages.length + invites.length;
   // Avatar de cada autor (perfil público), atualizado quando alguém troca.
-  const profiles = usePublicProfiles([...messages.map((m) => m.authorId ?? ""), ...invites.map((s) => s.hostUid)]);
+  const profiles = usePublicProfiles([...messages.map((m) => m.authorId ?? ""), ...invites.flatMap(({ session }) => [session.hostUid, session.guestUid])]);
   const { blocked, block, unblock } = useBlockedAuthors(playerId);
   const [panel, setPanel] = useState<Panel | null>(null);
 
@@ -153,11 +154,11 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
   }
 
   // Cada convite entra na ordem do tempo, antes da primeira mensagem mais nova que ele (ou no fim).
-  const invitesAt = new Map<number, NetplaySession[]>();
-  for (const session of invites) {
-    const index = messages.findIndex((m) => Date.parse(m.timestamp) >= session.createdAt);
+  const invitesAt = new Map<number, ChatInvite[]>();
+  for (const invite of [...invites].sort((a, b) => a.session.createdAt - b.session.createdAt)) {
+    const index = messages.findIndex((m) => Date.parse(m.timestamp) >= invite.session.createdAt);
     const at = index < 0 ? messages.length : index;
-    invitesAt.set(at, [...(invitesAt.get(at) ?? []), session]);
+    invitesAt.set(at, [...(invitesAt.get(at) ?? []), invite]);
   }
 
   return (
@@ -173,8 +174,8 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
     </div>
   );
 
-  function renderInvite(session: NetplaySession) {
-    return <InviteMessage key={session.id} session={session} profiles={profiles} busy={netplay.busy} accept={netplay.accept} decline={netplay.decline} />;
+  function renderInvite(invite: ChatInvite) {
+    return <InviteMessage key={invite.session.id} invite={invite} profiles={profiles} netplay={netplay} />;
   }
 
   function renderMessage(message: ChatMessage) {
@@ -244,35 +245,54 @@ function ChatFeed({ messages, status = "ready", error, playerId, roomId, emptyTe
   }
 }
 
+/** Label of an answered invite. */
+const OUTCOME_LABEL: Record<Exclude<InviteOutcome, "pending">, string> = { accepted: "Aceito", declined: "Recusado", canceled: "Cancelado", closed: "Encerrado" };
+
 /**
- * Convite de dupla recebido, como mensagem de quem convidou: só o convidado vê (o resto da sala não),
- * com Recusar e Aceitar e jogar. Com o jogo aberto, fica pendente até a partida acabar.
+ * A netplay invite as a message of whoever sent it, seen only by the two players: the sender can
+ * cancel it while it waits, the invited one accepts or declines it, and the answer stays marked.
  */
-function InviteMessage({ session, profiles, busy, accept, decline }: {
-  session: NetplaySession;
+function InviteMessage({ invite: { session, sent, outcome }, profiles, netplay }: {
+  invite: ChatInvite;
   profiles: ReturnType<typeof usePublicProfiles>;
-  busy: boolean;
-  accept: (session: NetplaySession) => void;
-  decline: (session: NetplaySession) => void;
+  netplay: NetplayInvites;
 }) {
   const { t, locale } = useI18n();
   const host = nickOf(profiles, session.hostUid);
+  const guest = nickOf(profiles, session.guestUid);
+  const when = new Date(session.createdAt).toISOString();
+  const title = sent
+    ? t("Você convidou {name} para jogar {game} em dupla", { name: guest, game: session.title })
+    : t("{name} convidou você para jogar {game} em dupla", { name: host, game: session.title });
+  const text = outcome === "pending"
+    ? sent ? t("Esperando {name} aceitar.", { name: guest })
+      : netplay.busy ? t("Você está em outra partida. O convite continua aqui até você terminar.") : t("Treino online: não vale ranking nem gasta ficha. Você é o jogador 2.")
+    : outcome === "accepted" ? sent ? t("{name} aceitou o convite.", { name: guest }) : t("Você aceitou o convite.")
+    : outcome === "declined" ? sent ? t("{name} recusou o convite.", { name: guest }) : t("Você recusou o convite.")
+    : outcome === "canceled" ? sent ? t("Você cancelou o convite.") : t("{name} cancelou o convite.", { name: host })
+    : t("Este convite não vale mais.");
   return (
-    <article className="chat-message is-invite" aria-labelledby={`chat-invite-${session.id}`}>
+    <article className={`chat-message is-invite ${sent ? "is-mine" : ""}`} aria-labelledby={`chat-invite-${session.id}`}>
       <span className="chat-avatar" aria-hidden="true"><img className="avatar-img" src={avatarOf(profiles, session.hostUid)} alt="" /></span>
       <div className="chat-body">
         <header>
-          <strong>{host}</strong>
-          <small className="chat-tag is-private">🔒 {t("Só você vê")}</small>
-          <time dateTime={new Date(session.createdAt).toISOString()}>{horario(new Date(session.createdAt).toISOString(), locale)}</time>
+          <strong>{host}{sent ? ` ${t("(você)")}` : ""}</strong>
+          <small className="chat-tag is-private">🔒 {t("Só vocês dois veem")}</small>
+          <time dateTime={when}>{horario(when, locale)}</time>
         </header>
-        <div className="chat-invite">
-          <p id={`chat-invite-${session.id}`} className="chat-invite-title">{t("{name} convidou você para jogar {game} em dupla", { name: host, game: session.title })}</p>
-          <p className="chat-invite-text">{busy ? t("Você está em outra partida. O convite continua aqui até você terminar.") : t("Treino online: não vale ranking nem gasta ficha. Você é o jogador 2.")}</p>
-          <div className="netplay-chat-card-actions">
-            <button type="button" className="netplay-chat-decline" onClick={() => decline(session)}>{t("Recusar")}</button>
-            <button type="button" className="netplay-chat-accept" onClick={() => accept(session)} disabled={busy} title={busy ? t("Termine a partida atual para aceitar") : undefined}>{t("Aceitar e jogar")}</button>
-          </div>
+        <div className={`chat-invite is-${outcome}`}>
+          <p id={`chat-invite-${session.id}`} className="chat-invite-title">{title}</p>
+          <p className="chat-invite-text">{text}</p>
+          {outcome !== "pending"
+            ? <span className="chat-invite-status" role="status">{outcome === "accepted" ? "✓ " : ""}{t(OUTCOME_LABEL[outcome])}</span>
+            : <div className="netplay-chat-card-actions">
+                {sent
+                  ? <button type="button" className="netplay-chat-decline" onClick={() => netplay.cancel(session)}>{t("Cancelar convite")}</button>
+                  : <>
+                      <button type="button" className="netplay-chat-decline" onClick={() => netplay.decline(session)}>{t("Recusar")}</button>
+                      <button type="button" className="netplay-chat-accept" onClick={() => netplay.accept(session)} disabled={netplay.busy} title={netplay.busy ? t("Termine a partida atual para aceitar") : undefined}>{t("Aceitar e jogar")}</button>
+                    </>}
+              </div>}
         </div>
       </div>
     </article>

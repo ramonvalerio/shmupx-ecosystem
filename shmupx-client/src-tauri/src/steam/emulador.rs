@@ -165,7 +165,7 @@ impl VideoDoMotor {
 }
 
 /// Nome de monitor do Windows aceito no `-screen` (`\\.\DISPLAY1`…): vai como argumento do motor.
-fn monitor_valido(nome: &str) -> bool {
+pub(super) fn monitor_valido(nome: &str) -> bool {
     nome.strip_prefix(r"\\.\DISPLAY").is_some_and(|n| !n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
@@ -636,7 +636,7 @@ fn preparar_lancamento(motor: &Motor, pasta: &Path, roms: &[String], janela: boo
     // abre com os controles padrão.
     // Na TV do MiSTer os controles vêm do MiSTer (o mapeamento dele): o do PC não vale.
     let controles: &[super::controles::ControleMapeado] = if motor.video.controle_do_mister() { &[] } else { &motor.controles };
-    match super::controles::preparar_ctrlr(&motor.dados, controles) {
+    match super::controles::preparar_ctrlr(&motor.dados, controles, dupla.is_some()) {
         Ok(extra) => args.extend(extra),
         Err(e) => log::warn!("emulador: {e}"),
     }

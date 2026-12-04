@@ -4,6 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { db } from "../auth/firebase";
 import { currentNetProfile, netProfileFrom, refreshNetProfile, type NetProfile } from "./connectionQuality";
 import { useNetplayPartner } from "./netplay";
+import { useWatchedPlayer } from "./watchMatch";
 import { useLastRankedMode } from "./gameModes";
 import { nickOf, useMyHandle, usePublicProfiles } from "./publicProfile";
 
@@ -32,6 +33,8 @@ export interface RoomPresence {
   joinedAt?: number;
   /** Ping até os pontos de referência (connectionQuality), para estimar a conexão com ele. */
   net?: NetProfile;
+  /** Player of this room whose ranked match they are watching now. */
+  watching?: string;
 }
 
 /** Modo do jogo aberto: Training (sem ficha), Ranked (vale ranking) ou Live (Ranked ao vivo). */
@@ -81,7 +84,8 @@ function presenceFrom(uid: string, data: Record<string, unknown>, now: number, p
         with: withUid ? nickOf(profiles, withUid) : undefined,
         mode: data.playingMode === "highscore" || data.playingMode === "caravan" ? data.playingMode as RankedMode : undefined } : undefined;
   const joinedAt = (data.joinedAt as Timestamp | null | undefined)?.toMillis?.();
-  return { uid, name: nickOf(profiles, uid), status, playing: !offline && (state === "playing" || Boolean(game)), live, game, joinedAt, net: offline ? undefined : netProfileFrom(data.net) };
+  const watching = !offline && typeof data.watchingUid === "string" && data.watchingUid ? data.watchingUid : undefined;
+  return { uid, name: nickOf(profiles, uid), status, playing: !offline && (state === "playing" || Boolean(game)), live, game, joinedAt, net: offline ? undefined : netProfileFrom(data.net), watching };
 }
 
 /**
@@ -158,6 +162,10 @@ export function usePresenceHeartbeat(uid: string, openRoomIds: string[], visible
   // Na dupla online: com quem (só junto com o jogo da dupla).
   const netplay = useNetplayPartner();
   const playingWithUid = netplay && netplay.gameId === playingId ? netplay.uid : null;
+  // Watching someone's ranked match: its player sees how many are watching.
+  const watched = useWatchedPlayer();
+  const watchedRoom = watched?.roomId ?? null;
+  const watchedUid = watched?.uid ?? null;
   // No Ranked e na Live: Hi-Score ou Caravan.
   const lastMode = useLastRankedMode(playingId);
   const playingMode: RankedMode | null = playingKind && playingKind !== "training" && lastMode ? (lastMode === "caravan" ? "caravan" : "highscore") : null;
@@ -190,7 +198,7 @@ export function usePresenceHeartbeat(uid: string, openRoomIds: string[], visible
         const game = playingId && playingTitle ? { playingGameId: playingId, playingTitle } : null;
         // Regras antigas recusam campos novos: tenta de novo sem a chegada, sem o modo e sem o jogo.
         const full = { ...data, ...arrival, ...(game ?? {}), ...(game && playingKind ? { playingKind } : {}) };
-        const extra = { ...(net ? { net } : {}), ...(game && playingWithUid ? { playingWithUid } : {}), ...(game && playingKind && playingMode ? { playingMode } : {}) };
+        const extra = { ...(net ? { net } : {}), ...(watchedUid && watchedRoom === roomId ? { watchingUid: watchedUid } : {}), ...(game && playingWithUid ? { playingWithUid } : {}), ...(game && playingKind && playingMode ? { playingMode } : {}) };
         const attempts = [
           ...(Object.keys(extra).length > 0 ? [{ ...full, ...extra }] : []),
           full,
@@ -216,7 +224,7 @@ export function usePresenceHeartbeat(uid: string, openRoomIds: string[], visible
     void beat();
     const timer = window.setInterval(() => void beat(), HEARTBEAT_MS);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [uid, nick, rooms, visibleRoomId, recordingRoomId, foreground, liveRoom, liveVideo, away, playingId, playingTitle, playingKind, playingWithUid, playingMode, invisible]);
+  }, [uid, nick, rooms, visibleRoomId, recordingRoomId, foreground, liveRoom, liveVideo, away, playingId, playingTitle, playingKind, playingWithUid, playingMode, watchedRoom, watchedUid, invisible]);
 }
 
 /** Presença de um jogador (a janela da live acompanha quem transmite). */

@@ -235,6 +235,7 @@ pub async fn inicializar_jogo_emulador(
             "MISTER_GROOVY: o MiSTer não ficou pronto para mostrar o jogo na TV".to_string()
         })?;
     }
+    let opened_engine = motor.clone();
     let aberto = match tauri::async_runtime::spawn_blocking(move || super::emulador::abrir(&crate::pastas::roms(), &roms, janela, motor.as_ref()))
         .await
         .map_err(|e| e.to_string())
@@ -273,6 +274,10 @@ pub async fn inicializar_jogo_emulador(
                 live.jogo_trocado();
             }
         }
+    }
+    // Controls, monitor, spectator count and chat of this game change while it runs.
+    if let Some(motor) = &opened_engine {
+        super::overlay::game_launched(aberto.id, motor);
     }
     // Ranked transmitida: o Client manda a partida para o relay até o motor fechar o jogo.
     match aberto.transmitindo.clone() {

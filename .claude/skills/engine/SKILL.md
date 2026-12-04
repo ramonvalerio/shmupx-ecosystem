@@ -60,6 +60,23 @@ só a `main` publica a `windows-latest`). Certificar a dupla com ele: skill `val
 - No Client: opções que mudam de jogo para jogo ficam em `OPCOES_DA_PARTIDA` (`steam/emulador.rs`); opção nova que
   varia por partida entra lá, senão o valor do jogo anterior fica no jogo trocado.
 
+## Sobre o jogo aberto (overlay, patch 0028 + `plugins/shmupx/overlay.lua`)
+
+- Comandos pela entrada padrão: `viewers`, `controls` (controles ao vivo), `display` (monitor/janela), `chat`,
+  `chat_voice`, `chat_note`, `chat_labels`. Eventos: `open_settings` (F1), `chat`, `voice`. No Client:
+  `steam/overlay.rs`; controles ao vivo em `controles::live_controls`.
+- `machine.osd().update()` **não** processa as mensagens da janela: quem espera num laço no C++ chama
+  `input_update(false)` também, senão a janela fica "não respondendo" (era o travamento do telespectador no fim da
+  partida e do replay). Fim da transmissão: o motor pausa no último quadro.
+- Mudança em `src/`/`patches/` que não mexe na emulação: manter os replays com uma linha em `replay-compat.txt`
+  (`<build id novo> <ids antigos>`, ids no log "broadcast build id" do Actions). O arquivo fica fora do hash.
+- Testar o plugin do chat sem janela: gancho numa cópia (`netplay = true`, chamar `type_text`) e os comandos pela
+  entrada padrão, com `-video none -seconds_to_run`. Comando enviado antes de o jogo carregar se perde no
+  `reset`: o Client repete o que precisa persistir (contador de espectadores).
+- Gerar um patch novo sem o MAME inteiro: baixar a fonte da release `upstream-<tag>`, extrair no D: só os arquivos
+  citados pelos patches (`tar -T`), aplicar os patches num git temporário (`core.autocrlf=false`), editar e
+  `git diff`.
+
 ## Conferir rápido
 
 ```sh

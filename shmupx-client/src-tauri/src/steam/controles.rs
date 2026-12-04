@@ -71,6 +71,99 @@ fn xml(texto: &str) -> String {
     texto.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+/// Buttons of the online co-op chat. They are not game inputs: the ShmupX plugin reads them.
+const CHAT_CONTROLS: [&str; 2] = ["chat", "voice"];
+/// In online co-op the space bar opens the chat, so no game control (nor chat button) may use it.
+const CHAT_KEY: &str = "KEYCODE_SPACE";
+
+/// One mapped code: as the controller file writes it (`code`, renumbered per device) and the device
+/// it belongs to (controllers only).
+struct Binding<'a> {
+    control: &'a str,
+    code: String,
+    device: Option<String>,
+}
+
+struct Bindings<'a> {
+    devices: BTreeMap<u32, String>,
+    codes: Vec<Binding<'a>>,
+    netplay: bool,
+}
+
+impl<'a> Bindings<'a> {
+    /// The valid entries of the mapping. Chat buttons count only in online co-op.
+    fn new(mapping: &'a [ControleMapeado], netplay: bool) -> Self {
+        let mut devices: BTreeMap<u32, String> = BTreeMap::new();
+        let mut number_of: HashMap<String, u32> = HashMap::new();
+        let codes = mapping
+            .iter()
+            .filter(|m| codigo_valido(&m.code))
+            .filter(|m| CONTROLES.iter().any(|(id, ..)| *id == m.control) || (netplay && CHAT_CONTROLS.contains(&m.control.as_str())))
+            .filter(|m| !(netplay && m.code == CHAT_KEY))
+            .map(|m| {
+                let (Some(n), Some(device)) = (indice_do_controle(&m.code), m.device.as_deref()) else {
+                    return Binding { control: m.control.as_str(), code: m.code.clone(), device: None };
+                };
+                let id = id_do_aparelho(device);
+                let k = *number_of.entry(id.clone()).or_insert_with(|| {
+                    let mut k = n;
+                    while devices.contains_key(&k) {
+                        k += 1;
+                    }
+                    devices.insert(k, id.clone());
+                    k
+                });
+                let rest = m.code.splitn(3, '_').nth(2).unwrap_or_default();
+                let code = if k == n { m.code.clone() } else { format!("JOYCODE_{k}_{rest}") };
+                Binding { control: m.control.as_str(), code, device: Some(id) }
+            })
+            .collect();
+        Self { devices, codes, netplay }
+    }
+
+    fn of(&self, control: &str) -> Vec<&Binding<'a>> {
+        let mut found: Vec<&Binding> = Vec::new();
+        for binding in self.codes.iter().filter(|b| b.control == control) {
+            if !found.iter().any(|b| b.code == binding.code) {
+                found.push(binding);
+            }
+        }
+        found
+    }
+
+    /// The MAME default of a game control, without the codes the player gave to something else.
+    fn free_defaults(&self, defaults: &[&'static str]) -> Vec<&'static str> {
+        let used: BTreeSet<&str> = self.codes.iter().map(|b| b.code.as_str()).chain(self.netplay.then_some(CHAT_KEY)).collect();
+        defaults.iter().copied().filter(|c| !used.contains(c)).collect()
+    }
+}
+
+/// Fields of the plugin command `controls`, which changes the controls of a running game: every game
+/// port with its codes (so a removed mapping goes back to the default) and, in online co-op, the chat
+/// buttons. A controller code carries `@<device id>`, since the running engine numbers the devices
+/// its own way.
+pub fn live_controls(mapping: &[ControleMapeado], netplay: bool) -> Vec<String> {
+    let bindings = Bindings::new(mapping, netplay);
+    let list = |found: &[&Binding]| {
+        found.iter().map(|b| b.device.as_ref().map_or_else(|| b.code.clone(), |d| format!("{}@{d}", b.code))).collect::<Vec<_>>().join("|")
+    };
+    let mut fields: Vec<String> = CONTROLES
+        .iter()
+        .map(|(id, port, defaults)| {
+            let found = bindings.of(id);
+            if found.is_empty() {
+                format!("{port}={}", bindings.free_defaults(defaults).join("|"))
+            } else {
+                format!("{port}={}", list(&found))
+            }
+        })
+        .collect();
+    if netplay {
+        fields.extend(CHAT_CONTROLS.iter().map(|id| format!("{id}={}", list(&bindings.of(id)))));
+    }
+    fields
+}
+
 /// Arquivo de controles do MAME para o mapeamento. Controle mapeado: os códigos escolhidos, um por
 /// aparelho (teclado e cada controle têm o seu mapeamento, todos valendo juntos, com `OR`). Não
 /// mapeado: o padrão do MAME, sem os códigos que o jogador deu a outro controle (senão um aperto
@@ -79,51 +172,23 @@ fn xml(texto: &str) -> String {
 /// Cada controle fica preso ao seu número (`mapdevice`). Dois controles mapeados cada um sozinho
 /// chegam os dois como `JOYCODE_1`: o segundo ganha o próximo número livre, e os códigos dele são
 /// reescritos com esse número.
-pub fn arquivo_ctrlr(mapeamento: &[ControleMapeado]) -> Option<String> {
-    let validos: Vec<&ControleMapeado> = mapeamento
-        .iter()
-        .filter(|m| codigo_valido(&m.code) && CONTROLES.iter().any(|(id, ..)| *id == m.control))
-        .collect();
-    if validos.is_empty() {
+///
+/// In online co-op (`netplay`) the file always exists: the space bar leaves the game controls.
+pub fn arquivo_ctrlr(mapeamento: &[ControleMapeado], netplay: bool) -> Option<String> {
+    let bindings = Bindings::new(mapeamento, netplay);
+    if bindings.codes.is_empty() && !netplay {
         return None;
     }
-    let mut aparelhos: BTreeMap<u32, String> = BTreeMap::new();
-    let mut indice_de: HashMap<String, u32> = HashMap::new();
-    let codigos: Vec<(&str, String)> = validos
-        .iter()
-        .map(|m| {
-            let (Some(n), Some(device)) = (indice_do_controle(&m.code), m.device.as_deref()) else {
-                return (m.control.as_str(), m.code.clone());
-            };
-            let id = id_do_aparelho(device);
-            let k = *indice_de.entry(id.clone()).or_insert_with(|| {
-                let mut k = n;
-                while aparelhos.contains_key(&k) {
-                    k += 1;
-                }
-                aparelhos.insert(k, id);
-                k
-            });
-            let resto = m.code.splitn(3, '_').nth(2).unwrap_or_default();
-            (m.control.as_str(), if k == n { m.code.clone() } else { format!("JOYCODE_{k}_{resto}") })
-        })
-        .collect();
-    let usados: BTreeSet<&str> = codigos.iter().map(|(_, c)| c.as_str()).collect();
     let mut saida = String::from("<?xml version=\"1.0\"?>\n<!-- ShmupX Client: Configurações › Controle -->\n<mameconfig version=\"10\">\n    <system name=\"default\">\n        <input>\n");
-    for (n, device) in &aparelhos {
+    for (n, device) in &bindings.devices {
         saida.push_str(&format!("            <mapdevice device=\"{}\" controller=\"JOYCODE_{n}\" />\n", xml(device)));
     }
     for (id, porta, padrao) in CONTROLES {
-        let mut deste: Vec<&str> = Vec::new();
-        for (control, code) in &codigos {
-            if *control == id && !deste.contains(&code.as_str()) {
-                deste.push(code.as_str());
-            }
-        }
+        let deste: Vec<&str> = bindings.of(id).iter().map(|b| b.code.as_str()).collect();
         let sequencia: Vec<&str> = match deste.is_empty() {
             false => deste,
             true => {
-                let livre: Vec<&str> = padrao.iter().copied().filter(|c| !usados.contains(c)).collect();
+                let livre: Vec<&str> = bindings.free_defaults(padrao);
                 if livre.len() == padrao.len() {
                     continue; // o padrão não conflita: fica o do MAME
                 }
@@ -140,10 +205,10 @@ pub fn arquivo_ctrlr(mapeamento: &[ControleMapeado]) -> Option<String> {
 }
 
 /// Grava (ou apaga) `ctrlr/shmupx.cfg` nos dados do motor e devolve os argumentos para usá-lo.
-pub fn preparar_ctrlr(dados: &Path, mapeamento: &[ControleMapeado]) -> Result<Vec<String>, String> {
+pub fn preparar_ctrlr(dados: &Path, mapeamento: &[ControleMapeado], netplay: bool) -> Result<Vec<String>, String> {
     let pasta = dados.join("ctrlr");
     let arquivo = pasta.join("shmupx.cfg");
-    let Some(conteudo) = arquivo_ctrlr(mapeamento) else {
+    let Some(conteudo) = arquivo_ctrlr(mapeamento, netplay) else {
         let _ = std::fs::remove_file(&arquivo);
         return Ok(vec![]);
     };
@@ -270,14 +335,14 @@ mod tests {
 
     #[test]
     fn sem_mapeamento_valem_os_padroes() {
-        assert_eq!(arquivo_ctrlr(&[]), None);
-        assert_eq!(arquivo_ctrlr(&[m("button9", "KEYCODE_Z", None), m("button1", "KEYCODE_<x>", None)]), None);
+        assert_eq!(arquivo_ctrlr(&[], false), None);
+        assert_eq!(arquivo_ctrlr(&[m("button9", "KEYCODE_Z", None), m("button1", "KEYCODE_<x>", None), m("chat", "KEYCODE_C", None)], false), None);
     }
 
     #[test]
     fn botao_mapeado_e_padrao_sem_conflito() {
         let pad = "REAL ARCADE Pro.V3 product_00220f0d-0000-0000-0000-504944564944 instance_c0497310";
-        let xml = arquivo_ctrlr(&[m("button1", "JOYCODE_2_BUTTON3", Some(pad)), m("coin", "KEYCODE_Z", None)]).unwrap();
+        let xml = arquivo_ctrlr(&[m("button1", "JOYCODE_2_BUTTON3", Some(pad)), m("coin", "KEYCODE_Z", None)], false).unwrap();
         assert!(xml.contains(r#"<mapdevice device="product_00220f0d-0000-0000-0000-504944564944" controller="JOYCODE_2" />"#));
         assert!(xml.contains("<port type=\"P1_BUTTON1\">\n                <newseq type=\"standard\">JOYCODE_2_BUTTON3</newseq>"));
         assert!(xml.contains("<port type=\"COIN1\">\n                <newseq type=\"standard\">KEYCODE_Z</newseq>"));
@@ -287,10 +352,10 @@ mod tests {
 
     #[test]
     fn codigo_tirado_do_padrao_de_outro_controle() {
-        let xml = arquivo_ctrlr(&[m("button1", "JOYCODE_1_BUTTON3", Some("Pad product_x"))]).unwrap();
+        let xml = arquivo_ctrlr(&[m("button1", "JOYCODE_1_BUTTON3", Some("Pad product_x"))], false).unwrap();
         // O botão 3 perde o JOYCODE_1_BUTTON3 (agora é o botão 1) e fica com o teclado.
         assert!(xml.contains("<port type=\"P1_BUTTON3\">\n                <newseq type=\"standard\">KEYCODE_SPACE</newseq>"));
-        let xml = arquivo_ctrlr(&[m("start", "KEYCODE_5", None)]).unwrap();
+        let xml = arquivo_ctrlr(&[m("start", "KEYCODE_5", None)], false).unwrap();
         assert!(xml.contains("<port type=\"COIN1\">\n                <newseq type=\"standard\">JOYCODE_1_SELECT</newseq>"));
     }
 
@@ -302,7 +367,7 @@ mod tests {
             m("button1", "JOYCODE_1_BUTTON3", Some("Arcade product_aaa")),
             m("button1", "JOYCODE_1_BUTTON1", Some("Pad product_bbb")),
             m("button2", "JOYCODE_1_BUTTON4", Some("Pad product_bbb")),
-        ])
+        ], false)
         .unwrap();
         assert!(xml.contains(r#"<mapdevice device="product_aaa" controller="JOYCODE_1" />"#));
         assert!(xml.contains(r#"<mapdevice device="product_bbb" controller="JOYCODE_2" />"#));
@@ -315,7 +380,32 @@ mod tests {
     #[test]
     fn aparelho_sem_product_usa_o_id_inteiro_escapado() {
         assert_eq!(id_do_aparelho("XInput Player 1"), "XInput Player 1");
-        let xml = arquivo_ctrlr(&[m("up", "JOYCODE_1_HAT1UP", Some("Pad \"A\" & B"))]).unwrap();
+        let xml = arquivo_ctrlr(&[m("up", "JOYCODE_1_HAT1UP", Some("Pad \"A\" & B"))], false).unwrap();
         assert!(xml.contains(r#"device="Pad &quot;A&quot; &amp; B""#));
+    }
+
+    #[test]
+    fn netplay_keeps_the_space_bar_for_the_chat() {
+        // no mapping at all: button 3 still loses the space bar
+        let xml = arquivo_ctrlr(&[], true).unwrap();
+        assert!(xml.contains("<port type=\"P1_BUTTON3\">\n                <newseq type=\"standard\">JOYCODE_1_BUTTON3</newseq>"));
+        // a control mapped to the space bar falls back to its default; a chat button takes its code
+        // away from the game
+        let mapping = [m("button1", "KEYCODE_SPACE", None), m("chat", "JOYCODE_1_BUTTON4", Some("Pad product_x"))];
+        let xml = arquivo_ctrlr(&mapping, true).unwrap();
+        assert!(!xml.contains("KEYCODE_SPACE") && !xml.contains("P1_BUTTON1"));
+        assert!(!xml.contains("JOYCODE_1_BUTTON4"));
+        let fields = live_controls(&mapping, true);
+        assert!(fields.contains(&"P1_BUTTON1=KEYCODE_LCONTROL|JOYCODE_1_BUTTON1".to_string()));
+        assert!(fields.contains(&"chat=JOYCODE_1_BUTTON4@product_x".to_string()));
+        assert!(fields.contains(&"voice=".to_string()));
+    }
+
+    #[test]
+    fn live_controls_send_every_port() {
+        let fields = live_controls(&[m("button1", "KEYCODE_Z", None), m("chat", "KEYCODE_C", None)], false);
+        assert_eq!(fields.len(), CONTROLES.len(), "no chat fields outside online co-op");
+        assert!(fields.contains(&"P1_BUTTON1=KEYCODE_Z".to_string()));
+        assert!(fields.contains(&"P1_BUTTON3=KEYCODE_SPACE|JOYCODE_1_BUTTON3".to_string()));
     }
 }

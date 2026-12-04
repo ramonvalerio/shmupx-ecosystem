@@ -15,6 +15,8 @@ import { useMyHandle } from "./data/publicProfile";
 import { usePresenceMode } from "./data/presenceMode";
 import { useRoomPresence } from "./data/useRoomPresence";
 import NetplayCenter from "./components/NetplayCenter";
+import SpectatorCounter from "./components/SpectatorCounter";
+import InGameSettings from "./components/InGameSettings";
 import { roomJoinedAt } from "./data/roomSession";
 import { useCatalog } from "./data/useCatalog";
 import { applyRunAnalysis, applyRunHighlight, applyRunSynced, mergePendingRuns, type PendingRun, type RunAnalysisEvent, type RunHighlightEvent, type RunSyncedEvent, type SessionRun } from "./types/submission";
@@ -296,6 +298,10 @@ export default function App() {
 
       {/* Treino em dupla online: convites (clique direito num jogador › Convidar para jogar) e a conexão. */}
       <NetplayCenter me={{ uid: profileUid }} rooms={rooms} />
+      {/* Ranked on this PC: how many are watching, shown over the game. */}
+      {ownGame && ownGame.kind !== "training" && <SpectatorCounter roomId={ownGame.gameId} uid={profileUid} />}
+      {/* Controls and monitor with a game open (F1 in the game, or the button in the room). */}
+      <InGameSettings />
 
       {expiredRoom && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70">

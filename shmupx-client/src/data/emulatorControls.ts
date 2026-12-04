@@ -1,13 +1,17 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 /** Controles do painel do gabinete que o jogador mapeia (Configurações › Controle). Mesmos ids do Rust (`steam/controles.rs`). */
-export type ControlId = "up" | "down" | "left" | "right" | "button1" | "button2" | "button3" | "button4" | "start" | "coin";
+export type CabinetControlId = "up" | "down" | "left" | "right" | "button1" | "button2" | "button3" | "button4" | "start" | "coin";
+/** Buttons of the online co-op chat: not game inputs and not on the cabinet drawing. */
+export type ChatControlId = "chat" | "voice";
+export type ControlId = CabinetControlId | ChatControlId;
 
 /**
  * `defaults`: a sequência padrão do MAME para o jogador 1, a mesma de `CONTROLES` no Rust
  * (`steam/controles.rs`): vale enquanto o controle não foi mapeado.
  */
-export const CONTROLS: { id: ControlId; label: string; short: string; fallback: string; defaults: string[] }[] = [
+export const CONTROLS: { id: CabinetControlId; label: string; short: string; fallback: string; defaults: string[] }[] = [
   { id: "up", label: "Cima", short: "↑", fallback: "↑", defaults: ["KEYCODE_UP", "JOYCODE_1_YAXIS_UP_SWITCH", "JOYCODE_1_HAT1UP"] },
   { id: "down", label: "Baixo", short: "↓", fallback: "↓", defaults: ["KEYCODE_DOWN", "JOYCODE_1_YAXIS_DOWN_SWITCH", "JOYCODE_1_HAT1DOWN"] },
   { id: "left", label: "Esquerda", short: "←", fallback: "←", defaults: ["KEYCODE_LEFT", "JOYCODE_1_XAXIS_LEFT_SWITCH", "JOYCODE_1_HAT1LEFT"] },
@@ -20,13 +24,22 @@ export const CONTROLS: { id: ControlId; label: string; short: string; fallback: 
   { id: "coin", label: "Ficha", short: "FICHA", fallback: "5", defaults: ["KEYCODE_5", "JOYCODE_1_SELECT"] },
 ];
 
+/** The space bar always opens the chat; the voice message has no default button. */
+export const CHAT_CONTROLS: { id: ChatControlId; label: string; hint: string }[] = [
+  { id: "chat", label: "Abrir o chat", hint: "Espaço (sempre)" },
+  { id: "voice", label: "Mensagem de voz", hint: "Sem botão" },
+];
+
+/** Everything the player can map. */
+export const ALL_CONTROLS: { id: ControlId; label: string }[] = [...CONTROLS, ...CHAT_CONTROLS];
+
 /**
  * Controles do gabinete acionados pelos códigos apertados agora, como no jogo: o controle mapeado
  * responde aos códigos escolhidos (um por aparelho); o não mapeado, ao padrão do MAME sem os códigos
  * que foram dados a outro controle.
  */
-export function pressedControls(mapping: MergedMapping, pressed: ReadonlySet<string>): Set<ControlId> {
-  const out = new Set<ControlId>();
+export function pressedControls(mapping: MergedMapping, pressed: ReadonlySet<string>): Set<CabinetControlId> {
+  const out = new Set<CabinetControlId>();
   if (pressed.size === 0) return out;
   const used = new Set(CONTROLS.flatMap((c) => (mapping[c.id] ?? []).map((item) => item.code)));
   for (const control of CONTROLS) {
@@ -63,7 +76,7 @@ export function profileOf(item: Pick<MappedControl, "code" | "device" | "deviceN
 function validMapping(saved: unknown): ControlMapping {
   const out: ControlMapping = {};
   if (!saved || typeof saved !== "object") return out;
-  for (const control of CONTROLS) {
+  for (const control of ALL_CONTROLS) {
     const item = (saved as Record<string, MappedControl | undefined>)[control.id];
     if (item && typeof item.code === "string" && typeof item.label === "string") out[control.id] = item;
   }
@@ -84,7 +97,7 @@ export function readControlProfiles(): ControlProfiles {
     }
     const old = validMapping(JSON.parse(window.localStorage.getItem(KEY) ?? "null"));
     const out: ControlProfiles = {};
-    for (const control of CONTROLS) {
+    for (const control of ALL_CONTROLS) {
       const item = old[control.id];
       if (item) (out[profileOf(item)] ??= {})[control.id] = item;
     }
@@ -98,7 +111,7 @@ export function readControlProfiles(): ControlProfiles {
 export function mergeProfiles(profiles: ControlProfiles): MergedMapping {
   const out: MergedMapping = {};
   for (const mapping of Object.values(profiles)) {
-    for (const control of CONTROLS) {
+    for (const control of ALL_CONTROLS) {
       const item = mapping[control.id];
       if (item) (out[control.id] ??= []).push(item);
     }
@@ -108,8 +121,18 @@ export function mergeProfiles(profiles: ControlProfiles): MergedMapping {
 
 /** Mapeamento no formato do comando `inicializar_jogo_emulador` (`motorControles`): todos os aparelhos. */
 export function readEmulatorControls(): { control: ControlId; code: string; device?: string }[] {
-  const merged = mergeProfiles(readControlProfiles());
-  return CONTROLS.flatMap((c) => (merged[c.id] ?? []).map((item) => ({ control: c.id, code: item.code, device: item.device })));
+  return controlsFor(readControlProfiles());
+}
+
+function controlsFor(profiles: ControlProfiles): { control: ControlId; code: string; device?: string }[] {
+  const merged = mergeProfiles(profiles);
+  return ALL_CONTROLS.flatMap((c) => (merged[c.id] ?? []).map((item) => ({ control: c.id, code: item.code, device: item.device })));
+}
+
+/** A game open now takes the new mapping at once (Rust `engine_apply_controls`). */
+function applyToRunningGame(profiles: ControlProfiles) {
+  if (!isTauri()) return;
+  invoke("engine_apply_controls", { controls: controlsFor(profiles) }).catch((error) => console.warn("controls: not applied to the running game:", error));
 }
 
 /** Nome do que foi apertado para mostrar ao jogador: "Botão 3", "Tecla Z" (o controle aparece na escolha acima da lista). */
@@ -150,6 +173,7 @@ export function useControlMapping() {
   const persist = useCallback((next: ControlProfiles) => {
     currentProfiles = next;
     for (const listener of mappingListeners) listener();
+    applyToRunningGame(next);
     try {
       if (Object.keys(next).length === 0) window.localStorage.removeItem(PROFILES_KEY);
       else window.localStorage.setItem(PROFILES_KEY, JSON.stringify(next));
@@ -166,7 +190,7 @@ export function useControlMapping() {
     const mapping = latest[key] ?? {};
     let moved: ControlId | null = null;
     const next: ControlMapping = {};
-    for (const c of CONTROLS) {
+    for (const c of ALL_CONTROLS) {
       const current = mapping[c.id];
       if (c.id === control) next[c.id] = item;
       else if (current && current.code === item.code) moved = c.id;

@@ -25,6 +25,7 @@ service cloud.firestore {
     //   write; the player reads their own. Banned/disabled can't read/post chat or show presence;
     //   muted can't post; chatHidden is out of the chat (can't read or post).
     // chatModeration/hidden: uids whose messages the Client hides (no chat visibility or banned).
+    // netplaySessions/{id}/chat/{messageId}: the in-game chat of the two players.
     // netplaySessions/{id}: treino em dupla online (convite pelo clique direito na lista de jogadores).
     //   O anfitrião (hostUid) cria o convite; só os dois leem. O convidado (guestUid) aceita ou recusa
     //   e publica os endereços dele (guest); o anfitrião publica os dele (host) e marca ready; qualquer
@@ -90,7 +91,7 @@ service cloud.firestore {
     }
     function validPresence(data) {
       return data.keys().hasAll(['name', 'state', 'lastSeen'])
-        && data.keys().hasOnly(['name', 'state', 'lastSeen', 'liveVideoId', 'liveViewers', 'playingGameId', 'playingTitle', 'playingKind', 'playingWith', 'playingWithUid', 'playingMode', 'joinedAt', 'net'])
+        && data.keys().hasOnly(['name', 'state', 'lastSeen', 'liveVideoId', 'liveViewers', 'playingGameId', 'playingTitle', 'playingKind', 'playingWith', 'playingWithUid', 'playingMode', 'watchingUid', 'joinedAt', 'net'])
         && myPublicName(data.name)
         && data.state in ['online', 'away', 'playing', 'live']
         && data.lastSeen == request.time
@@ -106,6 +107,8 @@ service cloud.firestore {
         && (!data.keys().hasAny(['playingWith']) || (data.keys().hasAll(['playingGameId']) && data.playingWith is string && data.playingWith.size() >= 1 && data.playingWith.size() <= 64))
         && (!data.keys().hasAny(['playingWithUid']) || (data.keys().hasAll(['playingGameId']) && data.playingWithUid is string && data.playingWithUid.matches('^[A-Za-z0-9]{1,128}$')))
         && (!data.keys().hasAny(['playingMode']) || (data.keys().hasAll(['playingKind']) && data.playingKind in ['ranked', 'live'] && data.playingMode in ['highscore', 'caravan']))
+        // Watching a ranked match of this player (the player sees how many are watching).
+        && (!data.keys().hasAny(['watchingUid']) || (data.watchingUid is string && data.watchingUid.matches('^[A-Za-z0-9]{1,128}$')))
         // Ping (ms) até os pontos de referência da AWS, para as barrinhas de conexão (sem IP).
         && (!data.keys().hasAny(['net']) || validNet(data.net))
         // Chegada na sala (ordem da lista de jogadores): a hora de agora ou o valor já gravado, para
@@ -267,6 +270,25 @@ service cloud.firestore {
       allow update: if signedIn() && netplayChange(resource.data, request.resource.data)
         && (notBlocked() || request.resource.data.active == false);
       allow delete: if signedIn() && request.auth.uid == resource.data.hostUid;
+      // Chat of the online co-op match, typed or spoken in the game: only the two players, while
+      // the match is on; messages are immutable.
+      match /chat/{messageId} {
+        function session() {
+          return get(/databases/$(database)/documents/netplaySessions/$(sessionId)).data;
+        }
+        function player() {
+          return signedIn() && request.auth.uid in [session().hostUid, session().guestUid];
+        }
+        allow read: if player();
+        allow create: if player() && mayChat() && session().active == true
+          && request.resource.data.keys().hasAll(['authorId', 'text', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['authorId', 'text', 'createdAt'])
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 120
+          && request.resource.data.createdAt == request.time;
+        allow update, delete: if false;
+      }
     }
     match /remoteLaunch/{uid} {
       allow read, delete: if owns(uid);

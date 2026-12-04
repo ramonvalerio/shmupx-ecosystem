@@ -17,7 +17,7 @@ const REPLAY_EXTENSION: &str = "sxr";
 /// Marks a replay still to be sent to the backend.
 const UPLOAD_MARKER: &str = "upload";
 /// The engine writes the recording every 100 ms; wait this long before reading a finished run.
-const WRITER_SETTLE: Duration = Duration::from_millis(500);
+pub(super) const WRITER_SETTLE: Duration = Duration::from_millis(500);
 /// How far ahead of the viewer's clock the file is fed. The viewer fast-forwards above 8 s of
 /// buffered match and waits below 3 s, so this plays the replay at normal speed.
 const FEED_AHEAD: Duration = Duration::from_secs(5);
@@ -116,6 +116,12 @@ impl Recording {
         let before = self.syncs.partition_point(|&(_, complete)| u64::from(complete) <= frame);
         before.checked_sub(1).map_or(self.header_len, |i| self.syncs[i].0)
     }
+}
+
+/// A recording still open (the game is paused on the result) closed after its last complete moment,
+/// as a viewer needs it.
+pub(super) fn closed_stream(stream: &[u8]) -> Option<Vec<u8>> {
+    Recording::parse(stream).map(|recording| recording.bytes)
 }
 
 /// Keeps the recording of match `match_id` as the replay of run `run_id`. Runs without a recording

@@ -8,13 +8,16 @@ import type { GameRoom } from "../types/room";
 import { useEmulatorLibrary } from "../data/emulatorLibrary";
 import { nickOf, usePublicProfiles } from "../data/publicProfile";
 import {
-  createInvite, finishSession, launchNetplay, noInvites, prepareSide, publishNetplayInvites, READY_TTL_MS, setNetplayPartner, updateSession, useNetplayInvites, watchSessions,
-  type NetplayEngineEvent, type NetplaySession, type NetplaySide,
+  createInvite, finishSession, inviteOutcome, launchNetplay, noInvites, prepareSide, publishNetplayInvites, READY_TTL_MS, setNetplayPartner, updateSession, useNetplayInvites, watchSessions,
+  type ChatInvite, type NetplayEngineEvent, type NetplaySession, type NetplaySide,
 } from "../data/netplay";
+import { useNetplayChat } from "../data/useNetplayChat";
 import { useDialogFocus } from "./useDialogFocus";
 import DialogClose from "./DialogClose";
 
 const INVITE_EVENT = "shmupx:netplay-invite";
+/** Invites kept in the room chat. */
+const MAX_LOGGED = 30;
 
 /** Clique direito › Convidar para jogar: o NetplayCenter (montado no App) cuida do resto. */
 export function inviteToPlay(guest: { uid: string; name: string }, room: GameRoom) {
@@ -130,6 +133,7 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
   const [incoming, setIncoming] = useState<NetplaySession[]>([]);
   const [flow, setFlowState] = useState<Flow | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [log, setLog] = useState<ChatInvite[]>([]);
   const flowRef = useRef<Flow | null>(null);
   const roomsRef = useRef(rooms);
   roomsRef.current = rooms;
@@ -142,6 +146,14 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
   const partners = usePublicProfiles(flow ? [flow.partnerUid] : []);
   const nameOf = (f: Flow) => nickOf(partners, f.partnerUid);
   const partnerName = partnerGame ? nameOf(flow!) : null;
+  useNetplayChat({
+    myUid: me.uid,
+    sessionId: partnerGame ? flow!.sessionId : null,
+    partnerUid: flow?.partnerUid ?? null,
+    partnerName: flow ? nameOf(flow) : null,
+    pid: partnerGame ? flow!.pid ?? null : null,
+    playing: flow?.phase === "playing",
+  });
   useEffect(() => {
     setNetplayPartner(partnerGame && partnerUid && partnerName ? { gameId: partnerGame, uid: partnerUid, name: partnerName } : null);
   }, [partnerGame, partnerUid, partnerName]);
@@ -173,11 +185,36 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
     return () => window.clearTimeout(timer);
   }, [preparingSince]);
 
+  function track(session: NetplaySession, sent: boolean) {
+    setLog((current) => current.some((invite) => invite.session.id === session.id) ? current : [...current, { session, sent, outcome: "pending" as const }].slice(-MAX_LOGGED));
+  }
+
   // Convites recebidos (as sessões ativas em que este jogador é o convidado).
   useEffect(() => {
+    setLog([]);
     if (!me.uid) return;
-    return watchSessions(me.uid, (sessions) => setIncoming(sessions.filter((s) => s.guestUid === me.uid && s.status === "invited")));
+    return watchSessions(me.uid, (sessions) => {
+      const received = sessions.filter((s) => s.guestUid === me.uid && s.status === "invited");
+      setIncoming(received);
+      received.forEach((session) => track(session, false));
+    });
   }, [me.uid]);
+
+  // Invites still waiting for an answer: each follows its session until it is accepted, declined,
+  // canceled or replaced, so the chat card of both players shows what happened.
+  const waitingIds = log.filter((invite) => invite.outcome === "pending").map((invite) => invite.session.id).join(",");
+  useEffect(() => {
+    const stops = waitingIds.split(",").filter(Boolean).map((id) => onSnapshot(doc(db, "netplaySessions", id), (snapshot) => {
+      if (!snapshot.exists() && snapshot.metadata.fromCache) return;
+      const status = (snapshot.data()?.status as string | undefined) ?? "failed";
+      setLog((current) => current.map((invite) => {
+        if (invite.session.id !== id) return invite;
+        const outcome = inviteOutcome(invite.outcome, status);
+        return outcome === invite.outcome ? invite : { ...invite, outcome };
+      }));
+    }, (error) => console.warn("netplay: failed to follow the invite:", error)));
+    return () => stops.forEach((stop) => stop());
+  }, [waitingIds]);
 
   // A sessão da dupla em andamento: respostas do parceiro e a vez de abrir o motor.
   const sessionId = flow?.sessionId ?? null;
@@ -219,7 +256,9 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
       void (async () => {
         try {
           const id = await createInvite(me.uid, guest.uid, room);
-          setFlow({ sessionId: id, role: "host", partnerUid: guest.uid, room, phase: "waiting", createdAt: Date.now() });
+          const createdAt = Date.now();
+          setFlow({ sessionId: id, role: "host", partnerUid: guest.uid, room, phase: "waiting", createdAt });
+          track({ id, hostUid: me.uid, guestUid: guest.uid, gameId: room.id, title: room.title, key: "", status: "invited", active: true, createdAt }, true);
         } catch (error) {
           console.warn("dupla: falha ao criar o convite:", error);
           setNotice({ title: t("O convite não foi enviado"), text: t("Confira a internet e tente de novo."), steps: [] });
@@ -348,25 +387,34 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
     end("canceled", "canceled");
   }
 
+  /** Cancel button of a sent invite in the chat. */
+  function cancelInvite(session: NetplaySession) {
+    if (flowRef.current?.sessionId === session.id) cancel();
+    else void finishSession(session.id, "canceled", "canceled");
+  }
+
   const pending = incoming.filter((s) => !handled.current.has(s.id));
   const busy = flow !== null;
   const outgoing = flow && flow.role === "host" && flow.phase === "waiting" ? { partner: nameOf(flow), title: flow.room.title } : null;
 
   // Convites para o sininho (`NetplayInviteCards`) e o chat da sala (`ChatFeed`): publicados só quando mudam. As
   // ações passam pelo ref, então leem sempre o estado atual.
-  const actionsRef = useRef({ accept, decline, cancel });
-  actionsRef.current = { accept, decline, cancel };
+  const actionsRef = useRef({ accept, decline, cancel, cancelInvite });
+  actionsRef.current = { accept, decline, cancel, cancelInvite };
   const pendingKey = pending.map((s) => s.id).join(",");
+  const logKey = log.map((invite) => `${invite.session.id}:${invite.outcome}`).join(",");
   useEffect(() => {
     publishNetplayInvites({
       invites: pending,
       outgoing,
       busy,
+      log,
       accept: (session) => void actionsRef.current.accept(session),
       decline: (session) => actionsRef.current.decline(session),
+      cancel: (session) => actionsRef.current.cancelInvite(session),
       cancelOutgoing: () => actionsRef.current.cancel(),
     });
-  }, [pendingKey, busy, outgoing?.partner, outgoing?.title]);
+  }, [pendingKey, logKey, busy, outgoing?.partner, outgoing?.title]);
   useEffect(() => () => publishNetplayInvites(noInvites), []);
 
   return <>

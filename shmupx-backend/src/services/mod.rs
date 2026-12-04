@@ -23,6 +23,7 @@ pub mod replays;
 pub mod robotx;
 pub mod roms;
 pub mod sincronizacao;
+pub mod speech;
 pub mod tempo_conectado;
 pub mod titulos;
 pub mod usuarios;

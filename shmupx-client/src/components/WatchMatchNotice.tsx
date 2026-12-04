@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../i18n";
 import { dismissWatch, stopWatching, useWatchState, type WatchKind, type WatchProblem, type WatchState } from "../data/watchMatch";
 import { useDialogFocus } from "./useDialogFocus";
@@ -171,6 +173,12 @@ function statusText({ kind, status, name }: WatchState, t: Translate): string {
 export default function WatchMatchNotice({ roomId, kind }: { roomId: string; kind: WatchKind }) {
   const { t } = useI18n();
   const watch = useWatchState();
+  // The viewer is looking at the game window, which stays on the last frame: say it there too.
+  const endedPid = watch && watch.roomId === roomId && watch.kind === kind && watch.status === "ended" ? watch.pid : undefined;
+  useEffect(() => {
+    if (endedPid === undefined) return;
+    invoke("emulator_show_message", { pid: endedPid, message: t("A partida terminou. Aperte Esc para fechar.") }).catch((error) => console.warn("watch: failed to show the message over the game:", error));
+  }, [endedPid]);
   // Every open room keeps its screens mounted: only the one that asked shows the notice.
   if (!watch || watch.roomId !== roomId || watch.kind !== kind) return null;
   if (watch.status === "problem" && watch.problem) {
