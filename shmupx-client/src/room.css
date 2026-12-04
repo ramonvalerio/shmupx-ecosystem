@@ -2,6 +2,8 @@
    Superfícies do shell #262626/#1F1F1F/#313131, ciano var(--cyan)/var(--cyan-2), vermelho #FD4851,
    verde #3FD98B e amarelo #F2C14E; impacto por cortes angulares, molduras e trilhos. */
 
+/* Width of the "players in the room" column; START GAME is centered over it. */
+.client-shell { --players-panel-width: 336px; }
 .client-topbar { position: relative; }
 .client-status-group { position: absolute; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; white-space: nowrap; }
 .client-status-caption { font-size: 13px; color: #d7e4e8; }
@@ -21,7 +23,7 @@
 .room-tab:hover { background: #2a2a2a; border-color: #ffffff40; }
 .room-tab:hover > button[role=tab] { color: #f0fcff; }
 
-.game-room { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 336px; gap: 18px; padding: 12px 18px 16px 20px; }
+.game-room { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--players-panel-width); gap: 18px; padding: 12px 18px 16px 20px; }
 .game-room-column { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 
 .game-room-header { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px 16px 10px; border: 1px solid #ffffff1f; border-left: 2px solid var(--cyan); background: var(--gray-1f1f1f); }
@@ -555,7 +557,8 @@
 .credits-coin-button:hover:not(:disabled) { transform: scale(1.04); filter: drop-shadow(0 0 14px #ffffff73); }
 .credits-coin-button:active:not(:disabled) { transform: scale(.97); }
 .credits-coin-button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; }
-.credits-coin-button:disabled { cursor: not-allowed; filter: grayscale(.7) brightness(.75); }
+/* The delay lets a coin that locks because its match is opening finish the toss before greying out. */
+.credits-coin-button:disabled { cursor: not-allowed; filter: grayscale(.7) brightness(.75); transition: transform .15s ease, filter .15s ease 1.6s; }
 .room-credits .credits-coin-button { grid-row: 1 / 3; }
 
 /* Sala sem margens: a caixa de mensagem colada nas mensagens (campo e Enviar encostados, sem o canto
@@ -654,26 +657,43 @@
 .player-status-error { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 4px; padding: 4px 8px; border-radius: 3px; background: #2a1416; color: #ffb3b8; font-size: 11px; white-space: nowrap; }
 .client-status-group:has(.player-status-error) { overflow: visible; }
 
-/* START GAME / STOP GAME in the top-right corner: a chamfered plate (SVG frame) with the label and a
- * small caption. Own colors (cyan to start, red to stop) in every theme. Taller than the top bar's
- * content, so negative margins keep the bar's height. */
-.game-control { position: relative; flex-shrink: 0; margin: -7px 0; }
+/* START GAME / STOP GAME at the right end of the top bar, centered over the room's players panel
+ * (same width, flush with the window edge, so the bar's right padding is cancelled): a chamfered
+ * plate (SVG frame) with the label and a small caption. Own colors (cyan to start, red to stop) in
+ * every theme. Taller than the top bar's content, so negative margins keep the bar's height. */
+.game-control { display: flex; justify-content: center; flex-shrink: 0; width: var(--players-panel-width); margin: -7px -20px -7px 0; }
+.game-control-anchor { position: relative; display: flex; }
 .game-control-button { --gc-edge: #2fdde8; --gc-fill-top: #0f8aa0; --gc-fill-bottom: #0a6c80; --gc-inner: #5fe6ef; --gc-accent: #2ab6ee; --gc-caption: #b4f6f9;
-  position: relative; display: grid; place-items: center; align-content: center; gap: 1px; width: 178px; height: 42px; padding: 0 14px 0 20px; border: 0; background: transparent; color: #fff; cursor: pointer; isolation: isolate; transition: filter .12s, transform .08s; }
+  position: relative; display: grid; place-items: center; align-content: center; gap: 1px; width: 250px; height: 50px; padding: 0 14px 0 20px; border: 0; background: transparent; color: #fff; cursor: pointer; isolation: isolate; transition: filter .12s, transform .08s; }
 .game-control-button.is-stop { --gc-edge: #e5484b; --gc-fill-top: #b3302f; --gc-fill-bottom: #962326; --gc-inner: #ef6a68; --gc-accent: #f0605d; --gc-caption: #f8c0ba; }
 .game-control-shape { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; overflow: visible; }
 .game-control-frame { fill: color-mix(in srgb, var(--gc-fill-top) 55%, var(--gc-fill-bottom)); stroke: var(--gc-edge); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
 .game-control-inner { fill: none; stroke: var(--gc-inner); stroke-width: 1; opacity: .55; vector-effect: non-scaling-stroke; }
 .game-control-accent { fill: var(--gc-accent); opacity: .9; }
-.game-control-label { font-size: 16px; line-height: 1; letter-spacing: .07em; white-space: nowrap; }
-.game-control-caption { font-size: 8.5px; line-height: 1; letter-spacing: .16em; color: var(--gc-caption); white-space: nowrap; }
+.game-control-label { font-size: 20px; line-height: 1; letter-spacing: .07em; white-space: nowrap; }
+.game-control-caption { font-size: 10px; line-height: 1; letter-spacing: .16em; color: var(--gc-caption); white-space: nowrap; }
 .game-control-button:hover:not(:disabled) { filter: brightness(1.15) drop-shadow(0 0 6px color-mix(in srgb, var(--gc-edge) 45%, transparent)); }
 .game-control-button:active:not(:disabled) { transform: translateY(1px); }
 .game-control-button:disabled { opacity: .6; cursor: default; }
 .game-control-button:focus-visible { outline: 2px solid var(--gc-edge); outline-offset: 3px; }
-.game-control-hint { position: absolute; top: 100%; right: 0; z-index: 5; margin-top: 6px; padding: 5px 9px; border-radius: 3px; background: #10262b; border: 1px solid #2fdde866; color: #c9f7fa; font-size: 11.5px; white-space: nowrap; }
-.big-picture .game-control-button { width: 200px; height: 48px; }
-.big-picture .game-control-label { font-size: 18px; }
+.game-control-hint { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 300px; text-align: center; z-index: 5; margin-top: 6px; padding: 5px 9px; border-radius: 3px; background: #10262b; border: 1px solid #2fdde866; color: #c9f7fa; font-size: 11.5px; }
+.big-picture .game-control { margin: -9px -32px -9px 0; }
+.big-picture .game-control-button { width: 270px; height: 56px; }
+.big-picture .game-control-label { font-size: 22px; }
+/* With the panel's whole width taken by the button, the breadcrumb gets tighter on smaller screens:
+ * the short levels (Ranking, Events) stay whole and the long names give way. */
+@media (min-width: 701px) and (max-width: 1600px) {
+  .topbar-breadcrumb .crumb { --notch: 11px; font-size: 16px; padding: 0 calc(var(--notch) + 7px) 0 calc(var(--notch) + 9px); }
+  .topbar-breadcrumb li:first-child .crumb { padding-left: 14px; }
+  .topbar-breadcrumb li:nth-child(n+3) { flex-shrink: 0; }
+}
+/* Without the players panel (narrow window), the button just sits at the end of the bar. */
+@media (max-width: 1100px) {
+  .game-control, .big-picture .game-control { width: auto; margin-right: 0; }
+  .game-control-button { width: 200px; }
+  .game-control-label { font-size: 17px; }
+  .game-control-hint { left: auto; right: 0; transform: none; }
+}
 .theme-light .player-status.is-free { color: #16874c; border-color: #16874c; background: #16874c12; }
 .theme-light .player-status.is-training { color: #334155; border-color: #47556966; }
 .theme-light .player-status-text small { color: #334155; }
@@ -698,6 +718,12 @@
 .room-side-stack .ranked-options { margin-top: 0; }
 /* Medalha do pódio do jogo da sala, ao lado do nome. */
 .room-player-medal { display: inline-block; width: 20px; height: 20px; margin-left: 6px; vertical-align: -5px; object-fit: contain; filter: drop-shadow(0 1px 2px #000a); }
+/* A long name is truncated, never the emblems after it. */
+.room-player-info strong.room-player-name { display: flex; align-items: center; min-width: 0; }
+.room-player-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.room-player-name > .room-player-medal { flex-shrink: 0; }
+/* The 1CC artwork has wings: a little wider so its disc matches the podium medals. */
+.room-player-medal.is-1cc { width: 22px; height: 22px; margin-left: 4px; }
 
 /* Clique direito num jogador da sala: menu com "Convidar para jogar" (treino em dupla online). */
 /* O mesmo contorno ao passar o mouse nos jogadores que têm o menu (não em você nem no RobotX). */
@@ -741,3 +767,9 @@
 /* Posição no ranking online da sala (Hi-Score), à direita na linha do jogador. */
 .room-player-rank { color: #d7e4e8; font-size: 11px; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
 .theme-light .room-player-rank { color: #10233f; }
+/* Right side of a player's row: rank and status dot, with the online Hi-Score under them. */
+.room-player-state.is-stacked { flex-direction: column; align-items: flex-end; gap: 4px; }
+.room-player-status { display: flex; align-items: center; gap: 4px; }
+.room-player-score { color: #f0fcff; font-size: 15px; line-height: 1.1; font-weight: 400; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.theme-light .room-player-score { color: #10233f; }
+.room-player-score.is-first, .theme-light .room-player-score.is-first { color: var(--cyan); }

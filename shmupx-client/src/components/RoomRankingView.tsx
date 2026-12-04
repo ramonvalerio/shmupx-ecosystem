@@ -9,7 +9,13 @@ import type { GameRankingEntry } from "../types/ranking";
 import type { GameMode, GameRoom, PlayOn } from "../types/room";
 import type { SessionRun } from "../types/submission";
 import { RUN_LABELS } from "./AccountPages";
-import { useLocalRanking, type LocalRankingEntry } from "../data/useLocalRanking";
+import { useLocalRanking, useLocalReplays, type LocalRankingEntry } from "../data/useLocalRanking";
+import { useAccountPlaying } from "../data/playing";
+import { showWatchProblem, watchReplay } from "../data/watchMatch";
+import WatchMatchNotice from "./WatchMatchNotice";
+import { ONE_CREDIT_EMBLEM, useOneCreditClears } from "../data/oneCreditClears";
+import { formatRunProgress } from "../data/runProgress";
+import { DIFFICULTIES, difficultyBlock, difficultyHint, type Difficulty } from "../data/difficulty";
 
 type Scope = "local" | "online";
 
@@ -93,8 +99,10 @@ interface RankRecord {
   /** Nave/personagem e, no Caravan, o tempo vivido (ms). */
   ship?: string | null;
   survivalMs?: number | null;
-  /** PROGRESSO: zerou com 1 crédito (selo 1CC) ou a fase mais longe alcançada (Stage N). */
+  /** PROGRESSO: loop, fase mais longe e se zerou; o selo 1CC quando zerou com 1 crédito. */
   oneCC?: boolean;
+  cleared?: boolean;
+  loop?: number | null;
   stage?: number | null;
   runs?: number;
   rating?: number;
@@ -105,6 +113,8 @@ interface RankRecord {
   localStatus?: "online" | "local" | "pending";
   /** Vídeo do YouTube: live no ar agora (presença na sala) ou o vídeo da run (quando o backend expuser). */
   video?: { id: string; live: boolean };
+  /** Run whose replay can be watched in the ShmupX Emulator. */
+  replay?: string;
   run?: SessionRun;
 }
 
@@ -138,8 +148,9 @@ const NO_EVENTS = { status: "ready" as const, data: { jogo_id: "", titulo: "", m
  * placar de cada jogador no modo escolhido), com a faixa do recorde e o placar do Top 10. Local:
  * o ranking local do jogador (todas as runs válidas dele neste PC, do maior placar para o menor;
  * `useLocalRanking`), com as runs desta sessão ainda sem resultado no topo. Avatar e nick vêm de `publicProfiles/{uid}`; o LIVE, da
- * presença na sala (quem está transmitindo agora). Campos que o backend ainda não envia (plataforma,
- * início da gameplay, duração e vídeo da run) aparecem como "—" em vez de inventados.
+ * presença na sala (quem está transmitindo agora). Campos que o backend ainda não envia (início da
+ * gameplay e duração) aparecem como "—" em vez de inventados. A run without a YouTube video can still
+ * be watched through its replay.
  * Visual (proposta v2 aprovada): faixa do recorde com a placa 1ST, placar de fliperama com o Top 10
  * fixo e painel de detalhes em tabela; tudo chapado, linhas de 1px e sem brilho.
  */
@@ -148,6 +159,8 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
   // Padrão: o ranking Online e a tabela do Hi-Score.
   const [scope, setScope] = useState<Scope>("online");
   const [mode, setMode] = useState<GameMode>("highscore");
+  // One table per difficulty. Every run so far is NORMAL, the only one that can be selected.
+  const [tableDifficulty, setTableDifficulty] = useState<Difficulty>("normal");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
@@ -157,6 +170,8 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
 
   const liveRanking = useGameRanking(scope === "online" && !events ? room.id : "", mode);
   const ranking = events ? NO_EVENTS : liveRanking;
+  const oneCredit = useOneCreditClears(events ? "" : room.id);
+  const hasOneCredit = Boolean(uid && oneCredit.players.has(uid));
   const online = useMemo(() => ranking.data?.entradas ?? [], [ranking.data]);
   // Runs desta sessão ainda sem resultado aceito (em andamento, analisando, não enviada); as aceitas
   // já estão no ranking local.
@@ -165,6 +180,10 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
     [runs, room.id, events],
   );
   const localAll = useLocalRanking(uid, room.id, scope === "local" && !events);
+  const localReplays = useLocalReplays(room.id, !events);
+  const accountPlaying = useAccountPlaying();
+  // A replay opens in the ShmupX Emulator, which would close the player's own game.
+  const ownGameOpen = runs.some((run) => run.status === "recording") || (accountPlaying?.device === "pc" && accountPlaying.platform === "emulator");
   // O Local respeita o modo escolhido: Hi-Score (runs sem modo incluídas), 1CC (zeradas sem continue, da
   // mesma lista: nada é duplicado) e Caravan, com as mesmas regras de ordem do servidor.
   const localRanking = useMemo(() => {
@@ -225,13 +244,17 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
       ship: entry.nave,
       survivalMs: entry.sobrevivencia_ms,
       oneCC: entry.um_credito ?? entry.modo === "1cc",
+      // The online table only says whether the run cleared on one credit.
+      cleared: entry.um_credito ?? entry.modo === "1cc",
+      loop: entry.loop,
       stage: entry.estagio,
       runs: entry.runs,
       rating: entry.nota,
       verified: entry.verificada,
       video: liveId ? { id: liveId, live: true } : vodId ? { id: vodId, live: false } : undefined,
+      replay: localReplays ? entry.replay_run_id ?? undefined : undefined,
     };
-  }), [online, liveByUid, uid, mode]);
+  }), [online, liveByUid, uid, mode, localReplays]);
 
   const localRecords = useMemo<RankRecord[]>(() => [...localRuns.map((run) => ({
     key: run.id,
@@ -255,6 +278,8 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
     score: entry.score,
     submittedAt: entry.quando,
     mode: modeOf(entry.modo) ?? "highscore",
+    platform: platformOf(entry.platform),
+    replay: localReplays?.has(entry.run_id) ? entry.run_id : undefined,
     continues: entry.continues,
     livesLost: entry.vidas_perdidas,
     rota: entry.rota,
@@ -262,9 +287,11 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
     ship: entry.nave,
     survivalMs: entry.sobrevivencia_ms,
     oneCC: isOneCC(entry),
+    cleared: entry.zerou || isOneCC(entry),
+    loop: entry.loop,
     stage: entry.estagio,
     localStatus: (entry.pendente ? "pending" : entry.online ? "online" : "local") as RankRecord["localStatus"],
-  }))], [localRuns, localRanking, uid, playerName, myLiveId, t]);
+  }))], [localRuns, localRanking, uid, playerName, myLiveId, localReplays, t]);
 
   const records = scope === "online" ? onlineRecords : localRecords;
   const term = query.trim().toLowerCase();
@@ -329,15 +356,12 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
   // BOMBAS sempre na tabela (— quando o motor não lê as bombas do jogo).
   const showBombs = true;
   // Sobrevivência só existe no Caravan (tempo vivido dentro do limite). No Espgaluda II a coluna é a do Barrier.
-  // A coluna depois de NAVE / TIPO: SOBREVIVÊNCIA no Caravan; PROGRESSO (1CC ou Stage N) no Hi-Score e no 1CC.
+  // A coluna depois de NAVE / TIPO: SOBREVIVÊNCIA no Caravan; PROGRESSO (percurso e selo 1CC) no Hi-Score e no 1CC.
   const showSurvival = mode === "caravan";
   const scoreLabel = mode === "highscore" ? t("Hi-Score") : t("Score");
   const bombsLabel = room.id === "espgaluda-ii" ? t("Barrier") : t("Bombas");
-  const extraColumns = {
-    "--rk-surv": "124px",
-    "--rk-route": showRoute ? "130px" : undefined,
-    "--rk-bombs": showBombs ? "100px" : undefined,
-  } as React.CSSProperties;
+  // Column widths live in ranking.css; this class says the optional route column exists.
+  const tableClasses = showRoute ? " has-route" : "";
 
   function platformText(record: RankRecord) {
     return record.platform ? t(PLATFORM_LABEL[record.platform]) : undefined;
@@ -348,10 +372,11 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
     if (typeof record.livesLost !== "number") return dash;
     return record.livesLost === 0 ? <span className="rk-chip is-clean">{t("No Miss")}</span> : <>{record.livesLost}</>;
   }
-  /** PROGRESSO: selo 1CC quando zerou com 1 crédito; senão a fase mais longe (Stage 5). */
+  /** PROGRESSO numa célula só: o percurso (1-ALL, 2-4, ALL, Stage 3) e o selo 1CC quando vale. */
   function progressCell(record: RankRecord) {
-    if (record.oneCC) return <span className="rk-chip is-1cc">1CC</span>;
-    return typeof record.stage === "number" ? <>{t("Stage {stage}", { stage: record.stage })}</> : dash;
+    const text = formatRunProgress(record, (stage) => t("Stage {stage}", { stage }));
+    if (text === null && !record.oneCC) return dash;
+    return <span className="rk-progress">{text}{record.oneCC && <span className="rk-chip is-1cc">1CC</span>}</span>;
   }
   /** BOMBAS (Barrier no Espgaluda II): 0 é o selo No Bomb. */
   function bombsCell(record: RankRecord) {
@@ -359,10 +384,26 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
     return record.bombs === 0 ? <span className="rk-chip is-clean">{t("No Bomb")}</span> : <>{record.bombs}</>;
   }
 
-  /** Ícone do vídeo na tabela: LIVE (vermelho), VOD (botão) ou apagado quando a run não tem vídeo. */
+  function startReplay(record: RankRecord) {
+    if (!record.replay) return;
+    const player = { uid: record.uid ?? "", name: identity(record).nick };
+    if (ownGameOpen) showWatchProblem(room, player, "game-open", "replay");
+    else void watchReplay(room, player, record.replay);
+  }
+
+  /** Ícone do vídeo na tabela: vermelho quando dá para assistir (LIVE, VOD ou replay), apagado sem. */
   function videoCell(record: RankRecord) {
     const video = record.video;
-    if (!video) return <span className="rk-yt is-off" title={t("Sem vídeo no YouTube")}><YouTubeIcon /></span>;
+    if (!video && record.replay) {
+      const label = t("Assistir ao replay de {player}", { player: identity(record).nick });
+      return (
+        <button type="button" className="rk-yt is-replay" title={label} aria-label={label}
+          onClick={(event) => { event.stopPropagation(); startReplay(record); }}>
+          <YouTubeIcon />
+        </button>
+      );
+    }
+    if (!video) return <span className="rk-yt is-off" title={t("Sem vídeo desta partida")}><YouTubeIcon /></span>;
     const label = video.live ? t("Assistir à live de {player} no YouTube", { player: identity(record).nick }) : t("Assistir ao vídeo de {player} no YouTube", { player: identity(record).nick });
     return (
       <button type="button" className={`rk-yt ${video.live ? "is-live" : "is-vod"}`} title={label} aria-label={label}
@@ -393,13 +434,28 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
             ))}
           </div>
         </div>
+        <div className="filter-group">
+          <span>{t("DIFICULDADE")}</span>
+          <div className="segmented" role="group" aria-label={t("Dificuldade")}>
+            {DIFFICULTIES.map((item) => {
+              const block = difficultyBlock(item.id, hasOneCredit);
+              const hint = difficultyHint(item.id, hasOneCredit);
+              return (
+                <button key={item.id} type="button" aria-pressed={tableDifficulty === item.id} disabled={block !== null} title={hint && t(hint)}
+                  onClick={() => { setTableDifficulty(item.id); setSelected(null); }}>
+                  {item.label}{block === "soon" && <small className="room-chip-soon">{t("Em breve")}</small>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         {scope === "online" && (
           <label className="room-ranking-search">
             <span className="sr-only">{t("Buscar jogador")}</span>
             <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("Buscar jogador…")} />
           </label>
         )}
-        {scope === "online" && <button type="button" className="room-action" onClick={ranking.reload} disabled={ranking.status === "loading"}>{t("Atualizar")}</button>}
+        {scope === "online" && <button type="button" className="room-action" onClick={() => { ranking.reload(); oneCredit.reload(); }} disabled={ranking.status === "loading"}>{t("Atualizar")}</button>}
         <div className="rk-meta" aria-live="polite">
           <b>{scope === "online" ? t("{count} jogadores", { count: total }) : t("{count} runs neste PC", { count: total })}</b>
           {scope === "online" && updatedAt !== undefined && <span>{t("Atualizado às {time}", { time: new Date(updatedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false }) })}</span>}
@@ -407,6 +463,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
       </div>
 
       <div className="rk-board">
+        {!events && <WatchMatchNotice roomId={room.id} kind="replay" />}
         {leader && (() => {
           const { nick, real } = identity(leader);
           const handle = handleOf(leader.uid);
@@ -418,7 +475,14 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
               <button type="button" className="rk-hit" aria-pressed={isSelected}
                 aria-label={t("{position}º lugar: {player}, {score} pontos", { position: 1, player: nick, score: score(leader.score, locale) })}
                 onClick={() => setSelected(leader.key)} />
-              <div className="rk-plate" aria-hidden="true"><span className="rk-plate-rank"><Ordinal n={1} /></span><small>{t("RECORDE")}</small><img className="rk-plate-medal" src="/img/medals/medal-1.png" alt="" draggable={false} /></div>
+              <div className="rk-plate" aria-hidden="true">
+                <span className="rk-plate-rank"><Ordinal n={1} /></span><small>{t("RECORDE")}</small>
+                {/* Emblem column, centered on the plate: each new emblem goes below and pushes the others up. */}
+                <span className="rk-plate-emblems">
+                  <img className="rk-plate-medal" src="/img/medals/medal-1.png" alt="" draggable={false} />
+                  {(leader.oneCC || oneCredit.players.has(leader.key)) && <img className="rk-plate-medal is-1cc" src={ONE_CREDIT_EMBLEM} alt="" draggable={false} />}
+                </span>
+              </div>
               <img className="rk-leader-avatar" src={avatarOf(profiles, leader.uid)} alt="" />
               <div className="rk-leader-who">
                 <span className="rk-kicker"><i aria-hidden="true" />{room.title} · {modeLabel} · {t("Online")}</span>
@@ -426,6 +490,9 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
                 <span className="rk-handle">{[real ?? (handle ? `@${handle}` : undefined), leader.you ? t("Você") : undefined].filter(Boolean).join(" · ") || "\u00a0"}</span>
                 <div className="rk-tags">
                   {leader.mode && <span className="rk-tag is-mode">{t(MODE_LABEL[leader.mode])}</span>}
+                  <span className="rk-tag">{DIFFICULTIES.find((item) => item.id === tableDifficulty)?.label}</span>
+                  {/* In the 1CC table the mode tag already says it. */}
+                  {leader.oneCC && leader.mode !== "1cc" && <span className="rk-tag is-1cc">1CC</span>}
                 </div>
               </div>
               <div className="rk-leader-score">
@@ -436,13 +503,13 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
               <div className="rk-leader-meta">
                 <div><span>{dateLabel}</span><span>{when ?? dash}</span></div>
                 <div><span>{t("Plataforma")}</span><span>{platformText(leader) ?? dash}</span></div>
-                <div><span>{t("Vídeo")}</span><span>{leader.video ? videoCell(leader) : <span className="rk-yt is-off is-text"><YouTubeIcon />{t("Sem vídeo")}</span>}</span></div>
+                <div><span>{t("Vídeo")}</span><span>{leader.video || leader.replay ? videoCell(leader) : <span className="rk-yt is-off is-text"><YouTubeIcon />{t("Sem vídeo")}</span>}</span></div>
               </div>
             </section>
           );
         })()}
 
-        <div className="room-ranking-list rk-table" style={extraColumns}>
+        <div className={`room-ranking-list rk-table${tableClasses}`}>
           <header className="rk-table-head">
             <h2>{online_ ? t("Classificação · {mode}", { mode: modeLabel }) : t("Runs desta sessão")}</h2>
             {online_ && online.length > 0 && <span>{total <= SLOTS ? t("Top {slots} · {count} de {slots} posições ocupadas", { slots: SLOTS, count: total }) : t("{count} jogadores", { count: total })}</span>}
@@ -450,13 +517,13 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
           <div className="rk-row is-head" aria-hidden="true">
             <span className="rk-pos">{t("Pos.")}</span><span>{t("Jogador")}</span>
             <span className="rk-r">{scoreLabel}</span>
-            <span className="rk-c rk-x">{t("Nave / Tipo")}</span>
+            <span className="rk-c rk-x rk-col-ship">{t("Nave / Tipo")}</span>
             <span className="rk-c rk-x">{showSurvival ? t("Sobrevivência") : t("Progresso")}</span>
             <span className="rk-c rk-x">{t("Mortes")}</span>
-            {showRoute && <span className="rk-c rk-x">{t("Rota")}</span>}
-            {showBombs && <span className="rk-c rk-x">{bombsLabel}</span>}
-            <span className="rk-c rk-x">{t("Plataforma")}</span>
-            <span className="rk-x">{dateLabel}</span>
+            {showRoute && <span className="rk-c rk-x rk-col-route">{t("Rota")}</span>}
+            {showBombs && <span className="rk-c rk-x rk-col-bombs">{bombsLabel}</span>}
+            <span className="rk-c rk-x rk-col-platform">{t("Plataforma")}</span>
+            <span className="rk-x rk-col-date">{dateLabel}</span>
             <span className="rk-c">{t("Vídeo")}</span>
           </div>
           {scope === "local" && localRecords.length === 0 && <p className="empty-state">{events ? t("Nenhuma participação em eventos de {game} neste PC ainda.", { game: room.title }) : t("Nenhuma run deste jogo neste PC ainda. As runs válidas do Ranked ficam guardadas aqui.")}</p>}
@@ -502,15 +569,15 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
                     {record.you && online_ && <span className="rk-tag is-you">{t("Você")}</span>}
                   </span>
                   <span className="rk-r rk-score">{score(record.score, locale)}</span>
-                  <span className="rk-c rk-x">{record.ship ?? dash}</span>
+                  <span className="rk-c rk-x rk-col-ship">{record.ship ?? dash}</span>
                   <span className="rk-c rk-x rk-cc">{showSurvival ? (typeof record.survivalMs === "number" ? formatSurvival(record.survivalMs) : dash) : progressCell(record)}</span>
                   <span className="rk-c rk-x rk-cc">{livesLostCell(record)}</span>
-                  {showRoute && <span className="rk-c rk-x rk-route">{record.rota ?? dash}</span>}
-                  {showBombs && <span className="rk-c rk-x rk-cc">{bombsCell(record)}</span>}
-                  <span className="rk-c rk-x">
-                    {platformText(record) ?? <span className="rk-none" title={t("Plataforma ainda não informada pelo servidor")}>—</span>}
+                  {showRoute && <span className="rk-c rk-x rk-route rk-col-route">{record.rota ?? dash}</span>}
+                  {showBombs && <span className="rk-c rk-x rk-cc rk-col-bombs">{bombsCell(record)}</span>}
+                  <span className="rk-c rk-x rk-col-platform">
+                    {platformText(record) ?? <span className="rk-none" title={t("Plataforma não registrada nesta partida")}>—</span>}
                   </span>
-                  <span className="rk-when rk-x">
+                  <span className="rk-when rk-x rk-col-date">
                     {when ?? (online_ ? dash : <span className={`run-badge run-${status.tone}`}>{record.inProgress ? t("Em andamento") : status.label}</span>)}
                   </span>
                   <span className="rk-c">{videoCell(record)}</span>
@@ -524,20 +591,19 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
                   <span className="rk-pos"><Ordinal n={position} /></span>
                   <span className="rk-initials" aria-hidden="true">_ _ _</span>
                   <span className="rk-r rk-score" aria-hidden="true">· · · · · ·</span>
+                  <span className="rk-c rk-x rk-col-ship" aria-hidden="true">—</span>
                   <span className="rk-c rk-x" aria-hidden="true">—</span>
                   <span className="rk-c rk-x" aria-hidden="true">—</span>
-                  <span className="rk-c rk-x" aria-hidden="true">—</span>
-                  {showRoute && <span className="rk-c rk-x" aria-hidden="true">—</span>}
-                  {showBombs && <span className="rk-c rk-x" aria-hidden="true">—</span>}
-                  <span className="rk-c rk-x" aria-hidden="true">—</span><span className="rk-x" aria-hidden="true">—</span><span className="rk-c" aria-hidden="true">—</span>
+                  {showRoute && <span className="rk-c rk-x rk-col-route" aria-hidden="true">—</span>}
+                  {showBombs && <span className="rk-c rk-x rk-col-bombs" aria-hidden="true">—</span>}
+                  <span className="rk-c rk-x rk-col-platform" aria-hidden="true">—</span><span className="rk-x rk-col-date" aria-hidden="true">—</span><span className="rk-c" aria-hidden="true">—</span>
                 </li>
               );
             })}
           </ol>
-          {online_ && online.length > 0 && (
+          {online_ && onlineRecords.some((record) => record.verified === false) && (
             <footer className="rk-table-foot">
-              <span>{onlineRecords.some((record) => record.verified === false) && <><span className="rk-review">*</span> {t("Resultado em revisão pela equipe ShmupX")}</>}</span>
-              {onlineRecords.some((record) => !record.platform || !record.video) && <span>{t("Plataforma e vídeo aparecem quando o servidor enviar esses dados")}</span>}
+              <span><span className="rk-review">*</span> {t("Resultado em revisão pela equipe ShmupX")}</span>
             </footer>
           )}
           {scope === "local" && localRecords.length > 0 && <p className="muted room-ranking-note">{t("Todas as suas runs válidas deste jogo neste PC. Só o seu recorde vai para o ranking online.")}</p>}
@@ -556,7 +622,7 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
             { label: t("Enviado em"), value: current.submittedAt !== undefined ? formatWhen(current.submittedAt, locale) : dash },
             { label: t("Posição"), value: current.position > 0 ? t("{position}º de {total}", { position: current.position, total }) : dash },
             { label: t("Modo"), value: current.mode ? t(MODE_LABEL[current.mode]) : dash },
-            { label: t("Continues"), value: current.continues === undefined ? dash : current.continues === 0 ? t("0 · 1CC") : current.continues },
+            { label: t("Continues"), value: current.continues ?? dash },
             { label: t("Nave / Tipo"), value: current.ship ?? dash },
             showSurvival
               ? { label: t("Sobrevivência"), value: typeof current.survivalMs === "number" ? formatSurvival(current.survivalMs) : dash }
@@ -575,10 +641,11 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
             { label: t("Duração"), value: current.inProgress ? t("Em andamento") : current.durationMs !== undefined ? formatDuration(current.durationMs) : dash },
             { label: t("Status"), value: status.label, tone: status.tone },
             { label: t("Placar"), value: score(current.score, locale) },
+            ...(showSurvival ? [] : [{ label: t("Progresso"), value: progressCell(current) }]),
           ];
           return (
             <>
-              <div className={`rk-video${current.video ? "" : " is-empty"}`}>
+              <div className={`rk-video${current.video || current.replay ? "" : " is-empty"}`}>
                 <span className="rk-corner is-tl" aria-hidden="true" /><span className="rk-corner is-br" aria-hidden="true" />
                 {current.video && playing === current.video.id ? (
                   <iframe
@@ -596,11 +663,16 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
                     <span className="rk-video-btn" aria-hidden="true"><i /></span>
                     {current.video.live && <span className="rk-video-live"><span className="rk-live-dot" aria-hidden="true" />LIVE</span>}
                   </button>
+                ) : current.replay ? (
+                  <button type="button" className="rk-video-play is-replay" onClick={() => startReplay(current)}>
+                    <span className="rk-video-btn" aria-hidden="true"><i /></span>
+                    <span>{t("Assistir ao replay")}</span>
+                  </button>
                 ) : (
                   <>
                     <span className="rk-video-btn" aria-hidden="true"><i /></span>
-                    <b>{t("Sem vídeo do YouTube")}</b>
-                    <span>{t("Este registro não tem gravação publicada.")}</span>
+                    <b>{t("Sem vídeo desta partida")}</b>
+                    <span>{t("Este registro não tem gravação.")}</span>
                   </>
                 )}
               </div>
@@ -636,10 +708,17 @@ export default function RoomRankingView({ room, runs, uid, playerName, events = 
               )}
 
               <div className="rk-actions">
-                <button type="button" className="room-action rk-watch" disabled={!current.video} onClick={() => current.video && openVideo(current.video.id)}>
-                  <YouTubeIcon />{current.video?.live ? t("Assistir à live") : t("Assistir no YouTube")}
-                </button>
-                {!current.video && <p>{t("Disponível quando a run tiver vídeo vinculado")}</p>}
+                {current.replay && (
+                  <button type="button" className="room-action rk-watch" onClick={() => startReplay(current)}>
+                    <YouTubeIcon />{t("Assistir ao replay")}
+                  </button>
+                )}
+                {(current.video || !current.replay) && (
+                  <button type="button" className="room-action rk-watch" disabled={!current.video} onClick={() => current.video && openVideo(current.video.id)}>
+                    <YouTubeIcon />{current.video?.live ? t("Assistir à live") : t("Assistir no YouTube")}
+                  </button>
+                )}
+                {!current.video && !current.replay && <p>{t("Disponível quando a run tiver vídeo ou replay")}</p>}
               </div>
             </>
           );

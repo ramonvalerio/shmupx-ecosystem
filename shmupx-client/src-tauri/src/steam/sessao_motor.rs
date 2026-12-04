@@ -130,6 +130,33 @@ pub fn pedir_saida(pid: u32) -> bool {
 ").and_then(|_| entrada.flush()).is_ok()
 }
 
+/// Shows a line of text over the game of match `match_id` (plugin command `message`). `false` when
+/// that match is no longer on screen or its engine takes no commands.
+pub fn show_message(match_id: u32, text: &str) -> bool {
+    send_command(match_id, &message_command(text))
+}
+
+/// Spins the ShmupX coin over the result screen of ranked match `match_id` (plugin command
+/// `coin_spin`). `false` as in `show_message`.
+pub fn spin_coin(match_id: u32) -> bool {
+    send_command(match_id, "coin_spin
+")
+}
+
+/// Writes a plugin command line to the engine that is showing match `match_id`.
+fn send_command(match_id: u32, line: &str) -> bool {
+    let mut state = travar();
+    let Some(&pid) = state.pids.get(&match_id) else { return false };
+    let Some(open) = state.aberto.as_mut().filter(|a| a.pid == pid && a.atual == match_id) else { return false };
+    let Some(input) = open.entrada.as_mut() else { return false };
+    input.write_all(line.as_bytes()).and_then(|_| input.flush()).is_ok()
+}
+
+/// Plugin commands are one line each, with TAB between fields: neither may appear in the text.
+fn message_command(text: &str) -> String {
+    format!("message\t{}\n", text.replace(['\t', '\r', '\n'], " "))
+}
+
 /// O motor `pid` fechou (fim da saída padrão).
 pub fn encerrado(pid: u32) {
     let mut e = travar();
@@ -215,6 +242,11 @@ pub fn fechar_aberto() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn message_command_is_a_single_line() {
+        assert_eq!(message_command("No credits\tleft\r\nnow"), "message\tNo credits left  now\n");
+    }
+
     /// O estado é global: um teste só percorre todo o ciclo.
     #[test]
     fn partidas_do_mesmo_motor() {
@@ -244,7 +276,7 @@ mod tests {
 
 #[cfg(all(test, windows))]
 mod neste_pc {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
     use crate::steam::detector::{fechar_jogo, processo_vivo};
@@ -290,12 +322,12 @@ mod neste_pc {
             transmitir: None,
             assistir: None,
         };
-        let primeiro = abrir(Some(&roms), None, None, &["sonicwi2".into()], true, Some(&motor)).expect("primeiro jogo");
+        let primeiro = abrir(Path::new(&roms), &["sonicwi2".into()], true, Some(&motor)).expect("primeiro jogo");
         let (hwnd1, titulo1) = esperar_janela(primeiro.id);
         println!("1º: partida {} rom {} janela {hwnd1:#x} {titulo1:?}", primeiro.id, primeiro.rom);
         std::thread::sleep(Duration::from_secs(4));
 
-        let segundo = abrir(Some(&roms), None, None, &["ket".into()], true, Some(&motor)).expect("segundo jogo");
+        let segundo = abrir(Path::new(&roms), &["ket".into()], true, Some(&motor)).expect("segundo jogo");
         println!("2º: partida {} rom {} trocou de {:?}", segundo.id, segundo.rom, segundo.trocou_de);
         assert_eq!(segundo.trocou_de, Some(primeiro.id), "trocou no motor aberto");
         assert!(!processo_vivo(primeiro.id), "a partida anterior fechou");
@@ -310,7 +342,7 @@ mod neste_pc {
 
         // Ranked na mesma janela (com o estado inicial do jogo no pacote do motor).
         let ranked = Motor { ranking: true, ..motor };
-        match abrir(Some(&roms), None, None, &["sonicwi2".into()], true, Some(&ranked)) {
+        match abrir(Path::new(&roms), &["sonicwi2".into()], true, Some(&ranked)) {
             Ok(terceiro) => {
                 println!("3º (ranked): partida {} trocou de {:?}", terceiro.id, terceiro.trocou_de);
                 assert_eq!(terceiro.trocou_de, Some(segundo.id));

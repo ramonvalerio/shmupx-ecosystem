@@ -330,3 +330,16 @@ test("saved runs survive; unfinished ones come back interrupted only after the p
   const merged = mergePendingRuns(restart, [{ run_id: "r1", jogo_id: "ket", iniciada_em: 1, encerrada_em: 5, erro: "Não enviada" }]);
   assert.deepEqual(merged.map((run) => run.id), ["b", "pending-r1"]);
 });
+
+test("progress cell joins loop and stage, and ALL replaces the stage once cleared", async () => {
+  const { formatRunProgress } = await sourceModule("../src/data/runProgress.ts");
+  const format = (run) => formatRunProgress(run, (stage) => `Stage ${stage}`);
+  assert.equal(format({ loop: 1, cleared: true }), "1-ALL");
+  assert.equal(format({ loop: 1, cleared: true, stage: 2 }), "1-2");
+  assert.equal(format({ loop: 2, stage: 4 }), "2-4");
+  assert.equal(format({ loop: 1, stage: 5 }), "1-5");
+  assert.equal(format({ stage: 3 }), "Stage 3");
+  assert.equal(format({ cleared: true }), "ALL");
+  assert.equal(format({ loop: 2 }), null);
+  assert.equal(format({}), null);
+});

@@ -1,21 +1,29 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { useAccountPlaying } from "../data/playing";
 import { stopGame, useStoppingGame } from "../data/stopGame";
 import { errorMessage } from "../data/errorMessage";
-import { coinOnScreen, pressCoin } from "./navigationInput";
+import { coinOnScreen, pressCoin, visibleDialog } from "./navigationInput";
 
 /** How long the "pick a game first" hint stays under the button. */
 const HINT_MS = 3500;
+/** How long START GAME waits for the coin after switching to the game's room, and how often it looks. */
+const COIN_WAIT_MS = 2000;
+const COIN_POLL_MS = 50;
 
 /**
- * Top-right START GAME / STOP GAME button. START is the same as clicking the coin on screen (the
- * selected game's coin in the Collection or the open room); STOP is the same as the global STOP
+ * START GAME / STOP GAME button at the top, over the room's players panel, working from any screen. START is the same as clicking
+ * the selected game's coin: the one on screen (Collection or the open room) or, from a screen
+ * without a coin (Ranking, Events, notifications), the one in that game's room. STOP is the same as the global STOP
  * (data/stopGame) or, with a live on air, ending the live. It turns into STOP while the account is
  * playing anywhere (this PC, MiSTer, phone) or a run is recording here.
  */
-export default function GameControlButton({ uid, recording, practiceGames, liveOn, liveEnding, onStopLive }: {
+export default function GameControlButton({ uid, gameId, onShowGame, recording, practiceGames, liveOn, liveEnding, onStopLive }: {
   uid: string;
+  /** Game of the selected tab (open room, or the one selected in the Collection). */
+  gameId: string | null;
+  /** Brings that game's room, with its coin, to the screen. */
+  onShowGame: (gameId: string) => void;
   /** A run is recording on this PC. */
   recording: boolean;
   /** Games open in training on this PC: game id -> pid. */
@@ -36,21 +44,36 @@ export default function GameControlButton({ uid, recording, practiceGames, liveO
     return () => window.clearTimeout(timer);
   }, [hint]);
 
-  const active = recording || playing !== null || liveOn;
+  const practicePids = Object.values(practiceGames);
+  const active = recording || playing !== null || liveOn || practicePids.length > 0;
+
+  const coinTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(coinTimer.current), []);
 
   function start() {
     setHint(null);
-    if (pressCoin()) return;
-    // No coin on screen (nothing selected, or another screen): tell the player where to go. A coin
-    // that is there but locked (game opening) needs no message.
-    if (!coinOnScreen()) setHint(t("Escolha um jogo na coleção para jogar."));
+    window.clearTimeout(coinTimer.current);
+    // A coin that is there but locked (game opening) needs nothing else.
+    if (pressCoin() || coinOnScreen()) return;
+    if (!gameId) { setHint(t("Escolha um jogo na coleção para jogar.")); return; }
+    onShowGame(gameId);
+    pressCoinWhenShown(performance.now() + COIN_WAIT_MS);
+  }
+
+  /** The room renders after the screen switch. A dialog on the way (room limit) takes over. */
+  function pressCoinWhenShown(deadline: number) {
+    coinTimer.current = window.setTimeout(() => {
+      if (visibleDialog() || pressCoin() || coinOnScreen()) return;
+      if (performance.now() < deadline) pressCoinWhenShown(deadline);
+    }, COIN_POLL_MS);
   }
 
   async function stop() {
     setHint(null);
     try {
       if (liveOn) { await onStopLive(); return; }
-      const practicePid = playing?.device === "pc" ? practiceGames[playing.gameId] : undefined;
+      // A training game the account has not registered yet (offline) is still stopped from here.
+      const practicePid = playing === null ? practicePids[0] : playing.device === "pc" ? practiceGames[playing.gameId] : undefined;
       await stopGame({ uid, recording, practicePid });
     } catch (failure) {
       setHint(t(errorMessage(failure)));
@@ -60,22 +83,24 @@ export default function GameControlButton({ uid, recording, practiceGames, liveO
   const busy = stopping || (liveOn && liveEnding);
   return (
     <div className="game-control">
-      {active ? (
-        <button type="button" className="game-control-button is-stop" disabled={busy} onClick={() => void stop()}
-          title={t(liveOn ? "Encerrar a live e o jogo" : "Parar o jogo e liberar a conta")}>
-          <GameControlShape />
-          <span className="game-control-label">STOP GAME</span>
-          <span className="game-control-caption">{busy ? "STOPPING…" : "ABORT // RUN"}</span>
-        </button>
-      ) : (
-        <button type="button" className="game-control-button is-start" onClick={start}
-          title={t("Jogar o jogo selecionado: o mesmo que clicar na ficha.")}>
-          <GameControlShape />
-          <span className="game-control-label">START GAME</span>
-          <span className="game-control-caption">READY // RUN</span>
-        </button>
-      )}
-      {hint && <small className="game-control-hint" role="status">{hint}</small>}
+      <div className="game-control-anchor">
+        {active ? (
+          <button type="button" className="game-control-button is-stop" disabled={busy} onClick={() => void stop()}
+            title={t(liveOn ? "Encerrar a live e o jogo" : "Parar o jogo e liberar a conta")}>
+            <GameControlShape />
+            <span className="game-control-label">STOP GAME</span>
+            <span className="game-control-caption">{busy ? "STOPPING…" : "ABORT // RUN"}</span>
+          </button>
+        ) : (
+          <button type="button" className="game-control-button is-start" onClick={start}
+            title={t("Jogar o jogo selecionado: o mesmo que clicar na ficha.")}>
+            <GameControlShape />
+            <span className="game-control-label">START GAME</span>
+            <span className="game-control-caption">READY // RUN</span>
+          </button>
+        )}
+        {hint && <small className="game-control-hint" role="status">{hint}</small>}
+      </div>
     </div>
   );
 }

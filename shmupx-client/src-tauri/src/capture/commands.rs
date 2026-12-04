@@ -102,7 +102,7 @@ pub async fn iniciar_corrida_safe(
     // Débito de ficha + abertura da "ficha ativa" no backend com a gravação já confirmada. Se o
     // backend recusar (sem saldo, jogo não publicado, token inválido), a gravação é descartada.
     let mut offline = false;
-    let inicio = match backend::iniciar_run(&token, &jogo_id, modo.as_deref(), live_broadcast.as_deref(), evento.as_deref()).await {
+    let inicio = match backend::iniciar_run(&token, &jogo_id, modo.as_deref(), live_broadcast.as_deref(), evento.as_deref(), platform_of(steam_app_id)).await {
         Ok(inicio) => inicio,
         // Servidor fora do ar (ou sem internet) num jogo validado pela memória: a partida vale
         // assim mesmo. O placar vem do motor, fica no ranking local e vai para o ranking online
@@ -166,6 +166,15 @@ pub async fn iniciar_corrida_safe(
     spawn_safe_timer(app, state.0.clone(), jogo_id, run_id, limite);
 
     Ok(InicioDaRun { pid, offline })
+}
+
+/// Where a ranked run is played on this PC (a MiSTer run is opened by the MiSTer's own agent).
+fn platform_of(steam_app_id: Option<u32>) -> &'static str {
+    if steam_app_id.is_some() {
+        "steam"
+    } else {
+        "emulator"
+    }
 }
 
 /// A run começou: o processo que a identifica na interface e se ela começou sem o servidor (a sala
@@ -376,6 +385,7 @@ fn entrada_local(job: &AnaliseJob, placar: &Placar, online: bool, pendente: bool
         sobrevivencia_ms: placar.sobrevivencia_ms,
         estagio: placar.estagio,
         modo: job.modo.clone(),
+        platform: job.platform.map(str::to_string),
         quando: crate::live::agora_ms(),
         online,
         pendente,
@@ -400,6 +410,9 @@ fn registrar_sem_envio(app: &AppHandle, job: &AnaliseJob, placar: &Placar, falha
 fn run_enviada(app: &AppHandle, job: &AnaliseJob, placar: Placar, resposta: backend::SubmeterRunResponse) {
     pendentes::remover(&job.run_id);
     super::ranking_local::registrar(app, entrada_local(job, &placar, resposta.online, false));
+    if resposta.online {
+        crate::steam::replay::publish(app, &job.run_id);
+    }
     // Vídeo só para a validação ("Gravar gameplays" desmarcado ou live): sai depois do envio.
     if !job.manter_video {
         if let Some(video) = &job.video_path {
@@ -442,6 +455,8 @@ struct AnaliseJob {
     modo: Option<String>,
     /// Começou com o servidor fora do ar (`RunHandle::offline`).
     offline: bool,
+    /// `steam` or `emulator`; unknown when analysing an older recording again.
+    platform: Option<&'static str>,
 }
 
 /// O ID token do Firebase vale ~1 h: uma análise longa na fila envia com o token atual da sessão.
@@ -468,6 +483,7 @@ async fn encerrar_e_enfileirar(app: &AppHandle, handle: RunHandle) {
         jogo_pid: handle.jogo_pid,
         modo: handle.modo,
         offline: handle.offline,
+        platform: Some(platform_of(handle.steam_app_id)),
     };
     // Run offline: não existe no servidor ainda, então não há o que encerrar lá.
     if !job.offline {
@@ -530,6 +546,10 @@ async fn analisar_e_enviar(app: &AppHandle, job: AnaliseJob) {
         // de publicação), e só então vai ao servidor. Se o Client fechar no meio do envio, ela não se
         // perde: a sincronização a publica depois. O servidor só põe no ranking online se for o recorde.
         super::ranking_local::registrar(app, entrada_local(&job, &placar, false, true));
+        // The match's controls recording is the proof of the run and what others watch.
+        if let Some(match_id) = job.jogo_pid {
+            crate::steam::replay::keep(match_id, &job.run_id).await;
+        }
         // Offline: a run ainda não existe no servidor; a sincronização leva o placar quando ele voltar.
         let envio = if job.offline {
             Err(backend::FalhaServidor::Indisponivel("a run começou com o servidor fora do ar".into()))
@@ -609,7 +629,7 @@ pub fn reanalisar_run(app: AppHandle, run_id: String) -> Result<(), String> {
         .snapshot()
         .token
         .ok_or("sem sessão: entre com sua conta Google")?;
-    let job = AnaliseJob { pid: 0, jogo_id: run.jogo_id, run_id: run.run_id, token, video_path: Some(run.video_path), manter_video: !run.temporario, jogo_pid: None, modo: None, offline: false };
+    let job = AnaliseJob { pid: 0, jogo_id: run.jogo_id, run_id: run.run_id, token, video_path: Some(run.video_path), manter_video: !run.temporario, jogo_pid: None, modo: None, offline: false, platform: None };
     emit_run(&app, &job.jogo_id, job.pid, Some(&job.run_id), "analyzing", None, None);
     tauri::async_runtime::spawn(async move { analisar_e_enviar(&app, job).await });
     Ok(())

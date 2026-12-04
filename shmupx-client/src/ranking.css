@@ -50,6 +50,7 @@
 /* Mesmo padrão dos filtros da Coleção: destaque em cor cheia com texto escuro. */
 .rk-tag.is-mode, .rk-tag.is-you { border-color: var(--rk-cyan); background: var(--rk-cyan); color: var(--on-cyan); }
 .rk-tag.is-review { border-color: var(--rk-red-soft); background: var(--rk-red-soft); color: var(--on-cyan); }
+.rk-tag.is-1cc { border-color: var(--rk-red); color: var(--rk-text); }
 .theme-light .rk .rk-tag:is(.is-mode, .is-you) { color: #fff; }
 .rk-tag.is-you { height: 20px; padding: 0 7px; font-size: 10.5px; flex-shrink: 0; }
 .rk-leader-score { display: flex; flex-direction: column; justify-content: center; align-items: flex-end; padding: 0 30px; border-left: 1px solid var(--rk-rule); }
@@ -68,7 +69,15 @@
 .rk-table-head h2 { margin: 0; font-size: 13px; font-weight: 400; letter-spacing: .1em; text-transform: uppercase; color: var(--rk-cyan); }
 .rk-table-head > span { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--rk-muted); }
 .rk-list { flex: 1; min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; scrollbar-width: thin; }
-.rk-row { position: relative; display: grid; grid-template-columns: 88px minmax(0, 1fr) 150px 150px var(--rk-surv,) 100px var(--rk-route,) var(--rk-bombs,) 110px 172px 72px; align-items: center; height: 54px; padding-right: 22px; border-top: 1px solid var(--rk-rule); font-size: 14px; color: var(--rk-text-2); }
+/* Columns shrink from their maximum to their minimum before the player name does. */
+.rk-table {
+  --rk-pos-w: 88px; --rk-score-w: minmax(124px, 150px); --rk-ship-w: minmax(80px, 140px); --rk-surv-w: minmax(100px, 150px);
+  --rk-deaths-w: minmax(60px, 90px); --rk-route-w: ; --rk-bombs-w: minmax(66px, 90px);
+  --rk-platform-w: minmax(80px, 104px); --rk-date-w: minmax(124px, 166px); --rk-video-w: 64px;
+  container-type: inline-size;
+}
+.rk-table.has-route { --rk-route-w: minmax(90px, 124px); }
+.rk-row { position: relative; display: grid; grid-template-columns: var(--rk-pos-w) minmax(180px, 1fr) var(--rk-score-w) var(--rk-ship-w,) var(--rk-surv-w) var(--rk-deaths-w) var(--rk-route-w,) var(--rk-bombs-w,) var(--rk-platform-w,) var(--rk-date-w,) var(--rk-video-w); align-items: center; height: 54px; padding-right: 22px; border-top: 1px solid var(--rk-rule); font-size: 14px; color: var(--rk-text-2); }
 .rk-row > :not(.rk-hit) { position: relative; z-index: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .rk-row :is(.rk-yt:not(.is-off), .rk-review, .rk-none) { pointer-events: auto; }
 .rk-row.is-head { height: 34px; background: var(--rk-well); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--rk-label); }
@@ -95,21 +104,24 @@
 .rk-when { font-variant-numeric: tabular-nums; }
 .rk-chip.is-clean { border-color: var(--rk-green); color: var(--rk-green); }
 .rk-chip.is-1cc { border-color: var(--rk-cyan); background: var(--rk-cyan); color: var(--on-cyan); }
+.rk-progress { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .rk-row.is-vacant, .rk-row.is-vacant .rk-pos { color: var(--rk-vacant); }
 .rk-initials { font-size: 15px; letter-spacing: .5em; color: #56666b; }
 .rk-row.is-vacant .rk-score { font-size: 20px; letter-spacing: .1em; color: #3d4a4e; }
 .rk-table-foot { display: flex; justify-content: space-between; gap: 16px; padding: 10px 22px; border-top: 1px solid var(--rk-rule); font-size: 11px; letter-spacing: .06em; color: var(--rk-dim); }
 
-/* Ícone/botão do vídeo: apagado sem vídeo; VOD e LIVE em vermelho chapado. */
+/* Ícone/botão do vídeo: apagado sem vídeo; em vermelho chapado quando dá para assistir (LIVE, VOD, replay). */
 .rk-yt-icon { width: 18px; height: 13px; flex-shrink: 0; }
 .rk-yt-icon rect { fill: none; stroke: currentColor; }
 .rk-yt-icon path { fill: currentColor; }
 .rk-yt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; vertical-align: middle; padding: 0; border: 0; background: transparent; font-size: 12px; letter-spacing: .06em; }
 .rk-yt.is-off { color: var(--rk-dim); }
-.rk-yt.is-vod { height: 24px; padding: 0 8px 0 6px; color: var(--rk-red-soft); border: 1px solid #c8605a88; cursor: pointer; }
-.rk-yt.is-vod .rk-yt-icon rect { fill: var(--rk-red); stroke: var(--rk-red); }
-.rk-yt.is-vod .rk-yt-icon path { fill: #fff; }
-.rk-yt.is-vod:hover { background: #c8605a22; }
+.rk-yt:is(.is-vod, .is-replay) { height: 24px; background: var(--rk-red); color: #fff; cursor: pointer; }
+.rk-yt.is-vod { padding: 0 8px 0 6px; }
+.rk-yt.is-replay { width: 38px; }
+.rk-yt:is(.is-vod, .is-replay) .rk-yt-icon rect { fill: none; stroke: #fff; }
+.rk-yt:is(.is-vod, .is-replay) .rk-yt-icon path { fill: #fff; }
+.rk-yt:is(.is-vod, .is-replay):hover { background: #d4706a; }
 .rk-yt.is-live { height: 22px; padding: 0 8px; background: #fd4851; color: #fff; font-size: 10.5px; letter-spacing: .1em; cursor: pointer; }
 .rk-live-dot { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: rk-blink 1.2s ease-in-out infinite; }
 @keyframes rk-blink { 50% { opacity: .35; } }
@@ -143,6 +155,7 @@
 .rk-video-play .rk-video-btn { position: relative; border-color: var(--rk-red); background: var(--rk-red); }
 .rk-video-play .rk-video-btn i { background: #fff; }
 .rk-video-play:hover .rk-video-btn { background: #d4706a; }
+.rk-video-play.is-replay { place-content: center; gap: 12px; color: var(--rk-muted); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
 .rk-video-live { position: absolute; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; background: #fd4851; color: #fff; font-size: 10.5px; letter-spacing: .1em; }
 .rk-detail-player { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .rk-detail-player img { width: 58px; height: 58px; flex-shrink: 0; border-radius: 50%; border: 1px solid #ffffff26; background: var(--gray-1a1a1a); object-fit: cover; }
@@ -175,7 +188,7 @@
   .rk { grid-template-columns: minmax(0, 1fr) 380px; }
   .rk-leader { grid-template-columns: 150px 112px minmax(0, 1fr) auto; }
   .rk-leader-meta { display: none; }
-  .rk-row { grid-template-columns: 76px minmax(0, 1fr) 128px 128px var(--rk-surv,) 92px var(--rk-route,) var(--rk-bombs,) 96px 156px 62px; }
+  .rk-table { --rk-pos-w: 80px; --rk-video-w: 56px; }
 }
 @media (max-width: 1400px) {
   .rk-leader { height: 160px; }
@@ -183,8 +196,19 @@
   .rk-leader-num { font-size: 56px; }
   .rk-leader-who h2 { font-size: 30px; }
   .rk-leader-avatar { width: 72px; height: 72px; }
-  .rk-row { grid-template-columns: 60px minmax(0, 1fr) 108px 108px var(--rk-surv,) 80px var(--rk-route,) var(--rk-bombs,) 84px 136px 54px; }
+  .rk-table { --rk-video-w: 54px; }
 }
+.rk-row > .rk-col-ship { padding-left: 8px; }
+/* A narrow table drops columns that the record details panel also shows; the Rota column drops them sooner. */
+@container (max-width: 975px) { .rk-row { --rk-platform-w: ; } .rk-row > .rk-col-platform { display: none; } }
+@container (max-width: 890px) { .rk-row { --rk-date-w: ; } .rk-row > .rk-col-date { display: none; } }
+@container (max-width: 770px) { .rk-row { --rk-ship-w: ; } .rk-row > .rk-col-ship { display: none; } }
+@container (max-width: 690px) { .rk-row { --rk-bombs-w: ; } .rk-row > .rk-col-bombs { display: none; } }
+@container (max-width: 1065px) { .has-route .rk-row { --rk-platform-w: ; } .has-route .rk-row > .rk-col-platform { display: none; } }
+@container (max-width: 980px) { .has-route .rk-row { --rk-date-w: ; } .has-route .rk-row > .rk-col-date { display: none; } }
+@container (max-width: 860px) { .has-route .rk-row { --rk-ship-w: ; } .has-route .rk-row > .rk-col-ship { display: none; } }
+@container (max-width: 780px) { .has-route .rk-row { --rk-bombs-w: ; } .has-route .rk-row > .rk-col-bombs { display: none; } }
+@container (max-width: 712px) { .has-route .rk-row { --rk-route-w: ; } .has-route .rk-row > .rk-col-route { display: none; } }
 @media (max-width: 1100px) {
   .rk { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; overflow-y: auto; }
   .rk > * { min-height: auto; }
@@ -205,11 +229,16 @@
 .theme-light .rk { --rk-panel: #ecedea; --rk-well: #dadbd6; --rk-ink: #dadbd6; --rk-rule: #10233f25; --rk-rule-soft: #10233f18; --rk-text: #10233f; --rk-text-2: #10233f; --rk-muted: #475569; --rk-label: #475569; --rk-dim: #64748b; --rk-vacant: #94a3b8; --rk-cyan: #1f6feb; --rk-cyan-2: #0b7285; --rk-cyan-deep: #d6e4fb; }
 /* placa do recorde: cinza claro da paleta no tema escuro; no claro continua no azul (o cinza lá é escuro) */
 .theme-light .rk-plate { background: var(--rk-cyan); color: #fff; }
-/* Medalha de ouro na placa do recorde, à direita do 1ST (a mesma da lista de jogadores da sala). */
+/* Emblems on the record plate, right of the 1ST: the gold medal (same as the room player list), 1CC below it. */
 .rk-plate { position: relative; }
-.rk-plate-medal { position: absolute; top: 50%; right: 28px; width: 40px; height: 40px; transform: translateY(-50%); object-fit: contain; filter: drop-shadow(0 2px 4px #0008); }
-@media (max-width: 1100px) { .rk-plate-medal { right: 24px; width: 30px; height: 30px; } }
-@media (max-width: 820px) { .rk-plate-medal { display: none; } }
+.rk-plate-emblems { position: absolute; top: 50%; right: 26px; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 8px; transform: translateY(-50%); }
+.rk-plate-medal { width: 40px; height: 40px; object-fit: contain; filter: drop-shadow(0 2px 4px #0008); }
+/* The 1CC artwork has wings: a little wider so its disc matches the podium medal. */
+.rk-plate-medal.is-1cc { width: 44px; height: 44px; }
+/* The narrower plate: smaller emblems, so they stay clear of the "RECORDE" label. */
+@media (max-width: 1400px) { .rk-plate-emblems { right: 21px; width: 38px; gap: 6px; } .rk-plate-medal { width: 34px; height: 34px; } .rk-plate-medal.is-1cc { width: 38px; height: 38px; } }
+@media (max-width: 1100px) { .rk-plate-emblems { right: 22px; width: 34px; } .rk-plate-medal { width: 30px; height: 30px; } .rk-plate-medal.is-1cc { width: 34px; height: 34px; } }
+@media (max-width: 820px) { .rk-plate-emblems { display: none; } }
 /* Medalhas de ouro, prata e bronze na grade, à direita do 1ST, 2ND e 3RD. */
 .rk-row .rk-pos { display: flex; align-items: center; gap: 6px; }
 .rk-pos-medal { width: 24px; height: 24px; flex-shrink: 0; object-fit: contain; filter: drop-shadow(0 1px 3px #0008); }

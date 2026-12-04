@@ -10,6 +10,7 @@ import { logFailure } from "./launchFailure";
  * Assistir à ranked de outro jogador no próprio ShmupX Emulator (modo telespectador): sem vídeo,
  * o motor refaz a partida com os controles de quem joga (Rust `transmissao`).
  * Só a ranked jogada no ShmupX Emulator do PC é transmitida; no MiSTer e na Steam, não.
+ * The replay of a ranked run (ranking screen, Rust `replay`) is watched the same way.
  */
 
 /** Quem da sala está transmitindo a ranked agora (consultado a cada 15 s enquanto a sala está aberta). */
@@ -34,9 +35,14 @@ function sameSet(a: Set<string>, list: string[]) {
 }
 
 /** O que impediu de assistir, do ponto de vista de quem assiste. */
-export type WatchProblem = "game-open" | "not-casting" | "starting" | "offline" | "rom-missing" | "version" | "rom-different" | "desync" | "failed";
+export type WatchProblem = "game-open" | "not-casting" | "starting" | "offline" | "rom-missing" | "version" | "rom-different" | "desync" | "failed" | "unavailable";
+
+/** A match being played now (room) or the replay of a run (ranking). */
+export type WatchKind = "live" | "replay";
 
 export interface WatchState {
+  roomId: string;
+  kind: WatchKind;
   uid: string;
   name: string;
   game: string;
@@ -70,6 +76,7 @@ export function dismissWatch() {
 function problemOf(error: unknown): { problem: WatchProblem; rom?: string } {
   const text = String(error);
   if (text.startsWith("ASSISTIR_NAO_TRANSMITE")) return { problem: "not-casting" };
+  if (text.startsWith("REPLAY_UNAVAILABLE")) return { problem: "unavailable" };
   if (text.startsWith("ASSISTIR_COMECANDO")) return { problem: "starting" };
   if (text.startsWith("ASSISTIR_SEM_CONEXAO")) return { problem: "offline" };
   if (text.startsWith("ASSISTIR_SEM_ROM:")) return { problem: "rom-missing", rom: text.slice("ASSISTIR_SEM_ROM:".length) };
@@ -78,26 +85,40 @@ function problemOf(error: unknown): { problem: WatchProblem; rom?: string } {
 }
 
 /** Abre a partida de `player` no ShmupX Emulator deste PC, em janela. */
-export async function watchMatch(room: GameRoom, player: { uid: string; name: string }) {
+export function watchMatch(room: GameRoom, player: { uid: string; name: string }) {
+  return openViewer(room, player, "live", () => invoke<number>("transmissao_assistir", {
+    uid: player.uid,
+    roms: romsFor(room),
+    motorVideo: emulatorVideoForLaunch(),
+  }));
+}
+
+/** Plays the replay of ranked run `runId` of `player` in this PC's ShmupX Emulator, in a window. */
+export function watchReplay(room: GameRoom, player: { uid: string; name: string }, runId: string) {
+  return openViewer(room, player, "replay", () => invoke<number>("replay_watch", {
+    runId,
+    roms: romsFor(room),
+    motorVideo: emulatorVideoForLaunch(),
+  }));
+}
+
+async function openViewer(room: GameRoom, player: { uid: string; name: string }, kind: WatchKind, launch: () => Promise<number>) {
   if (state && state.status === "opening") return;
-  set({ uid: player.uid, name: player.name, game: room.title, status: "opening" });
+  const opening: WatchState = { roomId: room.id, kind, uid: player.uid, name: player.name, game: room.title, status: "opening" };
+  set(opening);
   try {
-    const pid = await invoke<number>("transmissao_assistir", {
-      uid: player.uid,
-      roms: romsFor(room),
-      motorVideo: emulatorVideoForLaunch(),
-    });
-    if (state?.uid === player.uid) set({ ...state, status: "waiting", pid });
+    const pid = await launch();
+    if (state === opening) set({ ...opening, status: "waiting", pid });
   } catch (error) {
     const { problem, rom } = problemOf(error);
     if (problem === "failed") logFailure("assistir", String(error));
-    set({ uid: player.uid, name: player.name, game: room.title, status: "problem", problem, rom });
+    set({ ...opening, status: "problem", problem, rom });
   }
 }
 
 /** Não dá para assistir (ex.: o próprio jogo aberto): mostra o motivo sem abrir nada. */
-export function showWatchProblem(room: GameRoom, player: { uid: string; name: string }, problem: WatchProblem) {
-  set({ uid: player.uid, name: player.name, game: room.title, status: "problem", problem });
+export function showWatchProblem(room: GameRoom, player: { uid: string; name: string }, problem: WatchProblem, kind: WatchKind = "live") {
+  set({ roomId: room.id, kind, uid: player.uid, name: player.name, game: room.title, status: "problem", problem });
 }
 
 /** Fecha a janela da partida assistida. */

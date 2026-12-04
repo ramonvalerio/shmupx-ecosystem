@@ -3,7 +3,7 @@ import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "../auth/firebase";
 
 /** Saldo de quem ainda não começou nenhuma run (`FICHAS_INICIAIS` no backend). */
-const INITIAL_CREDITS = 50;
+export const INITIAL_CREDITS = 50;
 
 /**
  * Fichas do jogador: `wallets/{uid}.balance` (só o servidor grava; o jogador lê a própria). Cada

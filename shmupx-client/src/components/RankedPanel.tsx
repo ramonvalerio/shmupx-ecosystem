@@ -9,6 +9,7 @@ import { checkMister } from "../data/launchFailure";
 import MisterConnectDialog from "./MisterConnectDialog";
 import { caravanSecondsOf, runModeOf, setLastRankedMode } from "../data/gameModes";
 import { rankedLaunchFields } from "../data/playerCard";
+import { tossCoin } from "../data/coinSpin";
 import { readEmulatorControls } from "../data/emulatorControls";
 import { isSupported } from "../data/validation";
 import CreditsBadge from "./CreditsBadge";
@@ -19,6 +20,12 @@ import { eventRunning, playableEvents, useEvents, type ClientEvent } from "../da
 import { RECORD_GAMEPLAY_SOON, setRecordGameplay, useRecordGameplay } from "../data/recordGameplay";
 import ToggleSwitch from "./ToggleSwitch";
 import { errorMessage } from "../data/errorMessage";
+import { DIFFICULTIES, HARD_RELEASED, difficultyBlock, difficultyHint, setDifficulty, useDifficulty } from "../data/difficulty";
+import { useOneCreditClears } from "../data/oneCreditClears";
+
+// The "YouTube live" and "Record gameplay" switches are hidden for now. While hidden, a saved live
+// preference is ignored, so a match never goes on air without a visible control.
+const SHOW_LIVE_AND_RECORD_OPTIONS: boolean = false;
 
 /** Opções do Play Ranked: transmitir no YouTube e se a live é pública. */
 export interface LivePrefs { on: boolean; public: boolean }
@@ -35,7 +42,7 @@ function readLivePrefs(): LivePrefs {
   try {
     const saved = JSON.parse(raw ?? "{}") as Partial<LivePrefs>;
     // "Quem pode assistir" saiu por enquanto: a live é sempre só com link (não listada).
-    value = { on: saved.on === true, public: false };
+    value = { on: SHOW_LIVE_AND_RECORD_OPTIONS && saved.on === true, public: false };
   } catch { /* valor inválido: padrões */ }
   cache = { raw, value };
   return value;
@@ -66,6 +73,8 @@ export function useRankedLive(room: GameRoom) {
     if (platform === "mister") return;
     try {
       if (!(await ensureInstalled(platform))) return;
+      // No wait: the live takes a while to go on air, with the Client still on screen.
+      tossCoin();
       const launch: LiveLaunch = platform === "steam"
         ? { platform: "steam", steamAppId: room.steamAppId, semSteam: room.noSteamProtection === true }
         : { platform: "emulator", roms: romsFor(room), sistema: systemFor(room), motorVideo: emulatorVideoForLaunch(), motorControles: readEmulatorControls(),
@@ -307,6 +316,11 @@ export default function RankedPanel({ room, uid, launcher, mode, platform, ranke
   const misterDialog = connectingMister && <MisterConnectDialog onClose={() => setConnectingMister(false)} onConnected={() => { setConnectingMister(false); setChoosing(true); }} />;
   const dialog = choosing && <PlayModeDialog game={room.title} mode={mode} platform={target} withLive={withLive} livePublic={prefs.public} rankedBlocked={rankedBlocked} rankingSoon={comingSoon} events={eventChoices} onTraining={playTraining} onRanked={playRanked} onEvent={playEvent} onClose={() => setChoosing(false)} />;
   const recordGameplay = useRecordGameplay();
+  const savedDifficulty = useDifficulty();
+  const { players: clearedBy } = useOneCreditClears(HARD_RELEASED ? room.id : "");
+  const hasOneCredit = Boolean(uid && clearedBy.has(uid));
+  // A saved HARD does not carry over to a game the player has not cleared.
+  const difficulty = difficultyBlock(savedDifficulty, hasOneCredit) ? "normal" : savedDifficulty;
   // Com a live ligada, a partida não grava no PC (a live fica no YouTube): o interruptor desabilita.
   const liveSwitchOn = liveHereOn ? true : withLive;
   const options = (
@@ -318,7 +332,18 @@ export default function RankedPanel({ room, uid, launcher, mode, platform, ranke
         )}
         {/* Como a partida valendo ranking vai acontecer: com ou sem live, e quem pode assistir. */}
         <div className="ranked-options" role="group" aria-label={t("Opções do Play Ranked")}>
-          <div className="ranked-switches">
+          <div className="room-setup-group">
+            <span id={`${uidLabel}-difficulty`}>{t("Dificuldade")}</span>
+            <div className="room-chips" role="radiogroup" aria-labelledby={`${uidLabel}-difficulty`}>
+              {DIFFICULTIES.map((d) => (
+                <button key={d.id} type="button" role="radio" aria-checked={difficulty === d.id} disabled={busy || liveOn || difficultyBlock(d.id, hasOneCredit) !== null}
+                  title={difficultyHint(d.id, hasOneCredit) && t(difficultyHint(d.id, hasOneCredit)!)} onClick={() => setDifficulty(d.id)}>
+                  {d.label}{difficultyBlock(d.id, hasOneCredit) === "soon" && <small className="room-chip-soon">{t("Em breve")}</small>}
+                </button>
+              ))}
+            </div>
+          </div>
+          {SHOW_LIVE_AND_RECORD_OPTIONS && <div className="ranked-switches">
             <div className="room-setup-group">
               <span id={`${uidLabel}-live`}>{t("Live no YouTube")}</span>
               <ToggleSwitch on={liveSwitchOn} disabled={optionsLocked} labelledBy={`${uidLabel}-live`} title={liveUnavailable ?? undefined}
@@ -332,7 +357,7 @@ export default function RankedPanel({ room, uid, launcher, mode, platform, ranke
                 title={RECORD_GAMEPLAY_SOON ? t("Em breve") : liveSwitchOn ? t("Com a live ligada, a partida fica no YouTube e não grava no computador.") : t("Grava o vídeo da partida no seu computador (Configurações › Armazenamento).")}
                 onChange={(on) => void setRecordGameplay(on).catch(() => undefined)} />
             </div>
-          </div>
+          </div>}
           {/* "On" sem como transmitir (MiSTer ou sem canal): explica aqui, e o Play Ranked segue sem live. */}
           {liveUnavailable && !comingSoon && prefs.on && <p className="ranked-options-note" role="status">{liveUnavailable}</p>}
         </div>

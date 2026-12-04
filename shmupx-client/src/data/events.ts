@@ -80,6 +80,9 @@ export function useEvents(enabled: boolean) {
   return { ...current, reload: reloadEvents, join };
 }
 
+/** An event of the last list read. */
+export const findEvent = (id: string): ClientEvent | null => state.events.find((e) => e.id === id) ?? null;
+
 /** O evento está acontecendo agora (entre o começo e o fim). */
 export function eventRunning(event: ClientEvent, now = Date.now()): boolean {
   const start = event.starts_at ? Date.parse(event.starts_at) : 0;

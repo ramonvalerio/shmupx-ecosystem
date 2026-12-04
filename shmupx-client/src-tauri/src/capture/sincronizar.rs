@@ -45,6 +45,7 @@ pub fn iniciar(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             sincronizar_agora(&app).await;
+            crate::steam::replay::send_pending(&app).await;
             tokio::select! {
                 _ = sinal().notified() => {}
                 _ = tokio::time::sleep(INTERVALO) => {}
@@ -65,6 +66,7 @@ async fn sincronizar_agora(app: &AppHandle) {
             offline: run.offline,
             jogo_id: &run.jogo_id,
             modo: run.modo.as_deref(),
+            platform: run.platform.as_deref(),
             jogada_em_ms: run.quando as i64,
             resultado: ResultadoRun {
                 score_bruto: run.score,
@@ -81,6 +83,9 @@ async fn sincronizar_agora(app: &AppHandle) {
         match backend::sincronizar_run(&token, &payload).await {
             Ok(resposta) => {
                 log::info!("sincronizar: run {} ({}, placar {}) chegou ao servidor; online: {}", run.run_id, run.jogo_id, run.score, resposta.online);
+                if resposta.online {
+                    crate::steam::replay::publish(app, &run.run_id);
+                }
                 let _ = app.emit("run://sincronizada", RunSincronizada { run_id: run.run_id.clone(), online: resposta.online, position: resposta.posicao });
                 resultados.push((run.run_id.clone(), Sincronizacao::Feita { online: resposta.online }));
             }

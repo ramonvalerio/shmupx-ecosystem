@@ -28,6 +28,7 @@ import { runLibrarySync } from "./data/librarySync";
 import { useRomList, watchRoms } from "./data/emulatorLibrary";
 import { RomDownloadDialog } from "./components/RomDownloadDialog";
 import { publishPlacement } from "./data/playerCard";
+import { rememberRankedMatch, replayRankedMatch } from "./data/insertCoin";
 
 interface GameLaunchedPayload {
   app_id: number;
@@ -52,6 +53,12 @@ interface RunExpiredPayload {
 
 export default function App() {
   const { t } = useI18n();
+  // Listeners are registered once: the ref gives them the current language.
+  const tRef = useRef(t);
+  tRef.current = t;
+  // Process of the latest run: only its position goes to the engine's result screen. `null` while a
+  // new match is opening, `undefined` before the first one of this session.
+  const latestRunPid = useRef<number | null | undefined>(undefined);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [expiredRoomId, setExpiredRoomId] = useState<string | null>(null);
   const [runs, setRuns] = useState<SessionRun[]>([]);
@@ -158,9 +165,15 @@ export default function App() {
     const startRun = (roomId: string, pid: number, steamAppId: number | null, rom: string | null = null) => {
       // `offline`: o servidor não respondeu, mas a partida vale (a sala avisa). Um Client antigo, com
       // a interface nova publicada, devolve só o número do processo.
-      invoke<number | { pid: number; offline: boolean }>("iniciar_corrida_safe", { jogoId: roomId, jogoPid: pid, steamAppId, modo: takePendingRunMode(roomId), evento: takePendingRunEvent(roomId), rom })
+      const mode = takePendingRunMode(roomId);
+      const eventId = takePendingRunEvent(roomId);
+      latestRunPid.current = null;
+      // ShmupX Emulator: coin on the result screen opens the same match again.
+      if (steamAppId === null) rememberRankedMatch({ pid, gameId: roomId, mode, eventId });
+      invoke<number | { pid: number; offline: boolean }>("iniciar_corrida_safe", { jogoId: roomId, jogoPid: pid, steamAppId, modo: mode, evento: eventId, rom })
         .then((started) => {
           const { pid: nativePid, offline } = typeof started === "number" ? { pid: started, offline: false } : started;
+          latestRunPid.current = nativePid;
           const run: SessionRun = { id: crypto.randomUUID(), nativePid, gameId: roomId, startedAt: Date.now(), status: "recording", offline };
           setRuns((current) => [run, ...current]);
           setStartErrors(({ [roomId]: _, ...rest }) => rest);
@@ -191,6 +204,20 @@ export default function App() {
       else if (room) startRun(room.id, event.payload.pid, null, event.payload.rom);
     });
 
+    const unlistenInsertCoin = listen<{ game_id: string; pid: number }>("emulator://insert-coin", (event) => {
+      const { game_id: gameId, pid } = event.payload;
+      const room = roomsRef.current.find((candidate) => candidate.id === gameId);
+      const uid = firebaseAuth.currentUser?.uid;
+      if (!room || !uid) return;
+      void replayRankedMatch(uid, room, pid, () => { latestRunPid.current = null; }).then((problem) => {
+        if (!problem) return;
+        const message = tRef.current(problem);
+        setStartErrors((current) => ({ ...current, [gameId]: message }));
+        // The player is looking at the game, not at the Client.
+        invoke("emulator_show_message", { pid, message }).catch((error) => console.warn("insert coin: failed to show the message:", error));
+      });
+    });
+
     const unlistenPractice = listen<{ pid: number }>("treino://encerrado", (event) => {
       setPracticeGames((current) => Object.fromEntries(Object.entries(current).filter(([, pid]) => pid !== event.payload.pid)));
     });
@@ -210,7 +237,9 @@ export default function App() {
     const unlistenAnalysis = listen<RunAnalysisEvent>("run://analysis", (event) => {
       setRuns((current) => applyRunAnalysis(current, event.payload, Date.now()));
       // Run aceita com posição no ranking: a tela final do motor (janela ainda aberta) a mostra.
-      if (event.payload.status === "submitted" && typeof event.payload.position === "number") void publishPlacement(event.payload.position);
+      // A newer match in the same window must not show the previous one's position.
+      const latest = latestRunPid.current;
+      if (event.payload.status === "submitted" && typeof event.payload.position === "number" && (latest === undefined || latest === event.payload.pid)) void publishPlacement(event.payload.position);
     });
 
     // Live Ranked no top 3: o envio da live ao canal oficial da ShmupX.
@@ -224,6 +253,7 @@ export default function App() {
       unlistenHighlight.then((unlisten) => unlisten());
       unlistenLaunched.then((unlisten) => unlisten());
       unlistenEmulator.then((unlisten) => unlisten());
+      unlistenInsertCoin.then((unlisten) => unlisten());
       unlistenExpired.then((unlisten) => unlisten());
       unlistenPractice.then((unlisten) => unlisten());
     };

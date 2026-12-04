@@ -14,11 +14,13 @@
 //! the match is not in storage yet, asks the relay for it once and waits for it to appear. Then reads
 //! the manifest and the segments straight from storage, writes them to a file and opens its own
 //! engine as a viewer (`-shmupx_broadcast_in`), which replays the match from the ranked start state
-//! with the viewer's ROMs.
+//! with the viewer's ROMs. The recording of a match stays on disk until the next start of the Client,
+//! so a submitted run keeps it as its replay (`replay`).
 
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -89,7 +91,7 @@ fn new_http_client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-/// Work folder of the broadcasts (outside the program folder, deleted at the end of each).
+/// Work folder of the broadcasts (outside the program folder).
 fn pasta_base() -> PathBuf {
     crate::pastas::cache().join("transmissao")
 }
@@ -112,7 +114,7 @@ pub fn limpar_antigas() {
 // ---------------------------------------------------------------------------------------------
 
 /// Size of the header once its first 8 bytes arrived; `Err` if this is not a broadcast stream.
-fn header_size(data: &[u8]) -> Result<Option<usize>, String> {
+pub(super) fn header_size(data: &[u8]) -> Result<Option<usize>, String> {
     if data.len() < 8 {
         return Ok(None);
     }
@@ -127,7 +129,7 @@ fn header_size(data: &[u8]) -> Result<Option<usize>, String> {
 }
 
 /// ROM name of the stream, once the whole header is there.
-fn jogo_do_cabecalho(data: &[u8]) -> Option<String> {
+pub(super) fn stream_rom(data: &[u8]) -> Option<String> {
     let size = header_size(data).ok()??;
     if data.len() < size {
         return None;
@@ -247,9 +249,21 @@ fn lower_thread_priority() {
     }
 }
 
+/// Recording folders of this session's ranked matches, by match id.
+fn recordings() -> &'static Mutex<HashMap<u32, PathBuf>> {
+    static RECORDINGS: OnceLock<Mutex<HashMap<u32, PathBuf>>> = OnceLock::new();
+    RECORDINGS.get_or_init(Default::default)
+}
+
+/// The file match `match_id` was recorded to, if it was a ranked match of this session.
+pub(super) fn recording_of(match_id: u32) -> Option<PathBuf> {
+    crate::util::travar(recordings()).get(&match_id).map(|folder| folder.join(ARQUIVO))
+}
+
 /// Uploads the match that engine `id` writes in `pasta` until the engine closes the game, from a
-/// thread of its own at the lowest priority. Then deletes the folder.
+/// thread of its own at the lowest priority.
 pub fn iniciar_envio(app: AppHandle, pasta: PathBuf, jogo_id: String, id: u32) {
+    crate::util::travar(recordings()).insert(id, pasta.clone());
     let token: Token = Arc::new(move || app.state::<crate::session::SessionState>().snapshot().token);
     let spawned = std::thread::Builder::new().name("broadcast-upload".into()).spawn(move || {
         lower_thread_priority();
@@ -257,7 +271,6 @@ pub fn iniciar_envio(app: AppHandle, pasta: PathBuf, jogo_id: String, id: u32) {
             Ok(runtime) => runtime.block_on(enviar(&token, &pasta, &jogo_id, id)),
             Err(e) => log::warn!("broadcast: no runtime for the upload ({e})"),
         }
-        let _ = std::fs::remove_dir_all(&pasta);
     });
     if let Err(e) = spawned {
         log::warn!("broadcast: no upload thread ({e})");
@@ -274,13 +287,16 @@ fn backoff(failures: u32) -> Duration {
 
 async fn enviar(token: &Token, pasta: &Path, jogo_id: &str, id: u32) {
     let path = pasta.join(ARQUIVO);
-    let engine_alive = || super::detector::processo_vivo(super::sessao_motor::pid_real(id).unwrap_or(id));
+    let engine_alive = || super::detector::processo_vivo(id);
     let http = new_http_client();
     let opened = Instant::now();
     let mut file = loop {
         match std::fs::File::open(&path) {
             Ok(file) => break file,
-            Err(_) if opened.elapsed() < Duration::from_secs(60) && engine_alive() => tokio::time::sleep(Duration::from_millis(500)).await,
+            Err(_) if engine_alive() => {
+                let wait = if opened.elapsed() < Duration::from_secs(60) { Duration::from_millis(500) } else { SEGMENT_PERIOD };
+                tokio::time::sleep(wait).await
+            }
             Err(_) => {
                 log::info!("broadcast: the engine is not broadcasting {jogo_id} (no {})", path.display());
                 return;
@@ -319,7 +335,7 @@ async fn enviar(token: &Token, pasta: &Path, jogo_id: &str, id: u32) {
                 }
                 // until the relay takes the first segment, `waiting` still starts with the header
                 Ok(Some(size)) if waiting.len() >= size => {
-                    let rom = jogo_do_cabecalho(&waiting).unwrap_or_default();
+                    let rom = stream_rom(&waiting).unwrap_or_default();
                     match start_broadcast(&http, token, &rom).await {
                         Ok(started) => {
                             log::info!("broadcast: {rom} live (session {})", started.session);
@@ -428,8 +444,16 @@ fn assistindo() -> &'static Mutex<Option<Assistindo>> {
     ATUAL.get_or_init(|| Mutex::new(None))
 }
 
+/// Engine whose viewer has started to play.
+static PLAYING: AtomicU32 = AtomicU32::new(0);
+
+/// The viewer in engine `pid` has started to play the match.
+pub(super) fn is_playing(pid: u32) -> bool {
+    PLAYING.load(Ordering::Relaxed) == pid
+}
+
 /// Closes the watched match (engine and download).
-fn parar_atual() {
+pub(super) fn stop_watching() {
     if let Some(atual) = crate::util::travar(assistindo()).take() {
         atual.parar.store(true, Ordering::Relaxed);
         std::thread::spawn(move || super::detector::fechar_jogo(atual.pid, Duration::from_secs(3)));
@@ -447,6 +471,9 @@ struct EventoTransmissao {
 pub fn repassar_evento(pid: u32, linha: &str) {
     let Some(json) = linha.strip_prefix("SHMUPX_BROADCAST ") else { return };
     let Ok(evento) = serde_json::from_str::<serde_json::Value>(json.trim()) else { return };
+    if matches!(evento["event"].as_str(), Some("live" | "catching_up" | "playing")) {
+        PLAYING.store(pid, Ordering::Relaxed);
+    }
     if let Some(app) = APP.get() {
         let _ = app.emit("transmissao://evento", EventoTransmissao { pid, evento });
     }
@@ -688,7 +715,7 @@ pub async fn transmissao_assistir(
     if uid.is_empty() || uid.len() > 128 || !uid.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("ASSISTIR_NAO_TRANSMITE".into());
     }
-    parar_atual();
+    stop_watching();
     let entries = room_entries(&roms).await.map_err(|_| "ASSISTIR_SEM_CONEXAO".to_string())?;
     let Some(entry) = entries.into_iter().find(|e| e.uid == uid) else { return Err("ASSISTIR_NAO_TRANSMITE".into()) };
     if !entry.session.bytes().all(|b| b.is_ascii_alphanumeric()) {
@@ -696,15 +723,35 @@ pub async fn transmissao_assistir(
     }
     let token = app.state::<crate::session::SessionState>().snapshot().token;
     let (base, m, start) = open_broadcast(token, &uid, &entry.session).await?;
-    let rom = jogo_do_cabecalho(&start).ok_or("ASSISTIR_COMECANDO")?;
+    let rom = stream_rom(&start).ok_or("ASSISTIR_COMECANDO")?;
     // the broadcast game must be one of this room's ROMs
     if !roms.iter().any(|r| r.trim().eq_ignore_ascii_case(&rom)) {
         log::warn!("watch: {uid} broadcasts {rom}, not one of the room's ROMs {roms:?}");
         return Err("ASSISTIR_NAO_TRANSMITE".into());
     }
+    let Viewer { pid, file, stop, folder } = open_viewer(&app, &rom, &start, motor_video).await?;
+    log::info!("watch: {uid} ({rom}) in engine {pid}");
+    tauri::async_runtime::spawn(async move {
+        baixar(base, file, m.segments, stop, pid).await;
+        close_with_engine(pid, folder).await;
+    });
+    Ok(pid)
+}
+
+/// An engine opened as a viewer of a broadcast stream. Whoever opened it appends the rest of the
+/// stream to `file` until `stop` is set, then calls [`close_with_engine`].
+pub(super) struct Viewer {
+    pub pid: u32,
+    pub file: std::fs::File,
+    pub stop: Arc<AtomicBool>,
+    pub folder: PathBuf,
+}
+
+/// Opens the ShmupX Emulator, in a window, as a viewer of the stream of `rom` that begins with `start`.
+pub(super) async fn open_viewer(app: &AppHandle, rom: &str, start: &[u8], motor_video: Option<super::emulador::VideoDoMotor>) -> Result<Viewer, String> {
     let destino = pasta_nova("assistir").ok_or("não foi possível preparar a pasta da transmissão")?;
     let mut arquivo = std::fs::File::create(destino.join(ARQUIVO)).map_err(|e| format!("não foi possível preparar a transmissão: {e}"))?;
-    arquivo.write_all(&start).map_err(|e| format!("não foi possível preparar a transmissão: {e}"))?;
+    arquivo.write_all(start).map_err(|e| format!("não foi possível preparar a transmissão: {e}"))?;
     let _ = arquivo.flush();
 
     let video = super::emulador::VideoDoMotor {
@@ -715,8 +762,8 @@ pub async fn transmissao_assistir(
         },
         ..motor_video.unwrap_or_default()
     };
-    let motor = super::emulador::motor(&app).map(|m| super::emulador::Motor { ranking: false, video, assistir: Some(destino.clone()), ..m });
-    let roms_do_jogo = vec![rom.clone()];
+    let motor = super::emulador::motor(app).map(|m| super::emulador::Motor { ranking: false, video, assistir: Some(destino.clone()), ..m });
+    let roms_do_jogo = vec![rom.to_string()];
     let aberto = tauri::async_runtime::spawn_blocking(move || super::emulador::abrir(&crate::pastas::roms(), &roms_do_jogo, true, motor.as_ref()))
         .await
         .map_err(|e| e.to_string())
@@ -733,28 +780,28 @@ pub async fn transmissao_assistir(
         }
     };
     let pid = aberto.id;
+    PLAYING.store(0, Ordering::Relaxed);
     let parar = Arc::new(AtomicBool::new(false));
     *crate::util::travar(assistindo()) = Some(Assistindo { pid, parar: parar.clone() });
-    log::info!("watch: {uid} ({rom}) in engine {pid}");
-    tauri::async_runtime::spawn(async move {
-        baixar(base, arquivo, m.segments, parar, pid).await;
-        // the engine stays on the last frame until the viewer closes the window; the folder goes with it
-        while super::detector::processo_vivo(pid) {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-        let _ = std::fs::remove_dir_all(&destino);
-        let mut atual = crate::util::travar(assistindo());
-        if atual.as_ref().is_some_and(|a| a.pid == pid) {
-            *atual = None;
-        }
-    });
-    Ok(pid)
+    Ok(Viewer { pid, file: arquivo, stop: parar, folder: destino })
+}
+
+/// The engine stays on the last frame until the viewer closes the window; the folder goes with it.
+pub(super) async fn close_with_engine(pid: u32, folder: PathBuf) {
+    while super::detector::processo_vivo(pid) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut atual = crate::util::travar(assistindo());
+    if atual.as_ref().is_some_and(|a| a.pid == pid) {
+        *atual = None;
+    }
 }
 
 /// Closes the watched match.
 #[tauri::command]
 pub fn transmissao_parar_assistir() {
-    parar_atual();
+    stop_watching();
 }
 
 /// Who is broadcasting a ranked match of the room's ROMs now (so the room shows who can be watched).
@@ -791,11 +838,11 @@ mod tests {
         let h = header("ddonpach");
         assert_eq!(header_size(&h[..7]), Ok(None));
         assert_eq!(header_size(&h), Ok(Some(h.len())));
-        assert_eq!(jogo_do_cabecalho(&h[..h.len() - 1]), None);
-        assert_eq!(jogo_do_cabecalho(&h).as_deref(), Some("ddonpach"));
+        assert_eq!(stream_rom(&h[..h.len() - 1]), None);
+        assert_eq!(stream_rom(&h).as_deref(), Some("ddonpach"));
         let mut stream = h.clone();
         stream.extend_from_slice(&[1, 0, 0, 0, 0, 1, 0]);
-        assert_eq!(jogo_do_cabecalho(&stream).as_deref(), Some("ddonpach"));
+        assert_eq!(stream_rom(&stream).as_deref(), Some("ddonpach"));
     }
 
     #[test]
@@ -870,7 +917,7 @@ mod tests {
             let asked = Instant::now();
             let (base, m, start) = open_broadcast(Some("test:viewertest".into()), "playertest", &entry.session).await.expect("open the broadcast");
             println!("the match reached storage {:.1} s after asking", asked.elapsed().as_secs_f32());
-            assert_eq!(jogo_do_cabecalho(&start).as_deref(), Some(game.as_str()));
+            assert_eq!(stream_rom(&start).as_deref(), Some(game.as_str()));
             let mut file = std::fs::File::create(viewer_dir.join(ARQUIVO)).unwrap();
             file.write_all(&start).unwrap();
             let mut viewer = Command::new(&exe)

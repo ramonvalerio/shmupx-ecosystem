@@ -16,7 +16,11 @@ export interface LocalRankingEntry {
   nave?: string | null;
   sobrevivencia_ms?: number | null;
   estagio?: number | null;
+  /** Loop of the run, for games with loops. Not recorded yet. */
+  loop?: number | null;
   modo: string | null;
+  /** "steam" or "emulator"; unknown for runs of older Clients. */
+  platform?: string | null;
   /** Quando a partida terminou (ms). */
   quando: number;
   /** Ficou no ranking online (era o recorde do jogador quando foi enviada). */
@@ -47,4 +51,23 @@ export function useLocalRanking(uid: string | undefined, gameId: string, active:
     return () => { alive = false; void stop.then((unlisten) => unlisten()); };
   }, [uid, gameId, active]);
   return entries;
+}
+
+/**
+ * Runs of this game's room whose replay is on this PC. `null` while unknown, or when the installed
+ * program cannot play replays (the interface can be newer than it).
+ */
+export function useLocalReplays(gameId: string, active: boolean): Set<string> | null {
+  const [runs, setRuns] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (!active || !isTauri()) return;
+    let alive = true;
+    const load = () => invoke<string[]>("replay_list")
+      .then((list) => { if (alive) setRuns(new Set(list)); })
+      .catch(() => { if (alive) setRuns(null); });
+    void load();
+    const stop = listen<string>("ranking-local://mudou", (event) => { if (event.payload === gameId) void load(); });
+    return () => { alive = false; void stop.then((unlisten) => unlisten()); };
+  }, [gameId, active]);
+  return runs;
 }

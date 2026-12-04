@@ -6,6 +6,7 @@ import { romsFor, systemFor } from "./emulatorLibrary";
 import { emulatorVideoForLaunch } from "./emulatorSettings";
 import { readEmulatorControls } from "./emulatorControls";
 import { caravanSecondsOf, setPendingRunEvent, setPendingRunMode } from "./gameModes";
+import { tossCoin } from "./coinSpin";
 import { rankedLaunchFields } from "./playerCard";
 import { stillInstalled, usePlatformOwnership } from "./platforms";
 import {
@@ -91,6 +92,7 @@ export function useRemoteLaunchHost(uid: string | null, state: HostState) {
             : `O ROM de ${room.title} não está na pasta de ROMs do PC (ou o ShmupX Emulator não foi encontrado).`);
           return;
         }
+        if (!training) tossCoin();
         if (!training && command.mode) setPendingRunMode(room.id, command.mode);
         setPendingRunEvent(room.id, null);
         if (command.platform === "steam") {

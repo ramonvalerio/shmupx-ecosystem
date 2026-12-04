@@ -84,6 +84,8 @@ struct IniciarRunPayload<'a> {
     /// Partida valendo num evento em que o jogador se inscreveu.
     #[serde(skip_serializing_if = "Option::is_none")]
     evento_id: Option<&'a str>,
+    /// `steam` or `emulator`.
+    platform: &'a str,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -106,16 +108,67 @@ pub async fn iniciar_run(
     modo: Option<&str>,
     live_broadcast_id: Option<&str>,
     evento_id: Option<&str>,
+    platform: &str,
 ) -> Result<IniciarRunResponse, FalhaServidor> {
     let response = client()
         .map_err(FalhaServidor::Indisponivel)?
         .post(format!("{BACKEND_BASE_URL}/api/runs/start"))
         .bearer_auth(token)
-        .json(&IniciarRunPayload { jogo_id, modo, live_broadcast_id, evento_id })
+        .json(&IniciarRunPayload { jogo_id, modo, live_broadcast_id, evento_id, platform })
         .send()
         .await
         .map_err(|e| FalhaServidor::Indisponivel(format!("falha de rede ao iniciar a run no backend: {e}")))?;
     responder_ou_falha(response).await
+}
+
+/// Why sending the replay of a run failed.
+#[derive(Debug)]
+pub enum ReplayUploadError {
+    /// The server will never take it (not the run's owner or record, too late, invalid).
+    Rejected(String),
+    /// No network, server down or session expired: worth trying again.
+    Later(String),
+}
+
+/// A replay is up to 900 kB: slow connections need more than [`TIMEOUT`].
+const REPLAY_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// `PUT /api/runs/{run_id}/replay`: the controls recording of an online record.
+pub async fn upload_replay(token: &str, run_id: &str, replay: Vec<u8>) -> Result<(), ReplayUploadError> {
+    let response = client()
+        .map_err(ReplayUploadError::Later)?
+        .put(format!("{BACKEND_BASE_URL}/api/runs/{run_id}/replay"))
+        .bearer_auth(token)
+        .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+        .timeout(REPLAY_TIMEOUT)
+        .body(replay)
+        .send()
+        .await
+        .map_err(|e| ReplayUploadError::Later(e.to_string()))?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let detail = format!("HTTP {status}: {}", response.text().await.unwrap_or_default());
+    Err(match status.as_u16() {
+        400 | 404 | 409 | 413 => ReplayUploadError::Rejected(detail),
+        _ => ReplayUploadError::Later(detail),
+    })
+}
+
+/// `GET /api/replays/{run_id}` (public). `None`: the run has no recording.
+pub async fn download_replay(run_id: &str) -> Result<Option<Vec<u8>>, String> {
+    let response = client()?
+        .get(format!("{BACKEND_BASE_URL}/api/replays/{run_id}"))
+        .timeout(REPLAY_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    match response.status() {
+        status if status.is_success() => response.bytes().await.map(|b| Some(b.to_vec())).map_err(|e| e.to_string()),
+        reqwest::StatusCode::NOT_FOUND => Ok(None),
+        status => Err(format!("HTTP {status}")),
+    }
 }
 
 /// Por que uma chamada ao servidor falhou.
@@ -189,6 +242,8 @@ pub struct SincronizarRunPayload<'a> {
     pub jogo_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modo: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<&'a str>,
     pub jogada_em_ms: i64,
     #[serde(flatten)]
     pub resultado: ResultadoRun<'a>,

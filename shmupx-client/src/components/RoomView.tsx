@@ -4,6 +4,7 @@ import ChatFeed from "./ChatFeed";
 import ChatInput from "./ChatInput";
 import type { ChatMessage, GameRoom } from "../types/room";
 import { podiumPlaces, samePodium, type SessionRun } from "../types/submission";
+import { ONE_CREDIT_EMBLEM, ONE_CREDIT_LABEL, useOneCreditClears } from "../data/oneCreditClears";
 import { invoke } from "@tauri-apps/api/core";
 import type { ChatStatus } from "../data/useRoomChat";
 import { answer as robotxAnswer } from "../data/robotx";
@@ -86,12 +87,19 @@ function ConnectionBars({ ping }: { ping: number | null }) {
   </span>;
 }
 
-/** Medalha de ouro, prata ou bronze: 1º, 2º ou 3º lugar no ranking (Hi-Score) do jogo da sala. */
+/** Medalha de ouro, prata ou bronze: 1º, 2º ou 3º lugar no ranking (modo escolhido) do jogo da sala. */
 function Medal({ place }: { place: number | undefined }) {
   const { t } = useI18n();
   if (!place || place > 3) return null;
   const kind = place === 1 ? "gold" : place === 2 ? "silver" : "bronze";
   return <img className={`room-player-medal is-${kind}`} src={`/img/medals/medal-${place}.png`} alt={t(MEDAL_LABEL[place])} title={t(MEDAL_LABEL[place])} draggable={false} />;
+}
+
+/** The 1CC emblem. It always sits to the right of the podium medal, and also shows on its own. */
+function OneCreditEmblem({ cleared }: { cleared: boolean }) {
+  const { t } = useI18n();
+  if (!cleared) return null;
+  return <img className="room-player-medal is-1cc" src={ONE_CREDIT_EMBLEM} alt={t(ONE_CREDIT_LABEL)} title={t(ONE_CREDIT_LABEL)} draggable={false} />;
 }
 
 /** Conversa reservada com o RobotX, por jogador e sala: continua ao sair e voltar à sala. */
@@ -189,29 +197,39 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
   const launcher = useGameLauncher(room, { onLive: (platform, mode) => void ranked.start(platform, launcher.ensureInstalled, mode) });
   const stats = useGameStats(playerId, room.id);
   const myJoinedAt = useMyJoinedAt(room.id);
-  // Pódio do jogo da sala (Hi-Score): medalha de ouro, prata e bronze e o topo da lista de jogadores.
-  // Ao fim de uma ranked, o backend devolve o pódio já com a run: se a ordem for outra, a sala
-  // reordena na hora (a rota pública do ranking guarda 60 s em cache, e um pódio mais antigo que o
-  // mostrado é ignorado). A cada minuto a sala confere o ranking de novo, para as runs dos outros.
-  // Ranking online (Hi-Score) da sala: o pódio (medalhas e ordem da lista) e a posição de cada
-  // jogador, à direita na linha dele.
-  const podiumRanking = useGameRanking(room.id, "highscore", 100);
-  const [podiumState, setPodiumState] = useState<{ roomId: string; places: Map<string, number>; at: number }>(() => ({ roomId: room.id, places: new Map(), at: 0 }));
+  // Modo de jogo e plataforma: escolhidos no cabeçalho, antes dos botões de Play.
+  const play = useRoomPlay(room, launcher.platforms, launcher.owns);
+  const { mode, platform } = play;
+  // Online ranking of the selected game mode (Hi-Score or Caravan): medals, list order, and each
+  // player's position and score. At the end of a ranked match the backend returns the Hi-Score podium
+  // with the run, so the room reorders right away (the public ranking route caches for 60 s, and a
+  // podium older than the one shown is ignored). The room checks the ranking again every minute.
+  const ranking = useGameRanking(room.id, mode, 100);
+  // The hook keeps the previous response while loading: never show one mode's table under the other.
+  const rankData = ranking.data?.jogo_id === room.id && ranking.data.modo === mode ? ranking.data : undefined;
+  const table = `${room.id}:${mode}`;
+  const [podiumState, setPodiumState] = useState<{ table: string; places: Map<string, number>; at: number }>(() => ({ table, places: new Map(), at: 0 }));
   const keepPodium = useCallback((places: Map<string, number>, at: number) => setPodiumState((current) => {
-    if (current.roomId !== room.id) return { roomId: room.id, places, at };
+    if (current.table !== table) return { table, places, at };
     if (at < current.at || samePodium(current.places, places)) return current;
-    return { roomId: room.id, places, at };
-  }), [room.id]);
+    return { table, places, at };
+  }), [table]);
   useEffect(() => {
-    const data = podiumRanking.data;
-    if (data && data.jogo_id === room.id) keepPodium(podiumPlaces(data.entradas), Date.parse(data.atualizado_em) || 0);
-  }, [podiumRanking.data, room.id, keepPodium]);
+    if (rankData) keepPodium(podiumPlaces(rankData.entradas), Date.parse(rankData.atualizado_em) || 0);
+  }, [rankData, keepPodium]);
   useEffect(() => {
-    if (lastRun?.status !== "submitted" || !lastRun.podium || lastRun.gameId !== room.id) return;
+    if (mode !== "highscore" || lastRun?.status !== "submitted" || !lastRun.podium || lastRun.gameId !== room.id) return;
     // O pódio chegou agora, calculado pelo backend no envio: vale mais que o ranking já mostrado.
     keepPodium(podiumPlaces(lastRun.podium), (lastRun.podiumAt && Date.parse(lastRun.podiumAt)) || Date.now());
-  }, [lastRun?.status, lastRun?.podium, lastRun?.podiumAt, lastRun?.gameId, room.id, keepPodium]);
-  const reloadPodium = podiumRanking.reload;
+  }, [mode, lastRun?.status, lastRun?.podium, lastRun?.podiumAt, lastRun?.gameId, room.id, keepPodium]);
+  const oneCredit = useOneCreditClears(room.id);
+  const reloadRanking = ranking.reload;
+  const reloadClears = oneCredit.reload;
+  const reloadPodium = useCallback(() => { reloadRanking(); reloadClears(); }, [reloadRanking, reloadClears]);
+  // A submitted run may have changed the table of the selected mode.
+  useEffect(() => {
+    if (lastRun?.status === "submitted") reloadPodium();
+  }, [lastRun?.id, lastRun?.status, reloadPodium]);
   // Só a sala à mostra confere o ranking a cada minuto; uma sala que volta a aparecer confere na hora.
   const stageVisible = useStageVisible();
   const podiumShown = useRef(stageVisible);
@@ -221,8 +239,15 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
     const timer = window.setInterval(reloadPodium, 60_000);
     return () => window.clearInterval(timer);
   }, [reloadPodium, stageVisible]);
-  const podium = podiumState.roomId === room.id ? podiumState.places : new Map<string, number>();
-  const rankPositions = new Map<string, number>(podiumRanking.data?.jogo_id === room.id ? podiumRanking.data.entradas.map((e) => [e.jogador_id, e.posicao] as const) : []);
+  const podium = podiumState.table === table ? podiumState.places : new Map<string, number>();
+  const rankEntries = rankData?.entradas ?? [];
+  const rankPositions = new Map<string, number>(rankEntries.map((e) => [e.jogador_id, e.posicao] as const));
+  // Online score of each player in that table. The podium returned with the last run (Hi-Score only)
+  // beats the cached ranking.
+  const onlineScores = new Map<string, number>(rankEntries.map((e) => [e.jogador_id, e.score] as const));
+  if (mode === "highscore" && lastRun?.gameId === room.id && (Date.parse(lastRun.podiumAt ?? "") || 0) >= (Date.parse(rankData?.atualizado_em ?? "") || 0)) {
+    for (const place of lastRun.podium ?? []) onlineScores.set(place.jogador_id, place.score);
+  }
   const [filter, setFilter] = useState<ChatFilter>("everyone");
   const [sortBy, setSortBy] = useState<SortBy>("score");
   // Respostas do RobotX desta sessão (locais, por sala).
@@ -288,9 +313,6 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
     }
   }
 
-  // Modo de jogo e plataforma: escolhidos no cabeçalho, antes dos botões de Play.
-  const play = useRoomPlay(room, launcher.platforms, launcher.owns);
-  const { mode, platform } = play;
   // Coming soon (sem script de validação): só treino; ranked e live ranked esperam o script.
   const comingSoon = !isSupported(room);
 
@@ -322,7 +344,11 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
     .map((o) => ({ id: o.uid, name: o.name, score: null as number | null, playing: o.playing, status: o.status, live: o.live, game: o.game, you: false, joinedAt: o.joinedAt, net: o.net as NetProfile | undefined }));
   // Ranking: 1º, 2º e 3º do ranking do jogo da sala primeiro; os outros na ordem em que chegaram à
   // sala (quem não tem a chegada gravada, de um Client antigo, vai para o fim). Nome: alfabética.
-  const place = (p: { id: string; you: boolean }) => podium.get(p.you ? playerId ?? "" : p.id) ?? 99;
+  // Players with a 1CC and no podium place come right after the podium.
+  const place = (p: { id: string; you: boolean }) => {
+    const id = p.you ? playerId ?? "" : p.id;
+    return podium.get(id) ?? (oneCredit.players.has(id) ? 4 : 99);
+  };
   const arrival = (p: { joinedAt?: number }) => p.joinedAt ?? Number.MAX_SAFE_INTEGER;
   const sorted = [{ ...me, joinedAt: myJoinedAt }, ...rest].sort((a, b) =>
     sortBy === "name" ? a.name.localeCompare(b.name) : place(a) - place(b) || arrival(a) - arrival(b) || a.name.localeCompare(b.name));
@@ -403,7 +429,7 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
         {liveError && <p className="room-banner warning" role="alert">{t(liveError)}</p>}
         {launcher.banners}
         {launcher.dialogs}
-        <WatchMatchNotice />
+        <WatchMatchNotice roomId={room.id} kind="live" />
         {startError && <p className="room-banner warning" role="alert">{t("A gravação não começou: {reason}", { reason: startError })}</p>}
         {lastRun && <RunOutcome run={lastRun} onOpenRanking={onOpenRanking} />}
 
@@ -444,7 +470,11 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
           </select>
         </label>
         <ul>
-          {sorted.map((player) => (
+          {sorted.map((player) => {
+            const rankId = player.you ? playerId ?? "" : player.id;
+            const position = podium.get(rankId) ?? rankPositions.get(rankId);
+            const onlineScore = onlineScores.get(rankId);
+            return (
             <li key={player.id} className={`room-player ${player.you ? "is-you" : ""} ${player.live ? "is-live" : ""} ${watchable(player) ? "is-watchable" : ""} ${playerMenu?.player.id === player.id ? "is-menu-open" : ""}`}
               title={player.live ? t("Clique duas vezes para assistir à live de {name}", { name: player.name })
                 : watchable(player) ? t("Clique duas vezes para assistir à partida de {name}", { name: player.name }) : undefined}
@@ -453,9 +483,10 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
                 : watchable(player) ? () => startWatch(player) : undefined}>
               <span className="room-player-avatar" aria-hidden="true"><img className="avatar-img" src={avatarOf(avatars, player.you ? playerId : player.id)} alt="" /></span>
               <span className="room-player-info">
-                <strong>
-                  {player.name}{player.you && ` ${t("(você)")}`}
-                  <Medal place={podium.get(player.you ? playerId ?? "" : player.id)} />
+                <strong className="room-player-name">
+                  <span>{player.name}{player.you && ` ${t("(você)")}`}</span>
+                  <Medal place={podium.get(rankId)} />
+                  <OneCreditEmblem cleared={oneCredit.players.has(rankId)} />
                 </strong>
                 {player.game?.with
                   ? <small className="room-player-game" title={t("Jogando {game} com {name}", { game: player.game.title, name: player.game.with })}>▶ {t("Jogando {game} com {name}", { game: player.game.title, name: player.game.with })}</small>
@@ -472,20 +503,21 @@ export default function RoomView({ room, messages, chatStatus, chatError, player
                   ? <small className={`room-player-idle is-${player.status}`}>{t(STATUS_LABEL[player.status])}</small>
                   : <small className="room-player-idle is-available">{t("Disponível para jogar")}</small>}
               </span>
-              <span className="room-player-state">
-                {!player.you && player.status !== "offline" && <ConnectionBars ping={estimatePing(myNet, player.net)} />}
-                {player.status === "live"
-                  ? <span className="live-badge" role="img" aria-label={t("Ao vivo")} title={t("Ao vivo")}>LIVE</span>
-                  : <>
-                    {(() => {
-                      const position = podium.get(player.you ? playerId ?? "" : player.id) ?? rankPositions.get(player.you ? playerId ?? "" : player.id);
-                      return position ? <span className="room-player-rank" title={t("{n}º no ranking online deste jogo (Hi-Score)", { n: String(position) })}>#{position}</span> : null;
-                    })()}
-                    <span className={`presence-dot is-${player.status}`} role="img" aria-label={t(STATUS_LABEL[player.status])} title={t(STATUS_LABEL[player.status])} />
-                  </>}
+              <span className="room-player-state is-stacked">
+                <span className="room-player-status">
+                  {!player.you && player.status !== "offline" && <ConnectionBars ping={estimatePing(myNet, player.net)} />}
+                  {player.status === "live"
+                    ? <span className="live-badge" role="img" aria-label={t("Ao vivo")} title={t("Ao vivo")}>LIVE</span>
+                    : <>
+                      {position ? <span className="room-player-rank" title={t("{n}º no ranking online deste jogo ({mode})", { n: String(position), mode: MODE_LABEL[mode === "caravan" ? "caravan" : "highscore"] })}>#{position}</span> : null}
+                      <span className={`presence-dot is-${player.status}`} role="img" aria-label={t(STATUS_LABEL[player.status])} title={t(STATUS_LABEL[player.status])} />
+                    </>}
+                </span>
+                {onlineScore !== undefined && <span className={`room-player-score ${position === 1 ? "is-first" : ""}`} title={t("Pontuação no ranking online deste jogo ({mode})", { mode: MODE_LABEL[mode === "caravan" ? "caravan" : "highscore"] })}>{Math.trunc(onlineScore).toLocaleString(locale)}</span>}
               </span>
             </li>
-          ))}
+            );
+          })}
           <li className={`room-player is-bot ${robotxReady ? "" : "is-soon"}`} title={robotxReady ? t("Mencione @RobotX no chat para perguntar sobre o jogo.") : t("O RobotX ainda não chegou a esta sala.")}>
             <span className="room-player-avatar bot" aria-hidden="true"><IconRobot size={20} /></span>
             <span className="room-player-info"><strong>RobotX</strong>{robotxReady && <small>{t("Pergunte com @RobotX")}</small>}</span>

@@ -11,6 +11,9 @@ use serde::Serialize;
 use sysinfo::{Pid, ProcessesToUpdate, System};
 use tauri::{AppHandle, Emitter};
 
+/// How long the ShmupX Emulator has to close by itself before its process is killed.
+const ENGINE_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
 fn treinos() -> &'static Mutex<HashSet<u32>> {
     static TREINOS: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
     TREINOS.get_or_init(|| Mutex::new(HashSet::new()))
@@ -69,7 +72,7 @@ pub fn acompanhar(app: AppHandle, pid: u32, steam_app_id: Option<u32>) {
 
 /// PARAR JOGO no treino: fecha o jogo (só um processo aberto pelo treino).
 #[tauri::command]
-pub fn treino_parar(pid: u32) -> Result<(), String> {
+pub async fn treino_parar(pid: u32) -> Result<(), String> {
     if !crate::util::travar(treinos()).contains(&pid) {
         return Err("esse jogo não foi aberto no modo treino".into());
     }
@@ -77,7 +80,13 @@ pub fn treino_parar(pid: u32) -> Result<(), String> {
     if super::sessao_motor::partida_atual(pid) == Some(false) {
         return Ok(());
     }
-    let pid = super::sessao_motor::pid_real(pid).unwrap_or(pid);
+    // ShmupX Emulator: close it the way the window's X does (killed only if it does not answer), so
+    // an online co-op partner is told right away and keeps playing without waiting for a timeout.
+    if super::sessao_motor::pid_real(pid).is_some() {
+        return tauri::async_runtime::spawn_blocking(move || super::detector::fechar_jogo(pid, ENGINE_CLOSE_TIMEOUT))
+            .await
+            .map_err(|e| e.to_string());
+    }
     let mut sistema = System::new();
     sistema.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
     match sistema.process(Pid::from_u32(pid)) {

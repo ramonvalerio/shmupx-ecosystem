@@ -279,6 +279,9 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
   // Em Minhas coleções, o jogo selecionado já aparece no menu (sala e Ranking como atalhos); a
   // marcação vermelha fica só na tela atual.
   const selectedRoom = rooms.find((room) => room.id === selectedRoomId) ?? null;
+  // START GAME acts on the game of the selected tab, whatever the screen.
+  const startRoom = activeRoom ?? selectedRoom;
+  function showGameRoom(id: string) { if (openRoomIds.includes(id)) showRoom(id); else openGame(id); }
   const crumbRoom = isLibrary ? activeRoom ?? selectedRoom : null;
   const crumbs: { label: string; onClick: () => void; current: boolean }[] = [{ label: t("Minhas coleções"), onClick: showCollection, current: isLibrary && !activeRoom }];
   if (crumbRoom) {
@@ -439,7 +442,7 @@ export default function ClientShell({ rooms, selectedRoomId, recordingRoomId, on
         )}
         {/* START GAME / STOP GAME: the same as clicking the coin, or the global STOP. The HOW TO USE
             topics are now under Settings › Interface › Tutorial. */}
-        <GameControlButton uid={profile.uid} recording={Boolean(recordingRoom)} practiceGames={practiceGames}
+        <GameControlButton uid={profile.uid} gameId={startRoom?.id ?? null} onShowGame={showGameRoom} recording={Boolean(recordingRoom)} practiceGames={practiceGames}
           liveOn={liveActive(live.state)} liveEnding={live.state.status === "ending"} onStopLive={live.stop} />
       </header>
       <div className="client-content">

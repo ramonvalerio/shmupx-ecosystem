@@ -13,6 +13,7 @@ import { readMisterLibrary } from "../data/misterLibrary";
 import { slug } from "../data/gameArt";
 import { PLAY_ON, installCheck, usePlatformOwnership } from "../data/platforms";
 import { checkMister, logFailure } from "../data/launchFailure";
+import { spendCoin } from "../data/coinSpin";
 import { LaunchProblemDialog, type LaunchProblemKind } from "./LaunchProblemDialog";
 import { useDialogFocus } from "./useDialogFocus";
 import { blocksLaunch, getAccountPlaying, playingWhere, RANKED_MISTER_OFF, setClientMisterGame, useClientMisterGame } from "../data/playing";
@@ -202,6 +203,7 @@ export function useGameLauncher(room: GameRoom, { onLive, recordingWindowed = fa
         else target = modes[0];
       }
       setMisterModes(null);
+      if (!forPractice) await spendCoin();
       await invoke("mister_iniciar", { host: player.host, ...misterAuth(player.password), caminho: target.caminho });
       setMisterGame({ host: player.host, password: player.password, practice: forPractice });
       setClientMisterGame({ gameId: room.id, title: room.title, kind: forPractice ? "training" : "ranked" });
@@ -306,6 +308,8 @@ export function useGameLauncher(room: GameRoom, { onLive, recordingWindowed = fa
     const retry = () => void launchOn(platform, forPractice, chosenMode);
     try {
       if (!(await ensureInstalled(platform, retry))) return;
+      // The coin is tossed on the room (or Collection) before the game opens over it.
+      if (!forPractice) await spendCoin();
       if (platform === "steam") {
         if (room.steamAppId === 0) throw "Este jogo não tem app_id da Steam no catálogo.";
         const stopWatch = await watchSteamLaunch(room.steamAppId, retry);

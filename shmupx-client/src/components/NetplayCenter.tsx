@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import { useI18n } from "../i18n";
 import { db } from "../auth/firebase";
 import type { GameRoom } from "../types/room";
@@ -31,6 +32,8 @@ interface Flow {
   phase: "waiting" | "preparing" | "launching" | "connecting" | "playing";
   side?: NetplaySide;
   createdAt: number;
+  /** Engine process of this match, once it opens. */
+  pid?: number;
   rtt?: number;
   unstable?: boolean;
 }
@@ -39,6 +42,19 @@ interface Notice {
   title: string;
   text: string;
   steps: string[];
+}
+
+/** The partner closed the game or dropped in the middle of the match: this player keeps playing. */
+function partnerGoneNotice(reason: string, partner: string, t: Translate): { notice: Notice; overGame: string } {
+  const timedOut = reason === "timeout";
+  return {
+    notice: {
+      title: timedOut ? t("A conexão com {name} caiu", { name: partner }) : t("{name} saiu da partida", { name: partner }),
+      text: t("Você continua jogando. Feche o jogo quando quiser parar."),
+      steps: [],
+    },
+    overGame: timedOut ? t("A conexão com {name} caiu. Você continua jogando.", { name: partner }) : t("{name} saiu da partida. Você continua jogando.", { name: partner }),
+  };
 }
 
 /** O que dizer ao jogador quando a dupla acaba ou não começa: sem termos de rede (o motivo técnico fica no log). */
@@ -218,11 +234,12 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
   useEffect(() => {
     const stopEvents = listen<NetplayEngineEvent>("dupla://evento", (event) => {
       const current = flowRef.current;
-      if (!current) return;
+      // A previous match's engine (still open, playing alone) must not touch the new one.
+      if (!current || (current.pid !== undefined && current.pid !== event.payload.pid)) return;
       const e = event.payload.evento;
       switch (e.event) {
         case "connecting":
-          setFlow({ ...current, phase: "connecting" });
+          setFlow({ ...current, phase: "connecting", pid: event.payload.pid });
           break;
         case "connected":
         case "running":
@@ -237,21 +254,40 @@ export default function NetplayCenter({ me, rooms }: { me: { uid: string }; room
         case "stable":
           setFlow({ ...current, unstable: false });
           break;
+        case "partner_gone":
+          continueAlone(current, typeof e.reason === "string" ? e.reason : "partner_left", event.payload.pid);
+          break;
         case "ended":
           end(typeof e.reason === "string" ? e.reason : "ended");
           break;
       }
     });
-    // O motor fechou sem avisar o fim (janela fechada, falha): a sessão acaba.
-    const stopExit = listen<{ pid: number }>("treino://encerrado", () => {
+    const stopLaunched = listen<{ game_id: string; pid: number; treino: boolean }>("emulator://game-launched", (event) => {
       const current = flowRef.current;
-      if (current && (current.phase === "connecting" || current.phase === "playing" || current.phase === "launching")) end("closed");
+      if (current?.phase === "launching" && event.payload.treino && event.payload.game_id === current.room.id) setFlow({ ...current, pid: event.payload.pid });
+    });
+    // O motor fechou sem avisar o fim (janela fechada, falha): a sessão acaba. Only this match's
+    // engine counts: the game it replaced closes while the new one is still opening.
+    const stopExit = listen<{ pid: number }>("treino://encerrado", (event) => {
+      const current = flowRef.current;
+      if (current && current.pid === event.payload.pid) end("closed");
     });
     return () => {
       void stopEvents.then((stop) => stop());
+      void stopLaunched.then((stop) => stop());
       void stopExit.then((stop) => stop());
     };
   }, []);
+
+  /** The session is over, but the game stays open: it only closes when this player closes it. */
+  function continueAlone(current: Flow, reason: string, pid: number) {
+    setFlow(null);
+    void finishSession(current.sessionId, "ended", reason === "timeout" ? "timeout" : "partner_left");
+    const { notice: text, overGame } = partnerGoneNotice(reason, nameOf(current), t);
+    setNotice(text);
+    // The player is looking at the game, not at the Client.
+    invoke("emulator_show_message", { pid, message: overGame }).catch((error) => console.warn("netplay: failed to show the message over the game:", error));
+  }
 
   async function hostStart(current: Flow, guest: NetplaySide, key: string) {
     setFlow({ ...current, phase: "preparing" });

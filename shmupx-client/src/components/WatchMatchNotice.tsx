@@ -1,12 +1,69 @@
 import { useI18n } from "../i18n";
-import { dismissWatch, stopWatching, useWatchState, type WatchProblem } from "../data/watchMatch";
+import { dismissWatch, stopWatching, useWatchState, type WatchKind, type WatchProblem, type WatchState } from "../data/watchMatch";
 import { useDialogFocus } from "./useDialogFocus";
 import DialogClose from "./DialogClose";
 
 type Translate = ReturnType<typeof useI18n>["t"];
+interface Content { title: string; text: string; steps: string[] }
+
+/** What is different when watching the replay of a run; the other problems read like a live match. */
+function replayContent(problem: WatchProblem, name: string, game: string, t: Translate): Content {
+  switch (problem) {
+    case "game-open":
+      return {
+        title: t("Feche o seu jogo para assistir"),
+        text: t("O replay abre no ShmupX Emulator deste computador, e só um jogo fica aberto por vez."),
+        steps: [t("Feche o seu jogo (Parar jogo)."), t("Depois, clique no vídeo de novo.")],
+      };
+    case "offline":
+      return {
+        title: t("Não conseguimos baixar o replay"),
+        text: t("O replay da partida de {name} não chegou até este computador.", { name }),
+        steps: [t("Confira se este computador está conectado à internet."), t("Depois, clique no vídeo de novo.")],
+      };
+    case "rom-missing":
+      return {
+        title: t("Você precisa de {game} para assistir", { game }),
+        text: t("A partida é refeita no seu ShmupX Emulator, com o seu jogo. O ROM de {game} não está na pasta de ROMs deste computador.", { game }),
+        steps: [t("Coloque o ROM de {game} (arquivo .zip) na pasta roms, ao lado do ShmupX.", { game }), t("Depois, clique no vídeo de novo.")],
+      };
+    case "version":
+      return {
+        title: t("Replay de outra versão do ShmupX"),
+        text: t("Um replay só toca na mesma versão do ShmupX Emulator em que a partida foi jogada."),
+        steps: [t("Se o seu ShmupX Client está desatualizado, atualize e tente outra vez.")],
+      };
+    case "rom-different":
+      return {
+        title: t("O seu {game} é diferente do da partida", { game }),
+        text: t("Para assistir, o ROM do jogo tem que ser exatamente o mesmo da partida."),
+        steps: [t("Troque o ROM de {game} na sua pasta de ROMs pela versão que o ShmupX usa e tente outra vez.", { game })],
+      };
+    case "desync":
+      return {
+        title: t("O replay parou aqui"),
+        text: t("A reprodução deixou de ser igual à partida gravada, então paramos para não mostrar algo errado."),
+        steps: [t("Feche a janela do ShmupX Emulator.")],
+      };
+    case "failed":
+      return {
+        title: t("Não deu para abrir o replay"),
+        text: t("Algo impediu o replay de abrir aqui."),
+        steps: [t("Feche a janela do ShmupX Emulator, se ela abriu, e clique no vídeo de novo.")],
+      };
+    case "unavailable":
+      return {
+        title: t("Replay indisponível"),
+        text: t("Não há gravação desta partida para assistir."),
+        steps: [],
+      };
+    default:
+      return content(problem, name, game, t);
+  }
+}
 
 /** Textos para quem não entende de emulador: o que houve e o que fazer, sem termos técnicos. */
-function content(problem: WatchProblem, name: string, game: string, t: Translate): { title: string; text: string; steps: string[] } {
+function content(problem: WatchProblem, name: string, game: string, t: Translate): Content {
   switch (problem) {
     case "game-open":
       return {
@@ -60,6 +117,7 @@ function content(problem: WatchProblem, name: string, game: string, t: Translate
         steps: [t("Feche a janela do ShmupX Emulator."), t("Depois, clique duas vezes no jogador para assistir de novo.")],
       };
     case "failed":
+    case "unavailable":
       return {
         title: t("Não deu para assistir"),
         text: t("Algo impediu a partida de {name} de abrir aqui.", { name }),
@@ -68,10 +126,10 @@ function content(problem: WatchProblem, name: string, game: string, t: Translate
   }
 }
 
-function WatchProblemDialog({ problem, name, game, onClose }: { problem: WatchProblem; name: string; game: string; onClose: () => void }) {
+function WatchProblemDialog({ problem, kind, name, game, onClose }: { problem: WatchProblem; kind: WatchKind; name: string; game: string; onClose: () => void }) {
   const { t } = useI18n();
   const ref = useDialogFocus(true, onClose);
-  const { title, text, steps } = content(problem, name, game, t);
+  const { title, text, steps } = (kind === "replay" ? replayContent : content)(problem, name, game, t);
   return (
     <div className="controller-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div ref={ref} role="alertdialog" aria-modal="true" aria-labelledby="watch-problem-title" aria-describedby="watch-problem-text" tabIndex={-1} className="controller-dialog close-room-dialog launch-problem-dialog">
@@ -92,24 +150,35 @@ function WatchProblemDialog({ problem, name, game, onClose }: { problem: WatchPr
   );
 }
 
-/** Aviso da sala enquanto assiste à partida de alguém (a partida abre numa janela do ShmupX Emulator). */
-export default function WatchMatchNotice() {
+function statusText({ kind, status, name }: WatchState, t: Translate): string {
+  if (kind === "replay") {
+    return status === "opening" ? t("Abrindo o replay de {name}…", { name })
+      : status === "ended" ? t("O replay de {name} terminou.", { name })
+      : status === "catchup" ? t("Adiantando o replay de {name}…", { name })
+      : status === "watching" ? t("Reproduzindo o replay de {name} no ShmupX Emulator.", { name })
+      : t("Preparando o replay de {name}…", { name });
+  }
+  return status === "opening" ? t("Abrindo a partida de {name}…", { name })
+    : status === "waiting" ? t("Conectando à partida de {name}…", { name })
+    : status === "catchup" ? t("Alcançando a partida de {name} ao vivo…", { name })
+    : status === "buffering" ? t("Esperando a partida de {name} continuar…", { name })
+    : status === "ended" ? t("A partida de {name} terminou.", { name })
+    : t("Assistindo à partida de {name} no ShmupX Emulator.", { name });
+}
+
+/** Aviso enquanto assiste à partida de alguém (a partida abre numa janela do ShmupX Emulator): na sala,
+ * a partida ao vivo; no ranking, o replay. */
+export default function WatchMatchNotice({ roomId, kind }: { roomId: string; kind: WatchKind }) {
   const { t } = useI18n();
   const watch = useWatchState();
-  if (!watch) return null;
+  // Every open room keeps its screens mounted: only the one that asked shows the notice.
+  if (!watch || watch.roomId !== roomId || watch.kind !== kind) return null;
   if (watch.status === "problem" && watch.problem) {
-    return <WatchProblemDialog problem={watch.problem} name={watch.name} game={watch.game} onClose={dismissWatch} />;
+    return <WatchProblemDialog problem={watch.problem} kind={kind} name={watch.name} game={watch.game} onClose={dismissWatch} />;
   }
-  const text =
-    watch.status === "opening" ? t("Abrindo a partida de {name}…", { name: watch.name })
-    : watch.status === "waiting" ? t("Conectando à partida de {name}…", { name: watch.name })
-    : watch.status === "catchup" ? t("Alcançando a partida de {name} ao vivo…", { name: watch.name })
-    : watch.status === "buffering" ? t("Esperando a partida de {name} continuar…", { name: watch.name })
-    : watch.status === "ended" ? t("A partida de {name} terminou.", { name: watch.name })
-    : t("Assistindo à partida de {name} no ShmupX Emulator.", { name: watch.name });
   return (
     <p className="room-banner watch-banner" role="status">
-      <span>{text}</span>
+      <span>{statusText(watch, t)}</span>
       {watch.status !== "opening" && <button type="button" className="text-action" onClick={stopWatching}>{t(watch.status === "ended" ? "Fechar a janela" : "Parar de assistir")}</button>}
     </p>
   );

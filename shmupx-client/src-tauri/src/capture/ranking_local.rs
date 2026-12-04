@@ -51,6 +51,9 @@ pub struct EntradaLocal {
     /// `highscore`, `caravan-sprint`...; `None` nas runs sem modo escolhido.
     #[serde(default)]
     pub modo: Option<String>,
+    /// `steam` or `emulator`; unknown for runs of older Clients.
+    #[serde(default)]
+    pub platform: Option<String>,
     /// Quando a partida terminou (ms desde a época Unix).
     pub quando: u64,
     /// A run ficou no ranking online (era o recorde do jogador quando foi enviada).
@@ -148,7 +151,10 @@ fn gravar_em(arquivo: &Path, lista: &[EntradaLocal]) -> std::io::Result<()> {
 
 /// Acrescenta (ou atualiza, pelo `run_id`) a run e mantém no máximo [`MAXIMO_POR_CONTA`] por conta
 /// (as pendentes não saem: ainda não chegaram ao servidor).
-fn acrescentar(lista: &mut Vec<EntradaLocal>, entrada: EntradaLocal) {
+fn acrescentar(lista: &mut Vec<EntradaLocal>, mut entrada: EntradaLocal) {
+    if entrada.platform.is_none() {
+        entrada.platform = lista.iter().find(|e| e.run_id == entrada.run_id).and_then(|e| e.platform.clone());
+    }
     lista.retain(|e| e.run_id != entrada.run_id);
     let uid = entrada.uid.clone();
     lista.push(entrada);

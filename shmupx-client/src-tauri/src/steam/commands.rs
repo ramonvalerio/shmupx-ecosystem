@@ -284,6 +284,9 @@ pub async fn inicializar_jogo_emulador(
         }
     }
     let (pid, rom) = (aberto.id, aberto.rom);
+    if !treino {
+        watch_coin_requests(app.clone(), jogo_id.clone(), pid);
+    }
     let _ = app.emit("emulator://game-launched", EmuladorAbertoPayload { game_id: jogo_id, pid, rom, treino });
     if !treino {
         // Partida ranked: quando o motor pausar o jogo e mostrar o resultado, a run se encerra.
@@ -304,6 +307,48 @@ pub async fn inicializar_jogo_emulador(
         super::treino::acompanhar(app.clone(), pid, None);
     }
     Ok(())
+}
+
+/// A coin pressed on the result screen of a ranked match.
+#[derive(Clone, serde::Serialize)]
+struct InsertCoinPayload {
+    game_id: String,
+    pid: u32,
+}
+
+/// While ranked match `pid` is on screen, tells the interface when the player presses coin on its
+/// result screen (`emulator://insert-coin`): it spends a credit and starts the next match.
+fn watch_coin_requests(app: AppHandle, game_id: String, pid: u32) {
+    tauri::async_runtime::spawn(async move {
+        while super::detector::processo_vivo(pid) {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if super::telemetria::take_coin_request(pid) {
+                log::info!("insert coin on the result screen of {game_id} (match {pid})");
+                let _ = app.emit("emulator://insert-coin", InsertCoinPayload { game_id: game_id.clone(), pid });
+            }
+        }
+    });
+}
+
+/// Shows a message to the player over the game of match `pid` (the Client window is behind it).
+#[tauri::command]
+pub fn emulator_show_message(pid: u32, message: String) -> bool {
+    super::sessao_motor::show_message(pid, &message)
+}
+
+/// Length of the coin spin on the engine's result screen (plugin `caravana.lua`).
+const COIN_SPIN: Duration = Duration::from_millis(1600);
+
+/// A new match is about to spend a credit: spins the coin over the result screen of match `pid` and
+/// returns when the spin is over (at once if that engine takes no commands). Waited here because the
+/// interface sits behind the game, where its timers may be throttled. `false`: the player closed
+/// that match meanwhile.
+#[tauri::command]
+pub async fn emulator_spin_coin(pid: u32) -> bool {
+    if super::sessao_motor::spin_coin(pid) {
+        tokio::time::sleep(COIN_SPIN).await;
+    }
+    super::detector::processo_vivo(pid)
 }
 
 /// Jogos instalados na Steam deste PC (`libraryfolders.vdf` + `appmanifest_*.acf`).

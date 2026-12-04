@@ -17,6 +17,8 @@ export interface GameRankingEntry {
   /** Fase mais longe alcançada (1 = a primeira) e se zerou com 1 crédito: a coluna PROGRESSO. */
   estagio?: number | null;
   um_credito?: boolean;
+  /** Loop of the run, for games with loops. */
+  loop?: number | null;
   runs: number;
   modo: string | null;
   versao: string | null;
@@ -24,9 +26,11 @@ export interface GameRankingEntry {
   /** `false` enquanto a gameplay está em revisão (`needs_review`). */
   verificada: boolean;
   conquistado_em: string | null;
-  // Ainda não enviados por routes/ranking_publico.rs: a tela de ranking só mostra quando vierem.
   /** Onde a run foi jogada: "steam" | "emulator" | "mister". */
   plataforma?: string | null;
+  /** Id of the record's run when its replay can be watched. */
+  replay_run_id?: string | null;
+  // Ainda não enviados por routes/ranking_publico.rs: a tela de ranking só mostra quando vierem.
   /** Início da gameplay (ISO), `capture.serverStartedAt`. */
   iniciada_em?: string | null;
   duracao_segundos?: number | null;

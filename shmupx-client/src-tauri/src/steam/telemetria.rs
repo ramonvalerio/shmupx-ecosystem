@@ -3,7 +3,7 @@
 //! Client guarda o que chegou de cada processo do motor e, no fim da run, usa o placar da memória
 //! em vez de analisar o vídeo, nos jogos de `jogos-pela-memoria.json` ([`rom_pela_memoria`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -270,6 +270,14 @@ pub fn acompanhar(pid: u32, saida: impl Read + Send + 'static) {
                 continue;
             }
             let partida = super::sessao_motor::partida_do_motor(pid);
+            // Coin on the ranked result screen: kept apart from the telemetry, which the analysis of
+            // the finished run takes away.
+            if evento.as_ref().is_some_and(|e| e.ev == "insert_coin") {
+                if let Ok(mut requests) = coin_requests().lock() {
+                    requests.insert(partida);
+                }
+                continue;
+            }
             if let Ok(mut mapa) = registro().lock() {
                 mapa.entry(partida).or_default().aplicar(&linha);
             }
@@ -291,6 +299,16 @@ pub fn acompanhar(pid: u32, saida: impl Read + Send + 'static) {
         }
         super::sessao_motor::encerrado(pid);
     });
+}
+
+fn coin_requests() -> &'static Mutex<HashSet<u32>> {
+    static REQUESTS: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+    REQUESTS.get_or_init(Default::default)
+}
+
+/// Whether the player pressed coin on the result screen of match `match_id` since the last call.
+pub fn take_coin_request(match_id: u32) -> bool {
+    coin_requests().lock().is_ok_and(|mut requests| requests.remove(&match_id))
 }
 
 /// O motor do processo `pid` mostrou o resultado e pausou o jogo.
@@ -324,6 +342,19 @@ mod tests {
             t.aplicar(l);
         }
         t
+    }
+
+    #[test]
+    fn coin_on_the_result_screen_is_kept_until_taken() {
+        // Outside the Windows PID range, so it cannot collide with other tests.
+        let pid = 0x3fff_0001;
+        acompanhar(pid, std::io::Cursor::new(b"SHMUPX {\"ev\":\"insert_coin\"}\n".to_vec()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !take_coin_request(pid) {
+            assert!(Instant::now() < deadline, "the coin request never arrived");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!take_coin_request(pid), "one press, one request");
     }
 
     #[test]
